@@ -374,13 +374,14 @@ function drawAcapcha() {
     const last = acapchaState.trace[acapchaState.trace.length - 1];
     if (last) {
       const accent = (getComputedStyle(document.documentElement).getPropertyValue('--accent') || '').trim() || '#39f58a';
+      // Đặt trước khi dùng: trước đây `p` đọc `size` khi size chưa khai báo (TDZ).
+      const piece = Math.max(14, Math.min(30, w / 10));
       const p = { x: (Number(last.x) / size.width) * w, y: (Number(last.y) / size.height) * h };
-      const size = Math.max(14, Math.min(30, w / 10));
       ctx.fillStyle = accent;
       ctx.globalAlpha = 0.85;
       ctx.beginPath();
-      if (typeof ctx.roundRect === 'function') ctx.roundRect(p.x - size / 2, p.y - size / 2, size, size, 6);
-      else ctx.rect(p.x - size / 2, p.y - size / 2, size, size);
+      if (typeof ctx.roundRect === 'function') ctx.roundRect(p.x - piece / 2, p.y - piece / 2, piece, piece, 6);
+      else ctx.rect(p.x - piece / 2, p.y - piece / 2, piece, piece);
       ctx.fill();
       ctx.globalAlpha = 1;
     }
@@ -3964,7 +3965,9 @@ function withdrawPreview() {
   const config = withdrawState.config;
   if (!config || !withdrawState.amountVnd) return null;
   const value = Math.ceil(withdrawState.amountVnd / 10000 * (Number(config.rate) || 0));
-  const fee = Math.ceil(value * (Number(config.feePercent) || 0) / 100);
+  // Quản lý chưa vượt link có thể bị 20-30%: preview dùng mức cao nhất.
+  const feePercent = config.isManager ? 30 : (Number(config.feePercent) || 0);
+  const fee = Math.ceil(value * feePercent / 100);
   return { value, fee, coins: value + fee };
 }
 
@@ -3982,7 +3985,7 @@ function renderWithdrawConfig() {
   const root = $('#withdraw-denoms');
   if (root) {
     root.innerHTML = (config.denominations || []).map(v => `
-      <button type="button" class="withdraw-denom${Number(v) === withdrawState.amountVnd ? ' active' : ''}" data-withdraw-denom="${num(v)}">${Number(v).toLocaleString('vi-VN')}đ</button>`).join('');
+      <button type="button" class="withdraw-denom${Number(v) === withdrawState.amountVnd ? ' active' : ''}" data-withdraw-denom="${Number(v)}">${Number(v).toLocaleString('vi-VN')}đ</button>`).join('');
     $$('[data-withdraw-denom]', root).forEach(btn => btn.addEventListener('click', () => {
       withdrawState.amountVnd = Number(btn.dataset.withdrawDenom) || 0;
       renderWithdrawConfig();
@@ -3993,7 +3996,7 @@ function renderWithdrawConfig() {
   if (box) {
     box.innerHTML = preview ? `
       <div class="mini-row"><span>${esc(t('withdraw.value'))}</span><b>${num(preview.value)} coin</b></div>
-      <div class="mini-row"><span>${esc(t('withdraw.fee', { percent: num(config.feePercent) }))}</span><b>${num(preview.fee)} coin</b></div>
+      <div class="mini-row"><span>${esc(t('withdraw.fee', { percent: config.isManager ? '10 hoặc 20-30' : num(config.feePercent) }))}</span><b>${num(preview.fee)} coin</b></div>
       <div class="mini-row"><span>${esc(t('withdraw.total'))}</span><b>${num(preview.coins)} coin</b></div>`
       : `<div class="muted">${esc(t('withdraw.chooseAmount'))}</div>`;
   }
@@ -4056,7 +4059,7 @@ function renderAdminWithdrawDenoms(list) {
   if (!root) return;
   root.innerHTML = list.length ? list.map(v => `
     <div class="mini-row"><span>${Number(v).toLocaleString('vi-VN')}đ</span>
-      <button class="btn btn-ghost btn-sm" data-withdraw-denom-remove="${num(v)}">${esc(t('admin.delete'))}</button>
+      <button class="btn btn-ghost btn-sm" data-withdraw-denom-remove="${Number(v)}">${esc(t('admin.delete'))}</button>
     </div>`).join('') : `<div class="empty">${esc(t('admin.withdrawNoDenoms'))}</div>`;
   $$('[data-withdraw-denom-remove]', root).forEach(btn => btn.addEventListener('click', () => {
     saveWithdrawSettings({ denominations: adminWithdrawDenoms.filter(v => Number(v) !== Number(btn.dataset.withdrawDenomRemove)) });
@@ -4542,7 +4545,7 @@ async function loadDonate() {
             ${r.message ? `<br /><small class="muted">${esc(r.message)}</small>` : ''}</span>
           <span>${mine
             ? `<button class="btn btn-danger btn-sm" data-donate-cancel="${esc(r.id)}">${esc(t('donate.cancel'))}</button>`
-            : `<input type="number" min="1" max="${num(r.remaining)}" value="${num(r.remaining)}" data-donate-input="${esc(r.id)}" style="width:96px" />
+            : `<input type="number" min="1" max="${Number(r.remaining) || 0}" value="${Number(r.remaining) || 0}" data-donate-input="${esc(r.id)}" style="width:96px" />
                <button class="btn btn-soft btn-sm" data-donate-pay="${esc(r.id)}">${esc(t('donate.pay'))}</button>`}</span>
         </div>`;
     }).join('') : `<div class="empty">${esc(t('donate.empty'))}</div>`;
@@ -5506,7 +5509,7 @@ async function loadAdminTopupOrders() {
       <div class="mini-row">
         <span>${esc(o.telco || '')} ${num(o.amount / 1000)}k · ${esc(o.username || o.userKey || '')} <span class="pill">${esc(topupStatusLabel(o.status))}</span>${o.coins ? ` +${num(o.coins)}` : ''}</span>
         ${o.status === 'success' ? '' : `<span class="form-row">
-          <input type="number" min="1" style="width:96px" value="${num(o.coins || 0)}" data-topup-coins="${esc(o.id)}" />
+          <input type="number" min="1" style="width:96px" value="${Number(o.coins) || 0}" data-topup-coins="${esc(o.id)}" />
           <button class="btn btn-soft btn-sm" data-topup-credit="${esc(o.id)}">${icon('check', 13)}<span>${esc(t('admin.topupCredit'))}</span></button>
         </span>`}
       </div>`).join('') : `<div class="empty">${esc(t('topup.empty'))}</div>`;

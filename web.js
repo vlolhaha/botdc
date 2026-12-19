@@ -484,6 +484,41 @@ function pruneRateBuckets() {
 }
 setInterval(pruneRateBuckets, 5 * 60 * 1000).unref?.();
 
+/**
+ * Dọn KV hết hạn định kỳ (KV không có TTL): challenge acapcha, jti proof,
+ * giftcode_manager_used của ngày cũ, redeem_meta cũ.
+ */
+async function cleanupExpiredKv() {
+    const now = Date.now();
+    const today = getTodayString();
+    const clear = async key => { try { await db.setKv(key, ''); } catch (e) { /* ignore */ } };
+    const parse = value => { try { return JSON.parse(value); } catch (e) { return null; } };
+    try {
+        for (const row of await db.listKv('acapcha:')) {
+            // Chỉ challenge (key acapcha:<64 hex>), bỏ key thiết bị/proof/replay.
+            if (!/^acapcha:[0-9a-f]{64}$/.test(String(row.key))) continue;
+            const rec = parse(row.value);
+            if (rec && Number(rec.expiresAt) && Number(rec.expiresAt) < now - 60 * 60 * 1000) await clear(row.key);
+        }
+        for (const row of await db.listKv('acapcha:proof:jti:')) {
+            const rec = parse(row.value);
+            if (rec && Number(rec.exp) && Number(rec.exp) < now) await clear(row.key);
+        }
+        for (const row of await db.listKv('giftcode_manager_used:')) {
+            const day = String(row.key).split(':').pop();
+            if (day && day < today) await clear(row.key);
+        }
+        for (const row of await db.listKv('redeem_meta:')) {
+            const rec = parse(row.value) || {};
+            const at = Number(rec.at || rec.createdAt || 0);
+            if (at && at < now - 7 * 24 * 60 * 60 * 1000) await clear(row.key);
+        }
+    } catch (e) {
+        console.error('[cleanup-kv] lỗi:', e.message);
+    }
+}
+setInterval(() => { cleanupExpiredKv().catch(() => {}); }, 30 * 60 * 1000).unref?.();
+
 // Giữ raw body để verify chữ ký webhook nạp coin (HMAC trên chuỗi thô).
 router.use(express.json({
   limit: '2mb',
@@ -683,6 +718,11 @@ router.use(ah(async (req, res, next) => {
         res.set('X-Captcha-Proof-Invalid', '1');
         const logKey = String(req.ip || '?');
         if (Date.now() - (captchaProofLogAt.get(logKey) || 0) > 60 * 1000) {
+            // Map chỉ để throttle log: dọn entry cũ khi phình.
+            if (captchaProofLogAt.size > 500) {
+                const cutoff = Date.now() - 60 * 1000;
+                for (const [key, at] of captchaProofLogAt) if (at < cutoff) captchaProofLogAt.delete(key);
+            }
             captchaProofLogAt.set(logKey, Date.now());
             console.warn(`[captcha-proof] không hợp lệ path=${req.path} ip=${logKey}`);
         }
@@ -1650,9 +1690,18 @@ router.post('/api/bypass', requireAuth, ah(async (req, res) => {
     if (!entry) return res.status(400).json({ error: 'Provider bypass không hợp lệ.' });
 
     const cost = economy.snapshot().deviceCosts.BYPASS || 10;
-    const result = await bypass.bypassAndCharge({
-        provider, url: targetUrl, userKey: balanceKey(req.webUser), cost,
-    });
+    // Busy lock per user: 2 request đồng thời không cùng tiêu 1 lượt bypass.
+    const busyKey = `bypass:${req.webUser.id}`;
+    if (busyUsers.has(busyKey)) return res.status(429).json({ error: 'Bạn đang có thao tác bypass khác, thử lại sau.' });
+    busyUsers.add(busyKey);
+    let result;
+    try {
+        result = await bypass.bypassAndCharge({
+            provider, url: targetUrl, userKey: balanceKey(req.webUser), cost,
+        });
+    } finally {
+        busyUsers.delete(busyKey);
+    }
     if (!result.ok) return res.status(400).json({ error: result.error || 'Bypass thất bại.', balance: result.balance });
 
     // Lưu lịch sử mua (lỗi lịch sử không làm hỏng kết quả đã trả).
@@ -1864,13 +1913,14 @@ router.post('/api/giftcode/create', requireAuth, ah(async (req, res) => {
 
     const fee = Math.ceil(amount * 0.03);
     const total = amount + fee;
-    const balance = await db.getCoins(key);
-    if (balance < total) return res.status(400).json({ error: `Không đủ xu (cần ${total}: ${amount} + phí ${fee}). Số dư: ${balance}.` });
+    // Trừ có điều kiện trước khi tạo mã (tránh check-then-act).
+    const debit = await db.tryDebitCoins(key, total);
+    if (!debit.ok) return res.status(400).json({ error: `Không đủ xu (cần ${total}: ${amount} + phí ${fee}). Số dư: ${debit.balance}.` });
 
     const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
     const code = 'USER-' + Array.from(crypto.randomBytes(5), b => chars[b % chars.length]).join('');
 
-    const newBalance = await db.updateCoins(key, -total);
+    const newBalance = debit.balance;
     try {
         await db.createGiftCode(code, amount);
     } catch (e) {
@@ -2533,13 +2583,23 @@ router.get('/api/device/umocloud/task/:taskId', requireAuth, ah(async (req, res)
                 umoTaskLocks.delete(taskId);
             }
         }
-    } else if (status === 'error' && saved.status !== 'refunded') {
+    } else if (status === 'error' && !['refunded', 'refunding'].includes(saved.status)) {
         if (!umoTaskLocks.has(taskId)) {
             umoTaskLocks.add(taskId);
             try {
                 const fresh = await readSaved();
-                if (fresh && fresh.status !== 'refunded') {
-                    const newBalance = await db.updateCoins(key, fresh.cost);
+                if (fresh && !['refunded', 'refunding'].includes(fresh.status)) {
+                    // Claim có điều kiện trước khi cộng coin: 2 lần poll không refund 2 lần.
+                    fresh.status = 'refunding';
+                    await db.setKv(kvKey, JSON.stringify(fresh));
+                    let newBalance;
+                    try {
+                        newBalance = await db.updateCoins(key, fresh.cost);
+                    } catch (e) {
+                        fresh.status = 'error';
+                        await db.setKv(kvKey, JSON.stringify(fresh)).catch(() => {});
+                        throw e;
+                    }
                     fresh.status = 'refunded';
                     fresh.newBalance = newBalance;
                     await db.setKv(kvKey, JSON.stringify(fresh));
@@ -4488,7 +4548,8 @@ async function invokeApi(method, routePath, options = {}) {
 
 module.exports = {
     router, isDiscordAdmin, balanceKey, COOKIE_NAME, requireAuth, requireAdmin, hasAdminRole, publicUser, invokeApi, setBotControl,
-    // Test-only: kiểm tra dọn bucket bộ nhớ.
+    // Test-only: kiểm tra dọn bucket bộ nhớ + dọn KV hết hạn.
     _rateBuckets: rateBuckets,
     _pruneRateBuckets: pruneRateBuckets,
+    _cleanupExpiredKv: cleanupExpiredKv,
 };

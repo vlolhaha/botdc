@@ -168,11 +168,11 @@ async function createRequest({ webUser, userKey, amountVnd, email, isAdmin = fal
         if (!pending.has(String(webUser.id)) && maxSlots > 0 && pending.size >= maxSlots) {
             throw new Error('Hiện đã đủ slot rút tiền đang xử lý, vui lòng thử lại sau.');
         }
-        const balance = await db.getCoins(key);
-        if (balance < amount.coins) {
-            throw new Error(`Bạn không đủ coin (cần ${amount.coins}). Số dư: ${balance}.`);
+        // Trừ có điều kiện: không tạo yêu cầu khi thực tế không bị trừ coin.
+        const debit = await db.tryDebitCoins(key, amount.coins);
+        if (!debit.ok) {
+            throw new Error(`Bạn không đủ coin (cần ${amount.coins}). Số dư: ${debit.balance}.`);
         }
-        await db.updateCoins(key, -amount.coins);
         const entry = {
             id: crypto.randomBytes(8).toString('hex'),
             userId: String(webUser.id),
@@ -200,7 +200,7 @@ async function createRequest({ webUser, userKey, amountVnd, email, isAdmin = fal
             await db.updateCoins(key, amount.coins).catch(() => {});
             throw e;
         }
-        return { request: entry, newBalance: balance - amount.coins };
+        return { request: entry, newBalance: debit.balance };
     });
 }
 

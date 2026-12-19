@@ -161,7 +161,14 @@ async function donate(id, { donorUser, donorKey, amount } = {}) {
             userId: String(donorUser.id), userKey: key, amount: pay, fee, createdAt: new Date().toISOString(),
         });
         if (donatedTotal(row) >= (Number(row.amount) || 0)) row.status = 'done';
-        await writeRequests(list);
+        try {
+            await writeRequests(list);
+        } catch (e) {
+            // Ghi yêu cầu lỗi trong khi coin đã chuyển: hoàn tác cả hai phía.
+            await db.updateCoins(key, total).catch(() => {});
+            await db.updateCoins(row.ownerKey, -pay).catch(() => {});
+            throw e;
+        }
         // debit.balance đã là số dư SAU khi trừ total.
         return { request: publicRequest(row), fee, total, newBalance: debit.balance };
     });

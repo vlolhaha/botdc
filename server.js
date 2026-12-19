@@ -381,7 +381,8 @@ async function getRedeemMeta(sid) {
 }
 
 async function setRedeemMeta(sid, meta) {
-    try { await db.setKv(`redeem_meta:${sid}`, JSON.stringify(meta || {})); }
+    // Có `at` để job dọn KV hết hạn biết entry cũ.
+    try { await db.setKv(`redeem_meta:${sid}`, JSON.stringify({ ...(meta || {}), at: Date.now() })); }
     catch (e) { console.error('[redeem] không lưu được meta:', e.message); }
 }
 
@@ -2325,10 +2326,11 @@ async function handleInteractionInner(interaction) {
             }
             if (!id) return interaction.editReply({ content: '❌ Cần `id` yêu cầu.' });
             if (action === 'huy') {
-                await web.invokeApi('post', `/api/donate/${encodeURIComponent(id)}/cancel`, { webUser });
+                // invokeApi khớp route theo path mẫu, không phải path đã resolve.
+                await web.invokeApi('post', '/api/donate/:id/cancel', { webUser, params: { id } });
                 return interaction.editReply({ content: '✅ Đã huỷ yêu cầu donate.' });
             }
-            const result = await web.invokeApi('post', `/api/donate/${encodeURIComponent(id)}/pay`, { webUser, body: { amount } });
+            const result = await web.invokeApi('post', '/api/donate/:id/pay', { webUser, params: { id }, body: { amount } });
             return interaction.editReply({ content: `✅ Đã donate ${result.total - result.fee} coin (phí ${result.fee}). Số dư: ${result.newBalance}.` });
         } catch (error) {
             return interaction.editReply({ content: `❌ ${error.message}`.slice(0, 1900) });
@@ -3038,6 +3040,11 @@ async function handleInteractionInner(interaction) {
             return interaction.reply({ content: '⏳ Chờ vài giây rồi thử lại.', flags: MessageFlags.Ephemeral });
         }
         bypassCooldown.set(userId, Date.now());
+        // Chặn Map phình mãi: dọn entry cũ khi vượt ngưỡng.
+        if (bypassCooldown.size > 500) {
+            const cutoff = Date.now() - 60 * 60 * 1000;
+            for (const [cooldownUser, at] of bypassCooldown) if (at < cutoff) bypassCooldown.delete(cooldownUser);
+        }
         await interaction.deferReply({ flags: MessageFlags.Ephemeral });
         const cost = economy.snapshot().deviceCosts.BYPASS || 10;
         const result = await bypassApi.bypassAndCharge({ provider, url: targetUrl, userKey: userId, cost });
@@ -3234,6 +3241,7 @@ async function handleInteractionInner(interaction) {
                 return await interaction.editReply({ content: '⏳ Bạn đang có nhiệm vụ chờ duyệt. Hãy đợi admin xác nhận trước khi nhận thêm.' });
             }
             const ytbUrl = process.env.YTB_CHANNEL_URL || 'https://youtube.com';
+            if (pendingStarUsers.size > 1000) pendingStarUsers.clear(); // chặn Set phình
             pendingStarUsers.add(userId);
             await interaction.editReply({
                 content: [

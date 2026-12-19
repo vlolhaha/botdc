@@ -125,6 +125,10 @@ async function badgeFor(user) {
     if (cached && Date.now() - cached.at < CACHE_TTL_MS) return cached.badge;
     const badge = await computeBadge(user, key);
     badgeCache.set(key, { at: Date.now(), badge });
+    // Map cache không phình mãi: dọn entry hết TTL khi vượt ngưỡng.
+    if (badgeCache.size > 2000) {
+        for (const [cacheKey, entry] of badgeCache) if (Date.now() - entry.at >= CACHE_TTL_MS) badgeCache.delete(cacheKey);
+    }
     return badge;
 }
 

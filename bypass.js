@@ -165,8 +165,12 @@ async function bypassAndCharge({ provider, url, userKey, cost, fetcher } = {}) {
     }
     const result = await bypass({ provider, url, fetcher });
     if (!result.ok) return { ...result, cost: 0 };
-    const newBalance = await db.updateCoins(key, -price);
-    return { ...result, cost: price, newBalance };
+    // Trừ SAU khi bypass xong (có thể tới 90s): dùng trừ có điều kiện để không mất phí/âm ví.
+    const debit = await db.tryDebitCoins(key, price);
+    if (!debit.ok) {
+        return { ok: false, error: `Số dư vừa thay đổi, không đủ ${price} xu để trừ phí.`, text: result.text, url: result.url, raw: result.raw, cost: 0 };
+    }
+    return { ...result, cost: price, newBalance: debit.balance };
 }
 
 module.exports = {

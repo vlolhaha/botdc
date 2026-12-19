@@ -628,6 +628,18 @@ async function issueToken(options = {}) {
     return `${payloadB64}.${mac}`;
 }
 
+// Khoá theo jti trong process: 2 request đồng thời không cùng qua bước đọc-kiểm-ghi.
+// GIỚI HẠN: multi-instance vẫn cần unique index/RPC ở DB.
+const jtiLocks = new Map();
+function withJtiLock(jti, fn) {
+    const name = String(jti);
+    const previous = jtiLocks.get(name) || Promise.resolve();
+    const run = previous.catch(() => {}).then(fn);
+    const tail = run.catch(() => {});
+    jtiLocks.set(name, tail);
+    return run.finally(() => { if (jtiLocks.get(name) === tail) jtiLocks.delete(name); });
+}
+
 /**
  * Kiểm tra proof và (mặc định) đánh dấu jti đã dùng - proof chỉ dùng 1 lần.
  * KV không hỗ trợ TTL nên bản ghi jti tự hết hạn theo exp của proof (120 giây).
@@ -639,18 +651,20 @@ async function consumeToken(token, options = {}) {
     if (!payload) return null;
     const jti = String(payload.jti || '');
     if (!jti) return null;
-    const key = PROOF_JTI_PREFIX + sha256(jti);
-    const raw = await db.getKv(key);
-    if (raw) {
-        let seen = null;
-        try { seen = JSON.parse(raw); } catch (e) { seen = null; }
-        // jti cũ nhưng proof đã hết hạn thì coi như chưa dùng (verifyToken đã chặn exp).
-        if (seen && Number(seen.exp) > Date.now()) return null;
-    }
-    if (opts.consume !== false) {
-        await db.setKv(key, JSON.stringify({ at: Date.now(), exp: Number(payload.exp) || Date.now() + PROOF_TTL_MS }));
-    }
-    return payload;
+    return await withJtiLock(jti, async () => {
+        const key = PROOF_JTI_PREFIX + sha256(jti);
+        const raw = await db.getKv(key);
+        if (raw) {
+            let seen = null;
+            try { seen = JSON.parse(raw); } catch (e) { seen = null; }
+            // jti cũ nhưng proof đã hết hạn thì coi như chưa dùng (verifyToken đã chặn exp).
+            if (seen && Number(seen.exp) > Date.now()) return null;
+        }
+        if (opts.consume !== false) {
+            await db.setKv(key, JSON.stringify({ at: Date.now(), exp: Number(payload.exp) || Date.now() + PROOF_TTL_MS }));
+        }
+        return payload;
+    });
 }
 
 /** Kiểm tra proof HMAC; trả payload nếu hợp lệ và còn hạn, ngược lại null. */

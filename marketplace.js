@@ -251,13 +251,14 @@ async function decideComplaint(complaintId, approve, note = '') {
     const order = await db.getOrder(complaint.order_id);
     if (order) {
         if (accepted) {
-            // Seller mất tiền: không giải ngân khoản đang giữ.
-            await updateOrderAndHistory(order, { payout_state: 'lost' });
+            // Seller mất tiền: không giải ngân khoản đang giữ. 'released' là terminal - không ghi đè.
+            if (order.payout_state !== 'released') await updateOrderAndHistory(order, { payout_state: 'lost' });
         } else {
             // Bác bỏ: seller được nhận tiền (nếu chưa trả).
             let updated = await updateOrderAndHistory(order, { status: 'completed' });
             updated = await releasePayout(updated);
-            if (updated.payout_state !== 'released' && Number(updated.seller_amount) > 0) {
+            // Chỉ trả ở nhánh fallback khi payout còn đang giữ; 'released'/'lost' là terminal.
+            if (['pending', 'complained'].includes(String(updated.payout_state)) && Number(updated.seller_amount) > 0) {
                 const user = await safe(() => db.getWebUserById(updated.seller_id), null);
                 const key = user ? balanceKey(user) : `web_${updated.seller_id}`;
                 if (updated.currency === 'acoin') await db.updateAcoin(key, Number(updated.seller_amount));
@@ -1127,7 +1128,11 @@ router.post('/api/orders/:id/complain', requireAuth, ah(async (req, res) => {
         id: randomId(), order_id: order.id, shop_id: order.shop_id, seller_id: order.seller_id,
         buyer_id: order.buyer_id, reason, status: 'pending',
     });
-    await updateOrderAndHistory(order, { status: 'complained', payout_state: 'complained' });
+    // Chỉ giữ payout khi còn pending; 'released'/'lost' là terminal, không đổi.
+    await updateOrderAndHistory(order, {
+        status: 'complained',
+        ...(order.payout_state === 'pending' ? { payout_state: 'complained' } : {}),
+    });
     hook('web:order:complain', { id: complaint.id, orderId: order.id });
     res.json({ ok: true, complaint });
 }));

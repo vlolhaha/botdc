@@ -101,14 +101,16 @@ Tạo token GitHub có quyền `gist` và điền `GITHUB_TOKEN`. Khi admin tạ
 
 Nếu chưa có `GITHUB_TOKEN`, kho được lưu tạm trong DB (chế độ local) để test.
 
-### Shop API Meows (Gmail Domain)
-Shop có sẵn mặt hàng hệ thống **Gmail Domain live 1h-2h (có hộp thư/box)** — logo Gmail, giá **300 xu/cái**. Mặt hàng này không dùng Gist:
+### Shop API Meows (Gmail)
+Shop có sẵn mặt hàng hệ thống **Gmail Domain live 1h-2h (có hộp thư/box)** — logo Gmail, giá **300 xu/cái** (giá shop do admin đặt). Mặt hàng này không dùng Gist:
 
-1. Tồn kho đọc trực tiếp từ `GET https://meows.vn/api/accounts` (product `3673`), cache 15 giây.
-2. Khi mua, server gọi `POST https://meows.vn/api/buy/2` bằng **cookie Meows đã lưu ở Quản trị → Cookie** (giống luồng mua UGPhone/VSPhone). Thiếu cookie sẽ báo lỗi và hoàn coin.
-3. Server lưu `orderId` + tên mặt hàng + user vào KV, tạo đơn tạm rồi gọi `GET https://meows.vn/api/history-order-accounts/<orderId>` đến khi có `account_info` mới lưu `mail|mật khẩu` vào đơn.
+1. Danh sách loại Gmail (subType) đọc trực tiếp từ `GET https://meows.vn/api/accounts`, lọc `group_id = 24` (Gmail): `service_name`, `count` (tồn kho) và `price` (giá coin của Meows). Cache 15 giây.
+2. Khi mua, server gọi `POST https://meows.vn/api/buy/24` với body `{ quantity, subType }` bằng **cookie Meows đã lưu ở Quản trị → Cookie** (giống luồng mua UGPhone/VSPhone). Thiếu cookie, 401/403 hoặc `success:false` sẽ báo lỗi và hoàn coin vì chưa có đơn.
+3. Server lưu `orderId` + tên mặt hàng + user vào KV, tạo đơn tạm rồi gọi `GET https://meows.vn/api/history-order-accounts/<orderId>` đến khi có `account_info` mới lưu các tài khoản (mỗi tài khoản 1 dòng) vào đơn.
 4. Web poll `GET /api/shop/order/:orderId` tới khi xong; nếu user đóng tab, lần sau mở **Đồ đã mua** server tự đồng bộ lại các đơn API còn treo.
-5. Đơn API lưu thêm cột `purchases.api_order_id` (có sẵn trong `supabase_setup.sql`; DB cũ chạy `alter table purchases add column if not exists api_order_id text;`).
+5. Đơn API lưu thêm cột `purchases.api_order_id` (= `orderId` của Meows; có sẵn trong `supabase_setup.sql`; DB cũ chạy `alter table purchases add column if not exists api_order_id text;`).
+
+**Chọn subType:** người mua chọn loại Gmail trên web (kèm tồn kho/giá Meows); lệnh Discord `/buy` có thêm option `loai`. Nếu không truyền, server chọn theo thứ tự: biến môi trường `MEOWS_SHOP_SUBTYPE` → loại khớp tên mặt hàng cũ → loại rẻ nhất còn hàng.
 
 Có thể đổi domain API bằng biến môi trường `MEOWS_SHOP_API_BASE` (mặc định `https://meows.vn`).
 

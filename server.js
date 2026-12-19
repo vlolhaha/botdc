@@ -1380,7 +1380,8 @@ client.once('clientReady', async () => {
                 )),
         new SlashCommandBuilder().setName('buy').setDescription('Mua sản phẩm trong shop bằng xu')
             .addStringOption(o => o.setName('item_id').setDescription('ID sản phẩm (xem /shop)').setRequired(true))
-            .addIntegerOption(o => o.setName('soluong').setDescription('Số lượng (1-10)').setRequired(false).setMinValue(1).setMaxValue(10)),
+            .addIntegerOption(o => o.setName('soluong').setDescription('Số lượng (1-10)').setRequired(false).setMinValue(1).setMaxValue(10))
+            .addStringOption(o => o.setName('loai').setDescription('Loại Gmail (subType) - chỉ dùng cho hàng API Meows').setRequired(false)),
         new SlashCommandBuilder().setName('leaderboard').setDescription('Xem bảng xếp hạng xu, nạp tiền hoặc vượt link')
             .addStringOption(o => o.setName('loai').setDescription('Loại bảng xếp hạng').setRequired(true)
                 .addChoices(
@@ -2942,6 +2943,7 @@ async function handleInteractionInner(interaction) {
     if (interaction.commandName === 'buy') {
         const itemId = String(interaction.options.getString('item_id') || '');
         const quantity = interaction.options.getInteger('soluong') || 1;
+        const requestedSubType = String(interaction.options.getString('loai') || '').trim();
         if (quantity < 1 || quantity > 10) {
             return interaction.reply({ content: '❌ Số lượng từ 1-10.', flags: MessageFlags.Ephemeral });
         }
@@ -2964,7 +2966,15 @@ async function handleInteractionInner(interaction) {
                 } catch (e) {
                     return interaction.editReply({ content: `❌ Không đọc được tồn kho API Meows: ${e.message}`.slice(0, 1900) });
                 }
-                if (info.stock < quantity) return interaction.editReply({ content: `❌ Kho chỉ còn ${info.stock} sản phẩm.` });
+                let choice;
+                try {
+                    choice = meowsShop.resolveSubType(info, requestedSubType, { itemName: item.name });
+                } catch (e) {
+                    return interaction.editReply({ content: `❌ ${e.message}`.slice(0, 1900) });
+                }
+                if (choice.stock < quantity) {
+                    return interaction.editReply({ content: `❌ Loại "${choice.serviceName}" chỉ còn ${choice.stock} sản phẩm.` });
+                }
 
                 const total = Number(item.price) * quantity;
                 const balance = await db.getCoins(userId);
@@ -2978,7 +2988,8 @@ async function handleInteractionInner(interaction) {
                 try {
                     result = await meowsShop.startPurchase({
                         item, quantity, user: webUser, total,
-                        unitPrice: Number(item.price), serviceName: info.name,
+                        unitPrice: Number(item.price), serviceName: choice.serviceName,
+                        subTypes: info.subTypes, itemName: item.name,
                         timeoutMs: 5000, intervalMs: 1500,
                     });
                 } catch (e) {

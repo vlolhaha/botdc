@@ -1991,6 +1991,10 @@ function publicItem(item) {
         stock: Number(item.stock) || 0,
         active: item.active !== false,
         api: meowsShop.isApiItem(item),
+        subTypes: Array.isArray(item.subTypes)
+            ? item.subTypes.map(s => ({ serviceName: s.serviceName, price: s.price, stock: s.stock, note: s.note || '' }))
+            : undefined,
+        defaultSubType: item.defaultSubType || '',
     };
 }
 
@@ -2027,7 +2031,16 @@ router.post('/api/shop/buy', requireAuth, ah(async (req, res) => {
         } catch (e) {
             return res.status(503).json({ error: `Không đọc được tồn kho API Meows: ${e.message}` });
         }
-        if (info.stock < quantity) return res.status(400).json({ error: `Kho chỉ còn ${info.stock} sản phẩm.` });
+        // Chọn subType trước khi trừ coin: lỗi cấu hình/loại hết hàng không cần hoàn coin.
+        let choice;
+        try {
+            choice = meowsShop.resolveSubType(info, req.body.subType, { itemName: item.name });
+        } catch (e) {
+            return res.status(400).json({ error: e.message });
+        }
+        if (choice.stock < quantity) {
+            return res.status(400).json({ error: `Loại "${choice.serviceName}" chỉ còn ${choice.stock} sản phẩm.` });
+        }
 
         const total = Number(item.price) * quantity;
         const key = balanceKey(req.webUser);
@@ -2043,7 +2056,8 @@ router.post('/api/shop/buy', requireAuth, ah(async (req, res) => {
             // Chỉ chờ ngắn; nếu API chưa trả thì client poll /api/shop/order/:orderId.
             const result = await meowsShop.startPurchase({
                 item, quantity, user: req.webUser, total,
-                unitPrice: Number(item.price), serviceName: info.name,
+                unitPrice: Number(item.price), serviceName: choice.serviceName,
+                subTypes: info.subTypes, itemName: item.name,
                 timeoutMs: 4000, intervalMs: 1200,
             });
             hook('web:shop:purchase', {
@@ -2064,6 +2078,7 @@ router.post('/api/shop/buy', requireAuth, ah(async (req, res) => {
                 newBalance,
                 quantity,
                 itemName: item.name,
+                subType: choice.serviceName,
             });
         } catch (e) {
             // Chưa đặt được đơn (không có orderId) mới hoàn coin.

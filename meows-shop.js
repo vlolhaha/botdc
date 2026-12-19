@@ -1,11 +1,15 @@
 /**
- * Sản phẩm Shop lấy từ API Meows (meows.vn/api/accounts).
+ * Sản phẩm Shop lấy từ API Meows (meows.vn/api/accounts) - nhóm Gmail (group_id 24).
  *
  * Luồng mua:
- *   POST /api/buy/<group_id>  -> orderId
+ *   GET  /api/accounts                      -> danh sách subType (service_name, giá, tồn)
+ *   POST /api/buy/24 { quantity, subType }   -> orderId
  *   lưu orderId + purchase tạm (accounts rỗng)
- *   GET /api/history-order-accounts/<orderId> tới khi có account_info
- *   cập nhật đúng purchase đó bằng mail|pass, không tạo đơn trùng.
+ *   GET  /api/history-order-accounts/<orderId> tới khi có account_info
+ *   cập nhật đúng purchase đó bằng account_info (mail|pass), không tạo đơn trùng.
+ *
+ * subType được chọn theo thứ tự: tham số người mua gửi lên -> biến môi trường
+ * MEOWS_SHOP_SUBTYPE -> subType khớp tên mặt hàng cũ -> subType rẻ nhất còn hàng.
  *
  * OrderId luôn được lưu trong KV để client có thể poll lại sau khi tải trang,
  * và `/api/purchases` cũng tự đồng bộ các đơn API còn treo.
@@ -17,18 +21,24 @@ const services = require('./services');
 
 const API_BASE = String(process.env.MEOWS_SHOP_API_BASE || 'https://meows.vn').replace(/\/+$/, '');
 const ITEM_ID = 'meows_gmail_domain';
-const GROUP_ID = 2;
-const PRODUCT_ID = '3673';
-// subType của API phải giữ nguyên service_name gốc (có emoji).
-const SERVICE_NAME = 'Gmail Domain live 1h-2h✔️có hộp thư/box/gmail✔️';
+const GROUP_ID = 24;
+const GROUP_NAME = 'Gmail';
+// Có thể ép subType mặc định bằng service_name (ví dụ MEOWS_SHOP_SUBTYPE="Gmail thường").
+const SUBTYPE_ENV = 'MEOWS_SHOP_SUBTYPE';
 const ITEM_NAME = 'Gmail Domain live 1h-2h (có hộp thư/box)';
 // Mô tả hiển thị trong Shop (chỉ là text, không ảnh hưởng luồng mua).
 const ITEM_DESCRIPTION = [
-    'Tài khoản Google Workspace.',
+    'Tài khoản Gmail giao tự động từ API Meows.',
     'Định dạng: Email|Mật khẩu.',
+    'Chọn loại Gmail (subType) theo giá và tồn kho hiển thị.',
     'Sau khi thanh toán, hệ thống chờ API trả tài khoản rồi lưu vào Lịch sử đơn hàng.',
 ].join('\n');
 const LEGACY_DESCRIPTIONS = [
+    [
+        'Tài khoản Google Workspace.',
+        'Định dạng: Email|Mật khẩu.',
+        'Sau khi thanh toán, hệ thống chờ API trả tài khoản rồi lưu vào Lịch sử đơn hàng.',
+    ].join('\n'),
     [
         'Hàng tự động lấy từ API Meows.',
         'Tài khoản trả về theo định dạng: Email|Mật khẩu.',
@@ -41,7 +51,7 @@ const ORDER_PREFIX = 'meows_api_order:';
 const STOCK_TTL_MS = 15 * 1000;
 const DEFAULT_WAIT_MS = 4 * 1000;
 const POLL_MS = 1200;
-const UA = 'Mozilla/5.0 (Linux; Android 10; S28 Ultra Build/QP1A.190711.020) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/157.0.8103.52 Mobile Safari/537.36';
+const UA = services.MEOWS_UA;
 
 let stockCache = { at: 0, value: null };
 let productInfoCache = { at: 0, value: null };
@@ -61,16 +71,18 @@ function rowsFrom(data) {
     return [];
 }
 
-function findProductRow(rows) {
-    return rows.find(row => String(row && (row.api_product_id ?? row.product_id) || '') === PRODUCT_ID)
-        || rows.find(row => String(row && row.service_name || '') === SERVICE_NAME)
-        || null;
-}
-
 function parseCount(value) {
     if (value === 'inf' || value === 'INF' || value === Infinity) return 9999;
     const count = Number(value);
     return Number.isFinite(count) ? Math.max(0, Math.floor(count)) : 0;
+}
+
+/** Chuẩn hoá tên để so khớp tên mặt hàng cũ với service_name (bỏ dấu, emoji, khoảng trắng). */
+function normalizeName(value) {
+    return String(value || '')
+        .toLowerCase()
+        .normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+        .replace(/[^a-z0-9]+/g, '');
 }
 
 async function cookieHeader() {
@@ -79,21 +91,21 @@ async function cookieHeader() {
 }
 
 /**
- * Gọi API Meows. `/api/accounts` là public; mua/history dùng đúng cookie admin
- * đã lưu (giống luồng mua UGPhone/VSPhone), thiếu cookie thì báo lỗi ngay.
+ * Gọi API Meows. Endpoint accounts có thể gọi công khai (vẫn gửi cookie nếu có);
+ * mua/history bắt buộc dùng đúng cookie admin đã lưu, thiếu cookie thì báo lỗi ngay.
  */
-async function apiRequest(pathname, { method = 'GET', body = null, auth = true, timeout = 30000, includeReader = false } = {}) {
+async function apiRequest(pathname, { method = 'GET', body = null, auth = true, referer, timeout = 30000, includeReader = false } = {}) {
     const headers = {
         Accept: 'application/json',
         Origin: API_BASE,
-        Referer: `${API_BASE}/client/cloud-manager`,
+        Referer: referer || `${API_BASE}/client/account`,
         'User-Agent': UA,
     };
     if (body) headers['Content-Type'] = 'application/json';
-    if (auth) {
+    if (auth !== false) {
         const cookie = await cookieHeader();
-        if (!cookie) throw new Error('Admin chưa lưu cookie Meows (Quản trị → Cookie).');
-        headers.Cookie = cookie;
+        if (cookie) headers.Cookie = cookie;
+        else if (auth !== 'optional') throw new Error('Admin chưa lưu cookie Meows (Quản trị → Cookie).');
     }
 
     const result = await services.requestWithFallback(`${API_BASE}${pathname}`, {
@@ -107,6 +119,10 @@ async function apiRequest(pathname, { method = 'GET', body = null, auth = true, 
     let data = null;
     try { data = JSON.parse(result.raw); } catch (e) { /* giữ raw để báo lỗi */ }
     if (!result.ok) {
+        // 401/403 gần như luôn là cookie hết hạn/chặn -> báo rõ để admin đổi cookie.
+        if (result.status === 401 || result.status === 403) {
+            throw new Error(`Cookie Meows hết hạn hoặc bị chặn (HTTP ${result.status}).`);
+        }
         const message = (data && (data.error || data.message || data.msg))
             || `API Meows trả HTTP ${result.status}`;
         throw new Error(String(message));
@@ -118,20 +134,59 @@ async function apiRequest(pathname, { method = 'GET', body = null, auth = true, 
     return data;
 }
 
+/**
+ * Đọc danh sách sản phẩm Gmail từ /api/accounts.
+ * Mỗi dòng: service_name = subType, count = tồn kho, price = giá coin của Meows.
+ */
+function parseAccounts(data) {
+    const mapped = rowsFrom(data)
+        .filter(row => String(row && row.group_id) === String(GROUP_ID))
+        .map(row => ({
+            groupId: Number(row.group_id) || GROUP_ID,
+            groupName: String(row.group_name || GROUP_NAME),
+            serviceName: String(row.service_name || '').trim(),
+            stock: parseCount(row.count),
+            price: Math.max(0, Number(row.price) || 0),
+            note: String(row.note || ''),
+            timeUpload: row.time_upload || '',
+            apiAccountId: String(row.api_account_id ?? ''),
+            apiProductId: String(row.api_product_id ?? ''),
+            productId: String(row.product_id ?? ''),
+        }))
+        .filter(row => row.serviceName);
+
+    // Cùng service_name có thể xuất hiện nhiều dòng: gộp tồn kho, giữ giá thấp nhất.
+    const byName = new Map();
+    for (const row of mapped) {
+        const existing = byName.get(row.serviceName);
+        if (!existing) {
+            byName.set(row.serviceName, row);
+            continue;
+        }
+        existing.stock += row.stock;
+        if (row.price && (!existing.price || row.price < existing.price)) existing.price = row.price;
+        if (!existing.note && row.note) existing.note = row.note;
+    }
+    return [...byName.values()];
+}
+
+function totalStock(subTypes) {
+    return (Array.isArray(subTypes) ? subTypes : []).reduce((sum, row) => sum + parseCount(row && row.stock), 0);
+}
+
 async function getProductInfo(force = false) {
     if (!force && productInfoCache.value && Date.now() - productInfoCache.at < STOCK_TTL_MS) {
         return productInfoCache.value;
     }
-    const data = await apiRequest('/api/accounts', { auth: false, includeReader: true, timeout: 12000 });
-    const row = findProductRow(rowsFrom(data));
-    if (!row) throw new Error('Không tìm thấy sản phẩm Gmail trên API Meows.');
+    const data = await apiRequest('/api/accounts', { auth: 'optional', includeReader: true, timeout: 12000 });
+    const subTypes = parseAccounts(data);
+    if (!subTypes.length) throw new Error(`Không tìm thấy sản phẩm ${GROUP_NAME} (group ${GROUP_ID}) trên API Meows.`);
     const info = {
-        row,
-        stock: parseCount(row.count),
-        name: String(row.service_name || SERVICE_NAME),
-        note: String(row.note || ''),
-        groupId: Number(row.group_id) || GROUP_ID,
-        productId: String(row.api_product_id ?? row.product_id ?? PRODUCT_ID),
+        subTypes,
+        stock: totalStock(subTypes),
+        name: (subTypes.find(row => row.stock > 0) || subTypes[0]).serviceName,
+        note: subTypes.find(row => row.note)?.note || '',
+        groupId: GROUP_ID,
     };
     productInfoCache = { at: Date.now(), value: info };
     stockCache = { at: Date.now(), value: info.stock };
@@ -144,6 +199,49 @@ async function getStock(force = false) {
     }
     const info = await getProductInfo(true);
     return info.stock;
+}
+
+function findSubType(subTypes, name) {
+    const needle = String(name || '').trim();
+    if (!needle) return null;
+    const list = Array.isArray(subTypes) ? subTypes : [];
+    return list.find(row => String(row.serviceName) === needle)
+        || list.find(row => String(row.serviceName).toLowerCase() === needle.toLowerCase())
+        || null;
+}
+
+/**
+ * Chọn subType để mua. requested rỗng thì dùng MEOWS_SHOP_SUBTYPE, sau đó tới
+ * subType khớp tên mặt hàng cũ, cuối cùng là subType rẻ nhất còn hàng.
+ */
+function resolveSubType(info, requested, { itemName } = {}) {
+    const subTypes = Array.isArray(info && info.subTypes) ? info.subTypes : (Array.isArray(info) ? info : []);
+    if (!subTypes.length) throw new Error('Chưa có dữ liệu sản phẩm Meows để chọn loại Gmail.');
+
+    const wanted = String(requested || '').trim() || String(process.env[SUBTYPE_ENV] || '').trim();
+    if (wanted) {
+        const row = findSubType(subTypes, wanted);
+        if (!row) throw new Error(`Không có loại Gmail "${wanted}" trên Meows.`);
+        if (row.stock < 1) throw new Error(`Loại Gmail "${row.serviceName}" đã hết hàng.`);
+        return row;
+    }
+
+    const needle = normalizeName(itemName || ITEM_NAME);
+    if (needle) {
+        const matched = subTypes
+            .filter(row => row.stock > 0)
+            .find(row => {
+                const name = normalizeName(row.serviceName);
+                return name && (name.includes(needle) || needle.includes(name));
+            });
+        if (matched) return matched;
+    }
+
+    const cheapest = subTypes
+        .filter(row => row.stock > 0)
+        .sort((a, b) => (a.price - b.price) || (b.stock - a.stock))[0];
+    if (!cheapest) throw new Error(`Hết hàng ${GROUP_NAME} trên Meows.`);
+    return cheapest;
 }
 
 /** Đổi mô tả cũ sang mô tả mới; giữ nguyên nếu admin đã sửa thành text khác. */
@@ -162,7 +260,9 @@ async function withLiveStock(item, { force = false } = {}) {
     try {
         const info = await getProductInfo(force);
         await db.updateShopItem(ITEM_ID, { stock: info.stock }).catch(() => null);
-        return { ...item, stock: info.stock, api: true };
+        let defaultSubType = '';
+        try { defaultSubType = resolveSubType(info, '', { itemName: item.name }).serviceName; } catch (e) { /* hết hàng */ }
+        return { ...item, stock: info.stock, subTypes: info.subTypes, defaultSubType, api: true };
     } catch (e) {
         return { ...item, api: true, stockError: e.message };
     }
@@ -215,16 +315,19 @@ async function getOrder(orderId) {
 }
 
 async function placeBuy(quantity, serviceName) {
+    const subType = String(serviceName || '').trim();
+    if (!subType) throw new Error('Chưa chọn loại Gmail (subType) để mua.');
     const data = await apiRequest(`/api/buy/${GROUP_ID}`, {
         method: 'POST',
-        body: { quantity, subType: String(serviceName || SERVICE_NAME) },
+        body: { quantity, subType },
         timeout: 60000,
     });
     const orderId = String((data && (data.orderId || data.order_id || data.id)) || '').trim();
     if (!orderId) throw new Error('API Meows không trả orderId.');
-    return { orderId, data };
+    return { orderId, data, subType };
 }
 
+/** Phòng khi API mua trả tài khoản ngay trong response (hiện tại thì không). */
 function accountsFromBuy(data) {
     const rows = rowsFrom(data);
     const accounts = rows
@@ -236,9 +339,11 @@ function accountsFromBuy(data) {
 }
 
 async function fetchHistory(orderId) {
-    const data = await apiRequest(`/api/history-order-accounts/${encodeURIComponent(orderId)}`, {
+    const id = encodeURIComponent(orderId);
+    const data = await apiRequest(`/api/history-order-accounts/${id}`, {
         timeout: 30000,
         includeReader: true,
+        referer: `${API_BASE}/client/history/order/${id}`,
     });
     const rows = rowsFrom(data);
     const accounts = rows
@@ -344,17 +449,23 @@ function pendingPurchase(record) {
 }
 
 /**
- * Mua hàng API. Trả { orderId, pending, accounts, record, error }.
+ * Mua hàng API. Trả { orderId, pending, accounts, record, subType, error }.
  * Sau khi API mua trả orderId thì KHÔNG ném lỗi nữa (tránh hoàn coin oan),
  * mọi lỗi lấy history chỉ được lưu vào record để client poll tiếp.
  */
-async function startPurchase({ item, quantity, user, total, unitPrice, serviceName, timeoutMs, intervalMs } = {}) {
+async function startPurchase({ item, quantity, user, total, unitPrice, serviceName, subTypes, itemName, timeoutMs, intervalMs } = {}) {
     const qty = Math.max(1, parseInt(quantity, 10) || 1);
-    const buy = await placeBuy(qty, serviceName);
+    const list = Array.isArray(subTypes) ? subTypes : (item && item.subTypes);
+    const choice = resolveSubType({ subTypes: list }, serviceName, { itemName: itemName || (item && item.name) });
+    if (choice.stock < qty) throw new Error(`Loại Gmail "${choice.serviceName}" chỉ còn ${choice.stock} tài khoản.`);
+
+    const buy = await placeBuy(qty, choice.serviceName);
     const orderId = buy.orderId;
     const record = {
         purchaseId: crypto.randomUUID(),
         orderId,
+        subType: choice.serviceName,
+        subTypePrice: choice.price,
         userId: String(user && user.id || ''),
         username: String(user && user.username || ''),
         itemId: String(item && item.id || ITEM_ID),
@@ -383,13 +494,13 @@ async function startPurchase({ item, quantity, user, total, unitPrice, serviceNa
         const immediate = accountsFromBuy(buy.data);
         if (immediate.length >= qty) {
             const done = await finalizeOrder(record, immediate, []);
-            return { orderId, pending: false, accounts: immediate, record: done };
+            return { orderId, subType: choice.serviceName, pending: false, accounts: immediate, record: done };
         }
 
         const history = await waitForHistory(orderId, qty, { timeoutMs, intervalMs });
         if (history.ready) {
             const done = await finalizeOrder(record, history.accounts, history.rows);
-            return { orderId, pending: false, accounts: history.accounts, record: done };
+            return { orderId, subType: choice.serviceName, pending: false, accounts: history.accounts, record: done };
         }
         if (history.accounts.length) {
             record.accounts = history.accounts;
@@ -398,12 +509,12 @@ async function startPurchase({ item, quantity, user, total, unitPrice, serviceNa
         record.lastError = 'API chưa trả đủ tài khoản.';
         record.updatedAt = new Date().toISOString();
         await saveOrder(record).catch(() => {});
-        return { orderId, pending: true, accounts: [], record };
+        return { orderId, subType: choice.serviceName, pending: true, accounts: [], record };
     } catch (e) {
         record.lastError = e.message;
         record.updatedAt = new Date().toISOString();
         await saveOrder(record).catch(() => {});
-        return { orderId, pending: true, accounts: [], record, error: e.message };
+        return { orderId, subType: choice.serviceName, pending: true, accounts: [], record, error: e.message };
     }
 }
 
@@ -442,6 +553,7 @@ async function refreshPurchase(purchase) {
         record = {
             purchaseId: purchase.id,
             orderId,
+            subType: '',
             userId: String(purchase.web_user_id || ''),
             username: '',
             itemId: String(purchase.item_id || ITEM_ID),
@@ -470,8 +582,8 @@ module.exports = {
     API_BASE,
     ITEM_ID,
     GROUP_ID,
-    PRODUCT_ID,
-    SERVICE_NAME,
+    GROUP_NAME,
+    SUBTYPE_ENV,
     ITEM_NAME,
     ITEM_DESCRIPTION,
     PRICE,
@@ -485,6 +597,10 @@ module.exports = {
     withLiveStock,
     ensureItem,
     syncStock,
+    parseAccounts,
+    totalStock,
+    resolveSubType,
+    normalizeName,
     startPurchase,
     refreshOrder,
     refreshPurchase,

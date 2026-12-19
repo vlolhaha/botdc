@@ -1973,20 +1973,37 @@ function renderPurchases(list) {
 function buyItem(itemId) {
   const item = state.shop.find(i => i.id === itemId);
   if (!item) return;
+  // Hàng API Meows có nhiều loại (subType); xếp loại mặc định của server lên đầu.
+  const subTypes = (item.subTypes || [])
+    .filter(s => Number(s.stock) > 0)
+    .sort((a, b) => (a.serviceName === item.defaultSubType ? -1 : b.serviceName === item.defaultSubType ? 1 : 0));
+  const subField = subTypes.length
+    ? `<label style="margin-top:14px">${esc(t('shop.accountType'))}<select id="buy-subtype">${subTypes.map(s => `<option value="${esc(s.serviceName)}">${esc(s.serviceName)} · ${esc(t('shop.stock', { count: num(s.stock) }))}${s.price ? ` · ${num(s.price)} Meows` : ''}</option>`).join('')}</select></label>`
+    : '';
   const wrap = document.createElement('div');
   wrap.innerHTML = `
     <p class="muted">${esc(item.name)} — <b class="price">${esc(priceLabel(item.price, item.currency, item.priceText))}</b> · ${esc(t('shop.stock', { count: num(item.stock) }))}</p>
+    ${subField}
     <label style="margin-top:14px">${esc(t('shop.quantity'))}<input id="buy-qty" type="number" min="1" max="${item.stock}" value="1" /></label>
     <div class="fee-preview" id="buy-total"></div>`;
   const price = Number(item.price) || 0;
   const currency = item.currency;
   const totalEl = wrap.querySelector('#buy-total');
+  const subEl = wrap.querySelector('#buy-subtype');
+  const qtyEl = wrap.querySelector('#buy-qty');
+  const maxQty = () => {
+    const row = subEl && subTypes.find(s => s.serviceName === subEl.value);
+    return Math.max(1, Math.min(item.stock, Number(row ? row.stock : item.stock) || 1));
+  };
+  const clampQty = () => Math.max(1, Math.min(maxQty(), parseInt(qtyEl.value, 10) || 1));
   const updateTotal = () => {
-    const q = Math.max(1, Math.min(item.stock, parseInt(wrap.querySelector('#buy-qty').value, 10) || 1));
+    qtyEl.max = String(maxQty());
+    const q = clampQty();
     setText(totalEl, t('shop.total', { total: priceLabel(price * q, currency, item.priceText) }));
   };
   updateTotal();
-  wrap.querySelector('#buy-qty').addEventListener('input', updateTotal);
+  qtyEl.addEventListener('input', updateTotal);
+  if (subEl) subEl.addEventListener('change', updateTotal);
   openModal({
     title: t('shop.confirm'),
     body: wrap,
@@ -1994,10 +2011,12 @@ function buyItem(itemId) {
       { label: t('auth.cancel'), onClick: closeModal },
       {
         label: t('dashboard.buyNow'), className: 'btn-primary', onClick: async btn => {
-          const quantity = Math.max(1, Math.min(item.stock, parseInt(wrap.querySelector('#buy-qty').value, 10) || 1));
+          const quantity = clampQty();
           btn.disabled = true;
           try {
-            const data = await api('/api/shop/buy', { method: 'POST', body: JSON.stringify({ itemId, quantity }) });
+            const body = { itemId, quantity };
+            if (subEl) body.subType = subEl.value;
+            const data = await api('/api/shop/buy', { method: 'POST', body: JSON.stringify(body) });
             closeModal();
             await refreshUser();
             if (data.pending) {

@@ -521,6 +521,10 @@ app.get('/redeem', async (req, res) => {
   // ===== Anti-bypass: thu thập tín hiệu client (chỉ boolean/enum, không nội dung DOM) =====
   var nativeApi = { fetch: window.fetch, stringify: JSON.stringify, now: performance.now };
   var baseline = null;
+  var interacted = false;
+  ['pointerdown', 'keydown', 'touchstart', 'click'].forEach(function (name) {
+    try { window.addEventListener(name, function () { interacted = true; }, { passive: true }); } catch (e) {}
+  });
   function snapshotNodes() {
     return {
       scripts: document.scripts.length,
@@ -542,10 +546,69 @@ app.get('/redeem', async (req, res) => {
     }).observe(document.documentElement, { childList: true, subtree: true });
   } catch (e) { /* ignore */ }
 
-  function collectClientSignals() {
+  function isMobileUa() { return /Mobi|Android|iPhone|iPad|iPod/i.test(navigator.userAgent || ''); }
+  function isChromiumUa() { return /Chrome|Chromium|Edg\//i.test(navigator.userAgent || ''); }
+  function cdpArtifactCount() {
+    try {
+      var hit = function (obj) {
+        return Object.getOwnPropertyNames(obj).filter(function (k) {
+          return k.indexOf('cdc_') === 0 || k.indexOf('$cdc_') === 0;
+        }).length;
+      };
+      return hit(window) + hit(document);
+    } catch (e) { return 0; }
+  }
+  function softwareGl() {
+    try {
+      var canvas = document.createElement('canvas');
+      var gl = canvas.getContext('webgl') || canvas.getContext('experimental-webgl');
+      if (!gl) return false;
+      var ext = gl.getExtension('WEBGL_debug_renderer_info');
+      var renderer = ext ? String(gl.getParameter(ext.UNMASKED_RENDERER_WEBGL) || '') : String(gl.getParameter(gl.RENDERER) || '');
+      return /SwiftShader|llvmpipe|softpipe|ANGLE \(Google, Vulkan/i.test(renderer);
+    } catch (e) { return false; }
+  }
+  // Incognito/private: thử ghi storage, mở IndexedDB, đọc quota (chỉ thu thập, server quyết định).
+  function storageProbeFailed() {
+    var failed = false;
+    try { localStorage.setItem('__ast_probe', '1'); localStorage.removeItem('__ast_probe'); } catch (e) { failed = true; }
+    try { sessionStorage.setItem('__ast_probe', '1'); sessionStorage.removeItem('__ast_probe'); } catch (e) { failed = true; }
+    return failed;
+  }
+  function idbProbeFailed() {
+    return new Promise(function (resolve) {
+      var done = false;
+      var finish = function (value) { if (!done) { done = true; resolve(value); } };
+      try {
+        var req = indexedDB.open('__ast_probe', 1);
+        req.onupgradeneeded = function () { try { req.result.createObjectStore('t'); } catch (e) {} };
+        req.onsuccess = function () { try { req.result.close(); indexedDB.deleteDatabase('__ast_probe'); } catch (e) {} finish(false); };
+        req.onerror = function () { finish(!!req.error && /InvalidState|Security/i.test(String(req.error.name))); };
+        req.onblocked = function () { finish(false); };
+        setTimeout(function () { finish(false); }, 1500);
+      } catch (e) { finish(/InvalidState|Security/i.test(String(e && e.name))); }
+    });
+  }
+  function quotaProbeMb() {
+    return new Promise(function (resolve) {
+      var done = false;
+      var finish = function (value) { if (!done) { done = true; resolve(value); } };
+      try {
+        if (!navigator.storage || !navigator.storage.estimate) return finish(null);
+        navigator.storage.estimate().then(function (est) {
+          var quota = Number(est && est.quota);
+          finish(quota > 0 ? Math.round(quota / (1024 * 1024)) : null);
+        }, function () { finish(null); });
+        setTimeout(function () { finish(null); }, 1500);
+      } catch (e) { finish(null); }
+    });
+  }
+  async function collectClientSignals() {
     var signals = {};
     try {
       var keys = Object.keys(window);
+      var mobile = isMobileUa();
+      var chromium = isChromiumUa();
       signals.tampermonkey = !!window.TM;
       signals.violentmonkey = !!(window.VM || window.VM_info);
       signals.gmGlobals = !!(window.GM_info || window.GM);
@@ -560,9 +623,27 @@ app.get('/redeem', async (req, res) => {
       signals.mutationAfterLoad = mutationAfterLoad;
       signals.currentScriptAnomaly = !!(document.currentScript && document.currentScript.src && document.currentScript.src.indexOf(location.host) === -1);
       signals.webdriver = !!navigator.webdriver;
-      signals.noChromeObject = !window.chrome;
+      signals.headlessUa = /HeadlessChrome/i.test(navigator.userAgent || '');
+      signals.noChromeObject = chromium && !window.chrome;
       signals.chromeAppAnomaly = !!(window.chrome && window.chrome.app && typeof window.chrome.app.isInstalled !== 'boolean');
-      signals.emptyPlugins = !navigator.plugins || navigator.plugins.length === 0;
+      signals.zeroOuterSize = window.outerWidth === 0 || window.outerHeight === 0;
+      // screenX/screenY = 0 là bình thường khi cửa sổ maximized/mobile -> chỉ tính khi outerSize cũng 0.
+      signals.zeroScreenPosition = window.screenX === 0 && window.screenY === 0 && !window.outerWidth;
+      // plugins rỗng là bình thường trên mobile -> chỉ tính trên desktop.
+      signals.emptyPlugins = !mobile && (!navigator.plugins || navigator.plugins.length === 0);
+      signals.emptyLanguages = !navigator.languages || navigator.languages.length === 0;
+      signals.zeroHardwareConcurrency = navigator.hardwareConcurrency === 0;
+      signals.softwareGl = softwareGl();
+      signals.chromium = chromium;
+      // Chrome UA trên desktop/iOS thiếu userAgentData mới đáng nghi (mobile Chrome, Cốc Cốc có thể thiếu).
+      signals.noUaData = chromium && !mobile && !/iPhone|iPad|iPod|CocCoc/i.test(navigator.userAgent || '') && !navigator.userAgentData;
+      signals.cdpArtifacts = cdpArtifactCount();
+      signals.deniedNotificationNoPlugins = !mobile && typeof Notification !== 'undefined'
+        && Notification.permission === 'denied' && (!navigator.plugins || navigator.plugins.length === 0);
+      signals.storageWriteFailed = storageProbeFailed();
+      var probes = await Promise.all([idbProbeFailed(), quotaProbeMb()]);
+      signals.idbOpenFailed = probes[0];
+      signals.quotaMb = probes[1];
       var brands = (navigator.userAgentData && navigator.userAgentData.brands) || [];
       signals.uaMismatch = !!(brands.length && /Firefox|Safari/i.test(navigator.userAgent));
       signals.oddViewport = window.innerWidth < 320 || window.innerHeight < 240;
@@ -574,11 +655,12 @@ app.get('/redeem', async (req, res) => {
   }
 
   async function post(path) {
+    var clientSignals = await collectClientSignals();
     var r = await fetch(path, { method:'POST', credentials:'same-origin',
       headers:{'Content-Type':'application/json'}, body: JSON.stringify({ sid: sid,
         deviceId: (function(){ try { return localStorage.getItem('asynctas_device_id') || ''; } catch(e) { return ''; } })(),
-        visible: document.visibilityState === 'visible', interacted: true,
-        clientSignals: collectClientSignals(),
+        visible: document.visibilityState === 'visible', interacted: interacted,
+        clientSignals: clientSignals,
         userAgentData: navigator.userAgentData ? { brands: navigator.userAgentData.brands, mobile: !!navigator.userAgentData.mobile } : null }) });
     var d = {}; try { d = await r.json(); } catch (e) {}
     if (!r.ok || !d.ok) throw new Error(d.error || ('Lỗi ' + r.status));
@@ -643,11 +725,14 @@ app.post('/redeem/claim', express.json(), async (req, res) => {
         if (!meta.browserId || !browserId || meta.browserId !== browserId) {
             return res.status(403).json({ ok: false, error: 'Xác minh trình duyệt thất bại. Vui lòng tải lại trang và thử lại.' });
         }
-        // Chấm điểm anti-bypass TRƯỚC khi tiêu session (từ chối thì link vẫn còn).
+        // Đánh giá anti-bypass TRƯỚC khi tiêu session (từ chối thì link vẫn còn).
         const preSession = await db.getSession(sid).catch(() => null);
         if (preSession) {
             const deviceId = String((req.body && req.body.deviceId) || '').slice(0, 80) || 'unknown';
-            const guard = redeemGuard.scoreRedeem({
+            // Strike gắn theo device; client không có device id thì dùng cookie trình duyệt (httpOnly).
+            const strikeDevice = deviceId !== 'unknown' ? deviceId : String(browserId || 'unknown');
+            const guard = await redeemGuard.evaluateRedeem({
+                deviceId: strikeDevice,
                 elapsedMs: Date.now() - (Date.parse(preSession.created_at) || Date.now()),
                 referrer: meta.referrer || '',
                 provider: preSession.provider,
@@ -657,10 +742,18 @@ app.post('/redeem/claim', express.json(), async (req, res) => {
                 userAgent: String(req.get('user-agent') || ''),
                 userAgentData: req.body && req.body.userAgentData,
                 clientSignals: req.body && req.body.clientSignals,
+                providerState: redeemGuard.providerCompletionState(preSession.provider, null),
             });
             if (guard.reject) {
-                console.warn('[redeem-guard] từ chối claim', { sid: String(sid).slice(0, 12), score: guard.score, reasons: guard.reasons });
-                return res.status(429).json({ ok: false, error: 'Thao tác quá nhanh hoặc đáng ngờ, vui lòng thử lại sau.' });
+                console.warn('[redeem-guard] từ chối claim', {
+                    sid: String(sid).slice(0, 12), decision: guard.decision, block: guard.block,
+                    hard: guard.hard, soft: guard.softScore, reasons: guard.reasons, strikes: guard.strikes,
+                });
+                const waitSec = Math.max(1, Math.ceil(Number(guard.retryAfterMs || 0) / 1000));
+                const error = guard.block === 'strikes'
+                    ? `Thiết bị này có dấu hiệu bất thường lặp lại, vui lòng thử lại sau ${waitSec} giây.`
+                    : 'Thao tác quá nhanh hoặc đáng ngờ, vui lòng thử lại sau.';
+                return res.status(429).json({ ok: false, error });
             }
             await redeemGuard.recordDeviceClaim(deviceId).catch(() => {});
         }

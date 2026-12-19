@@ -513,6 +513,16 @@ async function cleanupExpiredKv() {
             const at = Number(rec.at || rec.createdAt || 0);
             if (at && at < now - 7 * 24 * 60 * 60 * 1000) await clear(row.key);
         }
+        // Strike redeem-guard: bỏ timestamp quá 1 giờ, key rỗng thì xoá hẳn.
+        for (const row of await db.listKv('redeem_strikes:')) {
+            const parsed = parse(row.value);
+            const list = Array.isArray(parsed) ? parsed : [];
+            const active = list
+                .map(Number)
+                .filter(t => Number.isFinite(t) && t > now - 60 * 60 * 1000);
+            if (!active.length) await clear(row.key);
+            else if (active.length !== list.length) await db.setKv(row.key, JSON.stringify(active)).catch(() => {});
+        }
     } catch (e) {
         console.error('[cleanup-kv] lỗi:', e.message);
     }

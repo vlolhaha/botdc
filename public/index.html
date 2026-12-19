@@ -560,7 +560,7 @@
               <div id="cloud-provider-tabs" class="cloud-provider-tabs" role="tablist" aria-label="Nhà cung cấp">
                 <button type="button" class="cloud-provider-tab active" data-cloud-provider="VM" data-cloud-backend="hanami" role="tab" aria-selected="true" data-provider-logo="vmos">VMOS Hanami · <span data-device-cost="BUYCLOUD">10</span> xu</button>
                 <button type="button" class="cloud-provider-tab" data-cloud-provider="VS" data-cloud-backend="hanami" role="tab" aria-selected="false" data-provider-logo="vsphone">VSPhone Hanami · <span data-device-cost="BUYCLOUD">10</span> xu</button>
-                <button type="button" class="cloud-provider-tab" data-cloud-provider="UG" data-cloud-backend="hanami" role="tab" aria-selected="false" data-provider-logo="ugphone">UGPhone Hanami · <span data-device-cost="BUYCLOUD">10</span> xu</button>
+                <button type="button" class="cloud-provider-tab" data-cloud-provider="UG" data-cloud-backend="kingdev" role="tab" aria-selected="false" data-provider-logo="kingdev">UGPhone KingDev · <span data-device-cost="BUYCLOUD">10</span> xu</button>
               </div>
             </div>
             <label id="cloud-server-wrap" class="hidden"><span data-i18n="device.region">Khu vực (UGPhone)</span>
@@ -1200,7 +1200,7 @@
             <div class="card-head"><h3><span class="ico" data-icon="transfer"></span><span data-i18n="transfer.title">Chuyển coin</span></h3></div>
             <p class="muted" data-i18n="transfer.desc">Phí chuyển: 5%. Tối thiểu 10 xu.</p>
             <label><span data-i18n="transfer.to">Người nhận (username web hoặc ID Discord)</span>
-              <input id="transfer-to" data-i18n-placeholder="transfer.toPlaceholder" placeholder="username hoặc 123456789012345678" />
+              <input id="transfer-to" data-user-picker data-user-picker-source="/api/users/search" data-i18n-placeholder="transfer.toPlaceholder" placeholder="username hoặc 123456789012345678" />
             </label>
             <label><span data-i18n="transfer.amount">Số coin</span>
               <input id="transfer-amount" type="number" min="10" value="100" />
@@ -2362,6 +2362,7 @@ ERRORS: {"error":"..."} với HTTP 4xx/5xx</pre>
 
 <script src="/icons.js?v=20261217a"></script>
 <script src="/i18n.js?v=20261217a"></script>
+<script src="/badge-utils.js?v=20261220a"></script>
 <script src="/terminal-token.js?v=20261219a"></script>
 <script src="/app.js?v=20261217a"></script>
 <script src="/cloud-manager.js?v=20261217a"></script>

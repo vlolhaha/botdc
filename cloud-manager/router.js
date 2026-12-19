@@ -19,6 +19,8 @@ const path = require('path');
 const crypto = require('crypto');
 const fetch = require('node-fetch');
 const UG = require('./ugphone');
+const Trial = require('./trial');
+const kingdev = require('../kingdev');
 const services = require('../services');
 
 const PUBLIC = path.join(__dirname, '..', 'public', 'cloud-manager');
@@ -38,6 +40,9 @@ const TRIAL_COOLDOWN_MS = 15 * 1000;
 // cap how many purchases one client can trigger in a rolling window.
 const TRIAL_WINDOW_MS = 10 * 60 * 1000;
 const TRIAL_MAX_PER_WINDOW = Math.max(1, parseInt(process.env.CLOUD_MANAGER_TRIAL_LIMIT, 10) || 10);
+// Meows chỉ xác nhận đơn; máy có thể mất vài phút mới gắn. Giữ đơn chờ để
+// client kiểm tra lại (có backoff) thay vì kết luận thất bại sau ~20 giây.
+const PENDING_TTL_MS = Math.max(60 * 1000, parseInt(process.env.CLOUD_MANAGER_PENDING_TTL, 10) || 30 * 60 * 1000);
 const SHARE_TTL = 12 * 60 * 60 * 1000;
 
 const router = express.Router();
@@ -107,22 +112,7 @@ function cookieKey(cookie) {
   return cookie['UGPHONE-Token'] || cookie['access-token'] || cookie['UGPHONE-ID'] || 'default';
 }
 
-function mapDevice(d) {
-  return {
-    service_id: d.service_id,
-    client_id: d.client_id,
-    alias_name: d.alias_name,
-    device_id: d.device_id,
-    expire_time: d.expire_time,
-    ttl: d.ttl,
-    snapshot: d.snapshot,
-    network_name: d.network_name,
-    config_name: d.config_name,
-    device_status: d.device_status,
-    status: d.status,
-    icon: d.icon,
-  };
-}
+const mapDevice = Trial.mapDevice;
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -141,6 +131,8 @@ async function listDevices(cookie) {
 // account may be in flight at a time (otherwise the API returns 700702 / kicks
 // the previous session).
 const sessionLocks = new Map();
+// cookieKey -> số lần getSession qua Meows lỗi liên tiếp (để kích hoạt fallback KingDev).
+const meowsSessionFailures = new Map();
 function withSessionLock(key, fn) {
   const previous = sessionLocks.get(key) || Promise.resolve();
   const run = previous.then(fn, fn);
@@ -209,6 +201,56 @@ function pruneTrialHistory(key, now = Date.now()) {
   return recent;
 }
 
+// Đơn đã mua nhưng máy chưa xuất hiện. Khoá theo cookieKey (token tài khoản)
+// để nhiều tab cùng một tài khoản dùng chung một đơn. Chỉ giữ trong bộ nhớ:
+// client đã lưu orderId/pendingAt nên server restart vẫn dựng lại được khi
+// client gọi /trial/status (pendingAt chỉ dùng để RÚT NGẮN thời gian chờ).
+const pendingTrials = new Map();
+const pendingLocks = new Set();
+const PENDING_MAX_ENTRIES = 500;
+
+function prunePendingTrials(now = Date.now()) {
+  for (const [key, entry] of pendingTrials) {
+    if (entry.expiresAt <= now) pendingTrials.delete(key);
+  }
+  while (pendingTrials.size > PENDING_MAX_ENTRIES) {
+    const oldest = [...pendingTrials.entries()].sort((a, b) => a[1].createdAt - b[1].createdAt)[0];
+    if (!oldest) break;
+    pendingTrials.delete(oldest[0]);
+  }
+}
+
+function registerPendingTrial(cookie, orderId, { attempts = 0, lastError = '', ageMs = 0 } = {}) {
+  const now = Date.now();
+  prunePendingTrials(now);
+  const age = Math.max(0, Math.min(Number(ageMs) || 0, PENDING_TTL_MS));
+  const entry = {
+    orderId: String(orderId || '').slice(0, 120),
+    cookie,
+    createdAt: now - age,
+    expiresAt: now - age + PENDING_TTL_MS,
+    attempts: Math.max(0, Number(attempts) || 0),
+    nextCheckAt: now + Trial.nextPendingDelay(attempts + 1),
+    lastError: String(lastError || ''),
+  };
+  pendingTrials.set(cookieKey(cookie), entry);
+  return entry;
+}
+
+function pendingView(entry, now = Date.now()) {
+  const label = entry.orderId ? `đơn #${entry.orderId}` : 'đơn trial';
+  return {
+    orderId: entry.orderId,
+    attempts: entry.attempts,
+    nextCheckInMs: Math.max(0, entry.nextCheckAt - now),
+    expiresAt: entry.expiresAt,
+    lastError: entry.lastError || '',
+    message: entry.lastError
+      ? `Đang chờ máy cho ${label}. Lần kiểm tra gần nhất lỗi: ${entry.lastError}`
+      : `Đã mua tài khoản (${label}), đang chờ máy xuất hiện…`,
+  };
+}
+
 async function apiTrial(req, res) {
   const body = req.body || {};
   const ip = String(req.ip || 'global').slice(0, 120);
@@ -273,40 +315,39 @@ async function apiTrial(req, res) {
     const orderId = purchase.orderId;
 
     // Meows chỉ xác nhận đơn (step=payment), KHÔNG có nghĩa máy đã sẵn sàng.
-    // Poll deviceList ~20s trước khi kết luận.
-    let devices = [];
-    for (let i = 0; i < 10; i += 1) {
-      try {
-        const list = await listDevices(cookie);
-        if (String(list.code) === '200') {
-          devices = (list.data?.list || []).map(mapDevice);
-          if (devices.length) break;
-        }
-      } catch { /* keep polling */ }
-      if (i < 9) await sleep(2000);
-    }
+    // Poll ngắn có backoff; chưa có máy thì giữ đơn lại để client kiểm tra tiếp.
+    const wait = await Trial.pollDevices({
+      orderId,
+      listDevices: () => listDevices(cookie),
+    });
 
-    if (!devices.length) {
+    if (!wait.ok) {
       // Không báo thành công khi chưa có máy. Client giữ trạng thái Chờ máy
-      // và không gọi mua lại cho cùng một dòng trong thời gian chờ.
+      // kèm orderId và tự kiểm tra lại (kể cả sau khi reload trang).
+      const entry = registerPendingTrial(cookie, orderId, {
+        attempts: wait.attempts,
+        lastError: wait.lastError,
+      });
       return res.json({
         ok: false,
         pending: true,
         orderId,
         network: purchase.network,
-        error: `Meows đã tạo đơn trial${orderId ? ` #${orderId}` : ''} nhưng tài khoản UGPhone chưa có máy. Thử lại sau ít phút.`,
-        devices: [],
         source: purchase.source,
-        message: purchase.message,
+        devices: [],
+        error: `Meows đã tạo đơn trial${orderId ? ` #${orderId}` : ''} nhưng tài khoản UGPhone chưa có máy${wait.lastError ? ` (lỗi kiểm tra: ${wait.lastError})` : ''}. Hệ thống sẽ tự kiểm tra lại.`,
+        ...pendingView(entry),
+        meowsMessage: purchase.message,
       });
     }
 
+    pendingTrials.delete(cookieKey(cookie));
     return res.json({
       ok: true,
       orderId,
       network: purchase.network,
       message: purchase.message,
-      devices,
+      devices: wait.devices,
       source: purchase.source,
       pending: false,
     });
@@ -318,6 +359,73 @@ async function apiTrial(req, res) {
   } finally {
     trialLocks.delete(ip);
     trialCooldowns.set(cooldownKey, Date.now());
+  }
+}
+
+/**
+ * Kiểm tra lại một đơn trial đang chờ máy. Client gọi định kỳ (có backoff) và
+ * cả sau khi reload trang; orderId/pendingAt do client lưu trong localStorage.
+ */
+async function apiTrialStatus(req, res) {
+  const body = req.body || {};
+  let cookie;
+  try {
+    cookie = parseCookie(body.cookie);
+  } catch (error) {
+    return res.json({ ok: false, pending: false, error: `Cookie UGPhone không hợp lệ: ${error.message}` });
+  }
+
+  const key = cookieKey(cookie);
+  const now = Date.now();
+  prunePendingTrials(now);
+  let entry = pendingTrials.get(key);
+  if (!entry) {
+    const orderId = String(body.orderId || '').trim().slice(0, 120);
+    if (!orderId) return res.json({ ok: false, pending: false, error: 'Không có đơn trial nào đang chờ.' });
+    // Server có thể đã restart: dựng lại từ pendingAt/pendingTries client đã lưu.
+    // pendingAt chỉ RÚT NGẮN thời gian chờ (ageMs bị kẹp trong registerPendingTrial).
+    entry = registerPendingTrial(cookie, orderId, {
+      attempts: Math.max(0, Number(body.pendingTries) || 0),
+      ageMs: Number(body.pendingAt) > 0 ? now - Number(body.pendingAt) : 0,
+    });
+  }
+
+  if (entry.expiresAt <= now) {
+    pendingTrials.delete(key);
+    return res.json({
+      ok: false,
+      pending: false,
+      expired: true,
+      orderId: entry.orderId,
+      error: `Đơn trial${entry.orderId ? ` #${entry.orderId}` : ''} đã chờ quá lâu mà chưa có máy. Kiểm tra tài khoản UGPhone rồi mua lại.`,
+    });
+  }
+
+  if (entry.nextCheckAt > now || pendingLocks.has(key)) {
+    return res.json({ ok: false, pending: true, devices: [], ...pendingView(entry, now) });
+  }
+
+  pendingLocks.add(key);
+  try {
+    // Dùng đúng cookie đã dùng lúc mua (entry.cookie) chứ không phải bản client
+    // gửi lại, để buy và deviceList không lệch nhau.
+    const list = await listDevices(entry.cookie);
+    const outcome = Trial.deviceListOutcome(list);
+    entry.attempts += 1;
+    if (outcome.devices.length) {
+      pendingTrials.delete(key);
+      return res.json({ ok: true, pending: false, orderId: entry.orderId, devices: outcome.devices, error: null });
+    }
+    entry.lastError = outcome.error || '';
+    entry.nextCheckAt = Date.now() + Trial.nextPendingDelay(entry.attempts);
+    return res.json({ ok: false, pending: true, devices: [], ...pendingView(entry) });
+  } catch (error) {
+    entry.attempts += 1;
+    entry.lastError = error.message || 'Không kiểm tra được danh sách máy.';
+    entry.nextCheckAt = Date.now() + Trial.nextPendingDelay(entry.attempts);
+    return res.json({ ok: false, pending: true, devices: [], ...pendingView(entry) });
+  } finally {
+    pendingLocks.delete(key);
   }
 }
 
@@ -375,16 +483,41 @@ router.post('/cloud-manager/api/session', async (req, res) => {
     return res.json({ ok: false, session: null, error: 'Thiếu service_id' });
   }
 
+  const key = cookieKey(cookie);
   try {
-    const session = await withSessionLock(cookieKey(cookie), () => UG.getSession(cookie, body.service_id));
+    const session = await withSessionLock(key, () => UG.getSession(cookie, body.service_id));
+    meowsSessionFailures.delete(key);
     return res.json({ ok: true, session: session.data, error: null });
   } catch (error) {
+    // Đếm lỗi liên tiếp: Meows lỗi 2 lần liền thì thử fallback KingDev.
+    const failures = (meowsSessionFailures.get(key) || 0) + 1;
+    meowsSessionFailures.set(key, failures);
+    // Map chỉ là bộ đếm nhỏ: dọn khi phình, cùng lắm fallback kích hoạt sớm hơn 1 lần.
+    if (meowsSessionFailures.size > 500) {
+      meowsSessionFailures.clear();
+      meowsSessionFailures.set(key, failures);
+    }
+    // KingDev chưa công bố endpoint session/stream: fallback chỉ trả hướng dẫn
+    // (kèm mã đơn KingDev nếu client có), KHÔNG tự bịa URL.
+    if (failures >= 2) {
+      const guidance = kingdev.streamGuidance({ orderId: body.kingdevOrderId });
+      return res.json({
+        ok: false,
+        session: null,
+        error: `${error.message} | ${guidance.message}`,
+        fallback: guidance,
+      });
+    }
     return res.json({ ok: false, session: null, error: error.message });
   }
 });
 
 router.post('/cloud-manager/api/trial', (req, res) => apiTrial(req, res).catch((error) => {
   res.json({ ok: false, error: error.message || 'Không mua được trial.' });
+}));
+
+router.post('/cloud-manager/api/trial/status', (req, res) => apiTrialStatus(req, res).catch((error) => {
+  res.json({ ok: false, pending: true, error: error.message || 'Không kiểm tra được đơn trial.' });
 }));
 
 router.post('/cloud-manager/api/share', (req, res) => {

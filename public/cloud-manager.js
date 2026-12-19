@@ -8,6 +8,8 @@
   const LS_PREFS = 'asynctas.ug.prefs.v1';
   const TRIAL_COOLDOWN = 10 * 60 * 1000;
   const PENDING_COOLDOWN = 30 * 60 * 1000;
+  const PENDING_RECHECK_MIN = 5000;
+  const PENDING_RECHECK_MAX = 60000;
   const AUTO_TRIAL_INTERVAL = 10 * 60 * 1000;
 
   const icon = (name, size = 18) =>
@@ -39,6 +41,7 @@
   let confirmResolve = null;
   let trialRunning = false;
   let trialLogLines = [];
+  const pendingTimers = new Map(); // cookieId -> timeout kiểm tra lại đơn đang chờ
   let autoTrialTimer = null;
   let refreshTimer = null;
   let isLoading = false;
@@ -61,6 +64,9 @@
           deviceCount: Number(item.deviceCount) || 0,
           trialAt: Number(item.trialAt) || 0,
           pendingAt: Number(item.pendingAt) || 0,
+          pendingOrder: String(item.pendingOrder || ''),
+          pendingNextAt: Number(item.pendingNextAt) || 0,
+          pendingTries: Number(item.pendingTries) || 0,
           trialError: String(item.trialError || ''),
         }));
     } catch {
@@ -326,6 +332,10 @@
       cookie.lastError = error.message;
     }
     const session = sessions.get(cookie.id);
+    // Máy đã xuất hiện: đơn chờ không cần kiểm tra nữa.
+    if (session.devices.length && (cookie.pendingAt || cookie.pendingOrder)) {
+      clearPendingTrial(cookie);
+    }
     for (const device of session.devices) {
       ttlState.set(key(cookie.id, device.service_id), { ttl: remainingOf(device), at: Date.now() });
     }
@@ -362,6 +372,12 @@
     if (!grid.querySelector('.device-card[data-key]')) renderSkeletons(cookies.length);
 
     await Promise.all(cookies.map(loadCookieEntry));
+    // Đơn trial đang chờ máy: tiếp tục kiểm tra, kể cả sau khi reload trang.
+    for (const cookie of cookies) {
+      if (!cookie.pendingAt) continue;
+      if ((sessions.get(cookie.id)?.devices || []).length) continue;
+      schedulePendingCheck(cookie, Math.max(0, (cookie.pendingNextAt || 0) - Date.now()));
+    }
     saveCookies();
     isLoading = false;
 
@@ -1299,7 +1315,9 @@
         } else if (cookie.pendingAt && now - cookie.pendingAt < PENDING_COOLDOWN) {
           stateClass = 'wait';
           stateLabel = 'Chờ máy';
-          detail = cookie.trialError || 'Đã mua tài khoản, đang chờ máy xuất hiện…';
+          const order = cookie.pendingOrder ? ` · đơn #${cookie.pendingOrder}` : '';
+          const tries = cookie.pendingTries ? ` · đã kiểm tra ${cookie.pendingTries} lần` : '';
+          detail = (cookie.trialError || 'Đã mua tài khoản, đang chờ máy xuất hiện…') + order + tries;
         } else if (cookie.trialError) {
           stateClass = 'err';
           stateLabel = 'Lỗi';
@@ -1372,6 +1390,106 @@
     });
   }
 
+  /* --- đơn đang chờ máy: kiểm tra lại có backoff, giữ qua reload --- */
+
+  function clearPendingTrial(cookie) {
+    cookie.pendingAt = 0;
+    cookie.pendingOrder = '';
+    cookie.pendingNextAt = 0;
+    cookie.pendingTries = 0;
+    const timer = pendingTimers.get(cookie.id);
+    if (timer) {
+      clearTimeout(timer);
+      pendingTimers.delete(cookie.id);
+    }
+  }
+
+  function schedulePendingCheck(cookie, delay) {
+    if (pendingTimers.has(cookie.id)) return;
+    const wait = Math.min(PENDING_RECHECK_MAX, Math.max(PENDING_RECHECK_MIN, Number(delay) || 15000));
+    cookie.pendingNextAt = Date.now() + wait;
+    const timer = setTimeout(() => {
+      pendingTimers.delete(cookie.id);
+      checkPendingTrial(cookie.id);
+    }, wait);
+    pendingTimers.set(cookie.id, timer);
+  }
+
+  /** Vẽ lại lưới sau khi session của một cookie đổi (máy mới xuất hiện). */
+  function renderDeviceState() {
+    renderTrialList();
+    renderCookieList();
+    renderAlerts();
+    updateKpis();
+    const signature = gridSignature();
+    if (signature !== lastGridSignature) rebuildGrid();
+    else syncCards();
+    applyFilters();
+    tickRemaining();
+  }
+
+  async function checkPendingTrial(cookieId) {
+    const cookie = cookies.find((item) => item.id === cookieId);
+    if (!cookie || !cookie.pendingAt) return;
+    if ((sessions.get(cookie.id)?.devices || []).length) {
+      clearPendingTrial(cookie);
+      saveCookies();
+      return;
+    }
+    // Chờ quá lâu: dừng để không poll mãi (server cũng tự hết hạn đơn chờ).
+    if (Date.now() - cookie.pendingAt > PENDING_COOLDOWN + 10 * 60 * 1000) {
+      cookie.trialError = `Đơn trial${cookie.pendingOrder ? ` #${cookie.pendingOrder}` : ''} chưa có máy sau 30 phút. Kiểm tra tài khoản UGPhone rồi thử lại.`;
+      clearPendingTrial(cookie);
+      saveCookies();
+      renderTrialList();
+      return;
+    }
+
+    try {
+      const response = await api('/cloud-manager/api/trial/status', {
+        cookie: cookie.value,
+        orderId: cookie.pendingOrder,
+        pendingAt: cookie.pendingAt,
+        pendingTries: cookie.pendingTries,
+        clientId: cookie.id,
+      });
+      if (response.ok && Array.isArray(response.devices) && response.devices.length) {
+        sessions.set(cookie.id, { devices: response.devices, error: null, loadedAt: Date.now() });
+        cookie.deviceCount = response.devices.length;
+        cookie.trialError = '';
+        for (const device of response.devices) {
+          ttlState.set(key(cookie.id, device.service_id), { ttl: remainingOf(device), at: Date.now() });
+        }
+        clearPendingTrial(cookie);
+        saveCookies();
+        addTrialLog(`OK ${cookie.name}: ${response.devices.length} máy${response.orderId ? ` (đơn ${response.orderId})` : ''}`);
+        toast(`Đã có máy cho ${cookie.name}.`, 'ok');
+        renderDeviceState();
+        return;
+      }
+      if (response.pending) {
+        cookie.pendingOrder = response.orderId || cookie.pendingOrder;
+        cookie.pendingTries = Number(response.attempts) || cookie.pendingTries;
+        cookie.trialError = response.message || cookie.trialError;
+        schedulePendingCheck(cookie, response.nextCheckInMs);
+        saveCookies();
+        renderTrialList();
+        return;
+      }
+      // Hết hạn hoặc lỗi dứt điểm: dừng chờ để người dùng mua lại.
+      cookie.trialError = response.error || 'Không kiểm tra được đơn trial.';
+      clearPendingTrial(cookie);
+      saveCookies();
+      renderTrialList();
+      renderCookieList();
+    } catch (error) {
+      cookie.trialError = `Không kiểm tra được đơn trial: ${error.message}`;
+      schedulePendingCheck(cookie, 30000);
+      saveCookies();
+      renderTrialList();
+    }
+  }
+
   async function runTrialFor(targets = []) {
     if (trialRunning) return;
     if (!appConfig.meows) {
@@ -1394,6 +1512,7 @@
     addTrialLog(`Bắt đầu mua trial qua Meows cho ${list.length} tài khoản.`);
 
     let success = 0;
+    let pendingCount = 0;
     for (const cookie of list) {
       cookie.trialAt = Date.now();
       cookie.trialError = '';
@@ -1407,26 +1526,29 @@
           cookie: cookie.value,
           region: prefs.trialRegion,
         });
-        if (response.ok) {
-          const devices = Array.isArray(response.devices) ? response.devices : [];
+        const devices = Array.isArray(response.devices) ? response.devices : [];
+        // Chỉ báo thành công khi THẬT SỰ có máy: Meows chỉ xác nhận đơn.
+        if (response.ok && devices.length) {
           sessions.set(cookie.id, { devices, error: null, loadedAt: Date.now() });
           cookie.deviceCount = devices.length;
           cookie.trialError = '';
-          cookie.pendingAt = 0;
-          cookie.pendingOrder = '';
           for (const device of devices) {
             ttlState.set(key(cookie.id, device.service_id), { ttl: remainingOf(device), at: Date.now() });
           }
+          clearPendingTrial(cookie);
           success += 1;
           addTrialLog(`OK ${cookie.name}: ${devices.length} máy${response.orderId ? ` (đơn ${response.orderId})` : ''}`);
+        } else if (response.pending) {
+          // Meows chỉ xác nhận đơn, máy có thể chưa sẵn sàng: hiện Chờ máy kèm
+          // orderId, không mua lại cho cùng dòng, và tự kiểm tra lại có backoff.
+          pendingCount += 1;
+          cookie.pendingAt = Date.now();
+          cookie.pendingOrder = response.orderId || cookie.pendingOrder || '';
+          cookie.pendingTries = Number(response.attempts) || 0;
+          cookie.trialError = response.message || response.error || 'Đã mua tài khoản, đang chờ máy xuất hiện…';
+          schedulePendingCheck(cookie, response.nextCheckInMs);
+          addTrialLog(`CHO ${cookie.name}: đơn${response.orderId ? ` #${response.orderId}` : ''} chưa có máy, sẽ kiểm tra lại.`);
         } else {
-          // Meows chỉ xác nhận đơn, máy có thể chưa sẵn sàng: hiện Chờ máy,
-          // không báo thành công và không mua lại cho cùng dòng.
-          if (response.pending) {
-            cookie.pendingAt = Date.now();
-            cookie.pendingOrder = response.orderId || '';
-            setTimeout(() => loadAll({ silent: true }), 20000);
-          }
           cookie.trialError = response.error || 'Không mua được trial.';
           addTrialLog(`LOI ${cookie.name}: ${cookie.trialError}`);
         }
@@ -1442,10 +1564,15 @@
 
     trialRunning = false;
     renderTrialList();
-    await loadAll({ silent: true });
+    const signature = gridSignature();
+    if (signature !== lastGridSignature) rebuildGrid();
+    else syncCards();
+    applyFilters();
     toast(
-      success ? `Đã mua trial qua Meows cho ${success}/${list.length} tài khoản.` : 'Chưa mua được trial nào.',
-      success ? 'ok' : 'warn',
+      success ? `Đã mua trial qua Meows cho ${success}/${list.length} tài khoản.`
+        : pendingCount ? `Đang chờ máy cho ${pendingCount} tài khoản (xem đơn trong mục Trial).`
+          : 'Chưa mua được trial nào.',
+      success ? 'ok' : pendingCount ? 'info' : 'warn',
     );
   }
 
@@ -1525,6 +1652,9 @@
     const screen = card.querySelector('[data-screen]');
     if (!screen) return;
     const overlay = screen.querySelector('[data-overlay]');
+    // Không có overlay thì không thể báo lỗi stream cho người dùng: dừng
+    // thay vì ném TypeError và im lặng.
+    if (!overlay) return;
     setLiveLabel(card, true);
     overlay.className = 'player-overlay';
     overlay.innerHTML = '<div class="spinner"></div><div class="player-msg">Đang cấp phiên…</div>';
@@ -1630,6 +1760,7 @@
     stopPlayer(record.key);
     liveKeys.add(record.key);
     if (cookie && device) startPlayer(record.card, cookie, device);
+    else showPlayerError(record, 'Máy không còn trong danh sách. Hãy tải lại danh sách máy.', false);
   }
 
   function showPlayerError(record, message, retryable = true) {
@@ -1917,6 +2048,7 @@
         cookie.deviceCount = 0;
         cookie.trialAt = 0;
         cookie.trialError = '';
+        clearPendingTrial(cookie);
         sessions.delete(cookie.id);
         for (const cacheKey of [...sessionCache.keys()]) {
           if (cacheKey.startsWith(cookie.id + '|')) sessionCache.delete(cacheKey);
@@ -2045,12 +2177,14 @@
     } else if (data.type === 'error') {
       const code = data.data?.code;
       const numeric = Number(code);
-      // 2004 means the SDK is reconnecting on its own; don't replace the
-      // stream with a terminal error overlay.
-      if (!record.connected && (numeric === 2001 || numeric === 2002)) {
-        showPlayerError(record, `Mất kết nối (code=${code ?? '?'})`);
+      // 2004 là SDK đang tự kết nối lại: giữ overlay hiện tại, không báo lỗi
+      // dứt điểm. Các mã khác phải hiện trong card, kể cả khi đã từng kết nối.
+      if (numeric !== 2004) {
+        showPlayerError(record, `Stream lỗi (code=${code ?? '?'})`);
+        setStatus(`Player: lỗi ${code ?? ''}`, 'error');
+      } else {
+        setStatus('Player đang kết nối lại…', 'busy');
       }
-      if (numeric !== 2004) setStatus(`Player: lỗi ${code ?? ''}`, 'error');
     } else if (data.type === 'reconnect') {
       if (data.data?.state === 'start' || data.data?.state === 'failed') {
         setStatus('Đang kết nối lại…', 'busy');

@@ -41,6 +41,8 @@ const DEVICE_LOGOS = {
   ugphone: 'https://img.utdstc.com/icon/48f/fcd/48ffcdcfb167f38e517727e184da795d34418c94094af934298aacc64fceddb6:600',
   // Icon chính thức của https://www.beibeicloud.net/ (favicon trong head).
   bb: 'https://www.beibeicloud.net/assets/bbcloud.ico',
+  // Logo chính thức của https://kingdev.shop/ (favicon trong head).
+  kingdev: 'https://kingdev.shop/assets/storage/images/favicon.ico',
 };
 
 // Logo nhà cung cấp link (API cũng trả p.logo, dùng fallback nếu thiếu).
@@ -750,14 +752,17 @@ function renderProviderLogos(root = document) {
 /**
  * Huy hiệu cạnh tên user (admin / topup tier / top1 coin / top1 link).
  * Server là nguồn sự thật: client chỉ đọc metadata { type, tier, color, label, crown }.
+ * Loại/tier/màu được lọc qua BadgeUtils trước khi ghép vào class/style.
  */
 function userBadgeHtml(user) {
   const badge = user && user.badge;
-  if (!badge || !badge.type) return '';
-  const color = badge.color || '#ffc107';
-  const iconName = badge.type === 'admin' ? 'admin' : badge.type === 'link_top1' ? 'leaderboard' : 'coin';
-  const crown = badge.type === 'admin' || badge.type === 'coin_top1' || badge.type === 'link_top1' || badge.crown;
-  return `<span class="user-badge user-badge-${esc(badge.type)}${crown ? ' crowned' : ''}" title="${esc(badge.label || '')}" style="--badge-color:${esc(color)}">${icon(iconName, 12)}${crown ? `<span class="user-badge-crown">${icon('star-filled', 8)}</span>` : ''}</span>`;
+  const utils = window.BadgeUtils;
+  const type = utils ? utils.badgeType(badge) : '';
+  if (!type) return '';
+  const color = (utils && utils.safeColor(badge.color)) || '#ffc107';
+  const iconName = type === 'admin' ? 'admin' : type === 'link_top1' ? 'leaderboard' : 'coin';
+  const crown = type === 'admin' || type === 'coin_top1' || type === 'link_top1' || !!badge.crown;
+  return `<span class="user-badge ${utils.badgeClass(badge)}${crown ? ' crowned' : ''}" title="${esc(badge.label || '')}" style="--badge-color:${esc(color)}">${icon(iconName, 12)}${crown ? `<span class="user-badge-crown">${icon('star-filled', 8)}</span>` : ''}</span>`;
 }
 
 function labelButton(btn, key, vars) {
@@ -4541,7 +4546,7 @@ async function loadTransfers() {
     root.innerHTML = data.transfers.length
       ? data.transfers.map(x => `
         <div class="mini-row">
-          <span>${icon('transfer', 14)} ${esc(x.to_label)}</span>
+          <span>${icon('transfer', 14)} ${esc(x.to_label)}${userBadgeHtml({ badge: x.to_badge })}</span>
           <span>${num(x.amount)} xu <small class="muted">(${esc(t('transfer.fee', { fee: num(x.fee) }))})</small></span>
         </div>`).join('')
       : `<div class="empty">${esc(t('transfer.empty'))}</div>`;
@@ -4844,7 +4849,7 @@ function renderAdminUsers() {
       : '';
     return `
     <div class="mini-row">
-      <span>${esc(u.username)} ${u.isAdmin ? icon('admin', 13) : ''} ${u.discordId ? `<small class="muted">Discord ${esc(u.discordId)}</small>` : ''}
+      <span>${esc(u.username)} ${u.isAdmin ? icon('admin', 13) : ''}${userBadgeHtml(u)} ${u.discordId ? `<small class="muted">Discord ${esc(u.discordId)}</small>` : ''}
         ${lock ? `<span class="pill">${esc(lockText)}</span>` : ''}</span>
       <span>
         <b>${num(u.balance)} xu</b> <button class="btn btn-ghost btn-sm" data-adjust="coin" data-target="${esc(u.username)}" title="${esc(t('admin.currencyCoin'))}">${esc(t('admin.edit'))}</button>
@@ -5017,8 +5022,11 @@ function bindUserPicker(input) {
     const search = async () => {
       const q = String(input.value || '').trim();
       const current = ++seq;
+      // Cho phép từng input chọn nguồn gợi ý (admin dùng /api/admin/user-search,
+      // mục Chuyển coin dùng /api/users/search cho user thường).
+      const source = input.dataset.userPickerSource || '/api/admin/user-search';
       try {
-        const data = await api(`/api/admin/user-search?q=${encodeURIComponent(q)}`);
+        const data = await api(`${source}?q=${encodeURIComponent(q)}`);
         if (current !== seq) return; // bỏ kết quả của lần gõ trước
         items = data.results || [];
         active = items.length ? 0 : -1;
@@ -6658,18 +6666,17 @@ function renderChatContacts() {
 
 /** Nền + hiệu ứng khung chat theo badge của người đang chat (CSS class, tôn trọng reduced-motion). */
 function applyChatBadge(badge) {
+  const utils = window.BadgeUtils;
+  const classes = utils ? utils.chatClasses(badge) : [];
+  const color = (utils && utils.safeColor(badge && badge.color)) || '';
   const targets = [$('#chat-conversation-view'), $('#chat-messages')].filter(Boolean);
   for (const el of targets) {
-    el.classList.remove('chat-bg-admin', 'chat-bg-coin', 'chat-bg-link', 'chat-bg-topup');
-    el.style.removeProperty('--chat-badge-color');
-    if (!badge || !badge.type) continue;
-    if (badge.type === 'admin') el.classList.add('chat-bg-admin');
-    else if (badge.type === 'coin_top1') el.classList.add('chat-bg-coin');
-    else if (badge.type === 'link_top1') el.classList.add('chat-bg-link');
-    else if (badge.type === 'topup') {
-      el.classList.add('chat-bg-topup');
-      el.style.setProperty('--chat-badge-color', badge.color || '#b87333');
+    for (const cls of [...el.classList]) {
+      if (cls.startsWith('chat-bg-') || cls.startsWith('chat-tier-')) el.classList.remove(cls);
     }
+    el.style.removeProperty('--chat-badge-color');
+    for (const cls of classes) el.classList.add(cls);
+    if (color) el.style.setProperty('--chat-badge-color', color);
   }
 }
 
@@ -6682,6 +6689,7 @@ function openChatWith(userId, display) {
   const badge = (contact && contact.badge)
     || ((chatSearchResults.find(u => String(u.userId) === String(userId)) || {}).badge)
     || null;
+  state.chat.withBadge = badge;
   const label = $('#chat-with-label');
   if (label) label.innerHTML = `${esc(state.chat.display)}${state.chat.withAdmin ? adminCrown() : ''}${userBadgeHtml({ badge })}`;
   applyChatBadge(badge);
@@ -6721,7 +6729,7 @@ function renderChatMessages() {
     const time = m.createdAt ? new Date(m.createdAt).toLocaleTimeString(getLanguage() === 'en' ? 'en-US' : 'vi-VN', { hour: '2-digit', minute: '2-digit' }) : '';
     return `
     <div class="chat-bubble${own ? ' own' : ''}">
-      <div class="chat-sender">${esc(name)}</div>
+      <div class="chat-sender">${esc(name)}${userBadgeHtml({ badge: own ? (state.user && state.user.badge) : state.chat.withBadge })}</div>
       <div>${esc(m.content)}</div>
       <small>${time}</small>
     </div>`;

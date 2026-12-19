@@ -25,6 +25,7 @@ const autobuy = require('./autobuy');
 const hostIp = require('./host-ip');
 const giftcodeLimits = require('./giftcode-limits');
 const accountBans = require('./account-bans');
+const kingdev = require('./kingdev');
 const redeemGuard = require('./redeem-guard');
 const bypassApi = require('./bypass');
 const { chooseAnnouncementTarget } = require('./announcement-channel');
@@ -1651,11 +1652,11 @@ async function handleBuycloudModal(interaction) {
     const inputData = interaction.fields.getTextInputValue('input_data').trim();
     await interaction.deferReply({ flags: MessageFlags.Ephemeral });
     try {
-        // Buy Device chỉ còn Hanami (VM/VS); CTVM/AutoBuy chỉ dùng mua tài khoản.
+        // Buy Device: UGPhone dùng KingDev; VMOS/VSPhone vẫn dùng Hanami.
         const choices = {
             VM_HANAMI: { provider: 'VM', backend: 'hanami' },
             VS_HANAMI: { provider: 'VS', backend: 'hanami' },
-            UG: { provider: 'UG', backend: 'hanami' },
+            UG: { provider: 'UG', backend: 'kingdev' },
         };
         const choice = choices[cloudIdRaw];
         if (!choice) {
@@ -1674,6 +1675,21 @@ async function handleBuycloudModal(interaction) {
         const cost = autobuy.cloudBuyCost(economy.snapshot().deviceCosts);
         const balance = await db.getCoins(userId);
         if (balance < cost) return await interaction.editReply({ content: `❌ Không đủ xu (cần ${cost}). Số dư: ${balance} xu.` });
+
+        if (provider === 'UG') {
+            let result;
+            try {
+                result = await kingdev.buyCloud({ mode: 'device', server, localstorage: inputData });
+            } catch (error) {
+                if (error instanceof kingdev.KingDevError) {
+                    return await interaction.editReply({ content: `❌ ${kingdev.userMessage(error)}` });
+                }
+                throw error;
+            }
+            const newBalance = await db.updateCoins(userId, -cost);
+            const order = result.requestId ? `\nMã đơn KingDev: \`${result.requestId}\`` : '';
+            return await interaction.editReply({ content: `✅ **Mua UGPhone (KingDev) thành công!** Đã trừ ${cost} xu (còn ${newBalance} xu).\n${result.message}${order}` });
+        }
 
         const result = await buyHanami(provider, server, inputData);
         // Lỗi provider: chỉ báo message chung như các luồng mua.

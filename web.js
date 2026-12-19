@@ -38,6 +38,7 @@ const passwordReset = require('./password-reset');
 const discordOAuth = require('./discord-oauth');
 const giftcodeLimits = require('./giftcode-limits');
 const accountBans = require('./account-bans');
+const kingdev = require('./kingdev');
 const bypass = require('./bypass');
 const tempmail = require('./tempmail');
 const hostIp = require('./host-ip');
@@ -1600,7 +1601,69 @@ router.post('/api/transfers', requireAuth, ah(async (req, res) => {
 
 router.get('/api/transfers', requireAuth, ah(async (req, res) => {
     const list = await db.getTransfersByUser(req.webUser.id, 50);
-    res.json({ transfers: list });
+    // Gắn huy hiệu người nhận cho key dạng web_<id> (gom 1 truy vấn, không N+1).
+    // Người nhận là Discord ID thì bỏ qua vì phải tra từng dòng.
+    const webIds = [...new Set(list
+        .map(t => String(t.to_balance_key || ''))
+        .filter(k => k.startsWith('web_'))
+        .map(k => k.slice(4)))];
+    const recipients = new Map();
+    if (webIds.length) {
+        const rows = await db.getWebUsersByIds(webIds).catch(() => []);
+        for (const user of rows || []) recipients.set(`web_${user.id}`, user);
+    }
+    const transfers = await Promise.all(list.map(async t => {
+        const target = recipients.get(String(t.to_balance_key || ''));
+        return { ...t, to_badge: target ? await badges.badgeFor(target).catch(() => null) : null };
+    }));
+    res.json({ transfers });
+}));
+
+// ==================== TÌM USER CHO PICKER (USER THƯỜNG) ====================
+/**
+ * Gợi ý người nhận cho mục Chuyển coin. Khác /api/admin/user-search:
+ *  - chỉ requireAuth (user thường dùng được), không lộ dữ liệu admin,
+ *  - chỉ trả { id, username, label } với id = username (đúng giá trị
+ *    POST /api/transfers nhận), KHÔNG trả Discord ID / email / số dư.
+ */
+const USER_SEARCH_MIN_CHARS = 2;
+const USER_SEARCH_LIMIT = 10;
+router.get('/api/users/search', requireAuth, ah(async (req, res) => {
+    const raw = String(req.query.q || '').slice(0, 60).trim().replace(/^@+/, '');
+    // Chống enumerate: mỗi user 30 truy vấn/phút là đủ cho picker.
+    if (!rateLimit(`user-search:${req.webUser.id}`, 30, 60 * 1000)) {
+        return res.status(429).json({ error: 'Quá nhiều lần tìm user, vui lòng đợi.' });
+    }
+    if (raw.length < USER_SEARCH_MIN_CHARS) return res.json({ results: [], q: raw });
+
+    const needle = userSearch.normalizeText(raw);
+    if (!needle) return res.json({ results: [], q: raw });
+
+    let rows = [];
+    try {
+        rows = await db.searchWebUsers(raw, 30);
+    } catch (e) {
+        console.error('[users-search] DB lỗi:', e.message);
+        return res.json({ results: [], q: raw });
+    }
+
+    const results = [];
+    const seen = new Set();
+    for (const user of rows || []) {
+        const username = String(user.username || '').trim();
+        if (!username) continue;
+        // Khớp mờ trên username (bỏ dấu, lowercase); query chỉ trúng id/Discord ID
+        // thì không gợi ý để tránh dò danh tính.
+        if (!userSearch.normalizeText(username).includes(needle)) continue;
+        // Không gợi ý chính mình (transfer sẽ từ chối).
+        if (String(user.id) === String(req.webUser.id)) continue;
+        const dedupe = username.toLowerCase();
+        if (seen.has(dedupe)) continue;
+        seen.add(dedupe);
+        results.push({ id: username, username, label: `@${username}` });
+        if (results.length >= USER_SEARCH_LIMIT) break;
+    }
+    res.json({ results, q: raw });
 }));
 
 // ==================== TEMPMAIL ====================
@@ -2375,12 +2438,10 @@ function pickVmosBackend() {
 router.post('/api/device/buycloud', requireAuth, ah(async (req, res) => {
     const inputData = String(req.body.inputData || '').trim();
 
-    // Buy Device CHỈ còn Hanami cho VMOS/VSPhone (CTVM/AutoBuy chỉ dùng mua tài khoản).
+    // Buy Device: UGPhone dùng KingDev; VMOS/VSPhone vẫn dùng Hanami.
     const choice = services.parseBuyCloudChoice(req.body.provider, req.body.backend);
     if (!choice) return res.status(400).json({ error: 'Provider không hợp lệ.' });
     const { provider } = choice;
-    const cloudId = services.hanamiCloudId(provider);
-    if (!cloudId) return res.status(400).json({ error: 'Hanami không hỗ trợ provider này.' });
     // UGPhone cần server; input là Local Storage nên không đòi dấu |.
     const server = services.cloudServerFor(provider, req.body.server);
     if (server === '') return res.status(400).json({ error: 'UGPhone cần chọn server.' });
@@ -2396,12 +2457,46 @@ router.post('/api/device/buycloud', requireAuth, ah(async (req, res) => {
     if (busyUsers.has(key)) return res.status(409).json({ error: 'Bạn đang có thao tác khác, thử lại sau.' });
     busyUsers.add(key);
     try {
+        // UGPhone: KingDev /api/v2/buy-cloud.php (JSON). Lỗi provider (hết tiền,
+        // sai key, IP không whitelist) phải hiện rõ, không nuốt thành lỗi chung.
+        if (provider === 'UG') {
+            let result;
+            try {
+                result = await kingdev.buyCloud({ mode: 'device', server, localstorage: inputData });
+            } catch (error) {
+                if (error instanceof kingdev.KingDevError) {
+                    return res.status(400).json({ error: kingdev.userMessage(error) });
+                }
+                throw error;
+            }
+            const newBalance = await db.updateCoins(key, -cost);
+            await recordDevicePurchase(req.webUser, {
+                itemId: 'cloud-ug',
+                itemName: 'UGPhone cloud claim',
+                price: cost,
+                accounts: result.message,
+            });
+            return res.json({
+                ok: true,
+                message: result.message,
+                provider: 'UGPhone',
+                backend: 'kingdev',
+                server,
+                cost,
+                newBalance,
+                requestId: result.requestId,
+                confirmed: result.confirmed,
+            });
+        }
+
+        const cloudId = services.hanamiCloudId(provider);
+        if (!cloudId) return res.status(400).json({ error: 'Hanami không hỗ trợ provider này.' });
         const result = await services.buyHanami(cloudId, server, inputData);
         // Lỗi provider: chỉ báo message chung, không lộ chi tiết Hanami.
         if (!result.ok) return res.status(400).json({ error: services.STOCK_ERROR_MESSAGE });
 
         const newBalance = await db.updateCoins(key, -cost);
-        const name = provider === 'VM' ? 'VMOS' : provider === 'VS' ? 'VSPhone' : 'UGPhone';
+        const name = provider === 'VM' ? 'VMOS' : 'VSPhone';
         await recordDevicePurchase(req.webUser, {
             itemId: `cloud-${provider.toLowerCase()}`,
             itemName: `${name} cloud claim`,
@@ -3230,6 +3325,9 @@ router.get('/api/admin/users', requireAdmin, ah(async (req, res) => {
     // Batch lookup thay vì N+1 tuần tự: mỗi user đọc song song 3 nguồn.
     // Filter đã chạy ở DB (searchWebUsers) và giới hạn 300 dòng để không quá tải.
     const rows = users.slice(0, 300);
+    // Chỉ gắn huy hiệu admin (rẻ, không quét bảng nạp). Huy hiệu topup/top1 ở
+    // danh sách này sẽ là N+1 truy vấn nên không làm ở đây.
+    const envAdmins = new Set(badges.envAdminIds().map(String));
     const out = await Promise.all(rows.map(async u => {
         const rowKey = balanceKey(u);
         const [balance, acoin, isAdmin] = await Promise.all([
@@ -3244,6 +3342,7 @@ router.get('/api/admin/users', requireAdmin, ah(async (req, res) => {
             balance,
             acoin,
             isAdmin,
+            badge: u.discord_id && envAdmins.has(String(u.discord_id)) ? badges.pickBadge({ isEnvAdmin: true }) : null,
             createdAt: u.created_at,
         };
     }));

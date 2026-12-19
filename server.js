@@ -1537,7 +1537,7 @@ function buildRegPanel(ownerId) {
             '**Mua nhanh ASYNCTAS**',
             `• UGPhone (Meows) — ${prices.UG} xu`,
             `• VSPhone (AutoBuy) — ${prices.VSA || 150} xu`,
-            `• BBCloud (AutoBuy) — ${prices.BB || 150} xu`,
+            `• BBCloud (AutoBuy) — ${prices.BB || 40} xu`,
             '',
             '💰 Chỉ trừ xu khi tạo thành công.',
             '',
@@ -1567,7 +1567,7 @@ function buildRegPanel(ownerId) {
     );
     // BBCloud thêm sau nên để hàng riêng (mỗi ActionRow tối đa 5 nút).
     const bbRow = new ActionRowBuilder().addComponents(
-        regButton(`reg:bb:${ownerId}`, `BBCloud · ${prices.BB || 150} xu`, ButtonStyle.Primary, 'REG_EMOJI_BB', '☁️', false)
+        regButton(`reg:bb:${ownerId}`, `BBCloud · ${prices.BB || 40} xu`, ButtonStyle.Primary, 'REG_EMOJI_BB', '☁️', false)
     );
     const freeRow = new ActionRowBuilder().addComponents(
         regButton(`reg:vmos-free:${ownerId}`, 'VMOS Free · 0 xu', ButtonStyle.Secondary, 'REG_EMOJI_VMOS', '🌐', false)

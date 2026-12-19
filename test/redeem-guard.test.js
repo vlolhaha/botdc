@@ -53,3 +53,39 @@ test('đếm claim theo device tăng dần', async () => {
     await guard.recordDeviceClaim('dev-1', now);
     assert.equal(await guard.deviceClaimsLastHour('dev-1', now), 2);
 });
+
+test('browser tier: Chrome thuần 0 điểm, Edge/Firefox +15, không UA 0', () => {
+    const chrome = 'Mozilla/5.0 (Windows NT 10.0) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36';
+    const edge = `${chrome} Edg/131.0`;
+    const firefox = 'Mozilla/5.0 (X11; Linux x86_64) Gecko/20100101 Firefox/133.0';
+    assert.equal(guard.browserTier(chrome).score, 0);
+    assert.equal(guard.browserTier(edge).score, 15);
+    assert.equal(guard.browserTier(firefox).score, 15);
+    assert.equal(guard.browserTier('').score, 0);
+});
+
+test('extension detection: tín hiệu mạnh +30, yếu +10', () => {
+    const result = guard.extensionSignals({ tampermonkey: true, injectedScripts: ['a.js'], injectedStyles: 2 });
+    assert.equal(result.score, 70);
+    assert.deepEqual(result.reasons.sort(), ['injected_styles', 'injected_scripts', 'tampermonkey'].sort());
+    assert.deepEqual(guard.extensionSignals({}), { score: 0, reasons: [] });
+});
+
+test('extension + browser cộng vào scoreRedeem có thể vượt ngưỡng', () => {
+    const result = guard.scoreRedeem({
+        elapsedMs: 20000, referrer: 'https://link4m.com/x', provider: 'link4m',
+        userAgent: 'Mozilla/5.0 Firefox/133.0', extension: { tampermonkey: true }, deviceChurn: 3,
+    });
+    assert.equal(result.reject, true); // 15 + 30 + 20 = 65
+    assert.ok(result.reasons.includes('tampermonkey'));
+    assert.ok(result.reasons.includes('device_churn'));
+});
+
+test('provider completion: mock completed/pending/unknown', () => {
+    assert.equal(guard.providerCompletionState('link4m', null), 'unknown');
+    assert.equal(guard.providerCompletionState('link4m', { completed: true }), 'completed');
+    assert.equal(guard.providerCompletionState('link4m', { status: 'pending' }), 'pending');
+    assert.equal(guard.providerRejectsClaim('pending'), true);
+    assert.equal(guard.providerRejectsClaim('completed'), false);
+    assert.equal(guard.providerRejectsClaim('unknown'), false);
+});

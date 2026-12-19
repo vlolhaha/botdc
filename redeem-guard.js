@@ -10,6 +10,12 @@
  * - quá nhiều claim/giờ trên cùng device (REDEEM_MAX_PER_HOUR, mặc định 10).
  * Từ chối khi điểm >= 60 hoặc vượt hạn mức device.
  *
+ * PROVIDER CHECK: link-providers.js chỉ có API TẠO link ngắn, KHÔNG provider nào
+ * có API trạng thái/hoàn thành -> hiện dùng heuristic (providerCompletionState
+ * giữ chỗ để nối postback/status sau này). Tham khảo kingdev.shop/hanaminikata.com:
+ * mô hình chung là session gắn browser + kiểm tra trạng thái phía server; không
+ * copy code obfuscated, chỉ dùng ý tưởng.
+ *
  * GIỚI HẠN: bypass chạy trình duyệt thật vẫn có thể qua; cách bền vững nhất là
  * postback từ provider nếu họ hỗ trợ.
  */
@@ -44,6 +50,62 @@ function referrerMatchesProvider(referrer, provider) {
  * Chấm điểm 1 lần claim. Trả { score, reasons, reject }.
  * reject khi >= 60 điểm hoặc vượt hạn mức device/giờ.
  */
+/** Trình duyệt: chỉ Chrome thuần không bị cộng điểm; còn lại +15 (không chặn cứng). */
+function browserTier(userAgent) {
+    const ua = String(userAgent || '');
+    if (!ua) return { tier: 'unknown', score: 0 };
+    const isPlainChrome = /Chrome\//.test(ua) && !/(Edg|OPR|Brave|CocCoc|Vivaldi|SamsungBrowser)\//.test(ua);
+    if (isPlainChrome) return { tier: 'chrome', score: 0 };
+    return { tier: 'other', score: 15 };
+}
+
+/**
+ * Chấm điểm dấu hiệu extension/userscript can thiệp trang redeem.
+ * Hàm thuần: nhận dữ liệu client thu thập (không tự đọc DOM) để test dễ.
+ * Tín hiệu mạnh +30, yếu +10.
+ */
+function extensionSignals(input = {}) {
+    const data = input && typeof input === 'object' ? input : {};
+    const reasons = [];
+    let score = 0;
+    const count = value => (Array.isArray(value) ? value.length : Number(value) || (value === true ? 1 : 0));
+    const strong = [
+        ['tampermonkey', 'tampermonkey'],
+        ['violentmonkey', 'violentmonkey'],
+        ['chromeRuntime', 'chrome_runtime'],
+        ['injectedScripts', 'injected_scripts'],
+        ['earlyMutation', 'early_mutation'],
+    ];
+    for (const [key, reason] of strong) {
+        if (count(data[key]) > 0) { score += 30; reasons.push(reason); }
+    }
+    const weak = [['injectedIframes', 'injected_iframes'], ['injectedStyles', 'injected_styles'], ['weirdDomAttrs', 'weird_dom_attrs']];
+    for (const [key, reason] of weak) {
+        if (count(data[key]) > 0) { score += 10; reasons.push(reason); }
+    }
+    return { score, reasons };
+}
+
+/**
+ * Trạng thái hoàn thành link theo provider: 'completed' | 'pending' | 'unknown'.
+ * Hiện KHÔNG provider nào có API check (chỉ có API tạo link) nên caller truyền
+ * null -> 'unknown' và dùng heuristic. Giữ hàm thuần để nối status/postback sau.
+ */
+function providerCompletionState(provider, apiResult) {
+    if (apiResult == null) return 'unknown';
+    if (apiResult.completed === true) return 'completed';
+    if (apiResult.completed === false) return 'pending';
+    const text = String(apiResult.state || apiResult.status || '').toLowerCase();
+    if (['completed', 'success', 'done', 'approved'].includes(text)) return 'completed';
+    if (['pending', 'waiting', 'not_completed', 'incomplete'].includes(text)) return 'pending';
+    return 'unknown';
+}
+
+/** Provider báo CHƯA hoàn thành mà user đã tới trang claim => bypass. */
+function providerRejectsClaim(state) {
+    return state === 'pending';
+}
+
 function scoreRedeem({
     elapsedMs = 0,
     referrer = '',
@@ -51,6 +113,9 @@ function scoreRedeem({
     visible = true,
     interacted = true,
     deviceClaimsLastHour = 0,
+    userAgent = '',
+    extension = null,
+    deviceChurn = 0,
 } = {}) {
     const reasons = [];
     let score = 0;
@@ -61,6 +126,12 @@ function scoreRedeem({
     if (interacted === false) { score += 20; reasons.push('no_interaction'); }
     const rate = Number(deviceClaimsLastHour) || 0;
     if (rate >= MAX_PER_DEVICE_HOUR) { score += 30; reasons.push('device_rate'); }
+    const browser = browserTier(userAgent);
+    if (browser.score) { score += browser.score; reasons.push(`browser_${browser.tier}`); }
+    const ext = extensionSignals(extension || {});
+    if (ext.score) { score += ext.score; reasons.push(...ext.reasons); }
+    // Cùng IP mà đổi device id liên tục là dấu hiệu giả lập.
+    if (Number(deviceChurn) >= 3) { score += 20; reasons.push('device_churn'); }
     return {
         score,
         reasons,
@@ -92,6 +163,10 @@ module.exports = {
     REJECT_SCORE,
     PROVIDER_DOMAINS,
     referrerMatchesProvider,
+    browserTier,
+    extensionSignals,
+    providerCompletionState,
+    providerRejectsClaim,
     scoreRedeem,
     deviceHourKey,
     deviceClaimsLastHour,

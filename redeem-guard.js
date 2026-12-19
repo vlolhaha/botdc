@@ -51,8 +51,18 @@ function referrerMatchesProvider(referrer, provider) {
  * reject khi >= 60 điểm hoặc vượt hạn mức device/giờ.
  */
 /** Trình duyệt: chỉ Chrome thuần không bị cộng điểm; còn lại +15 (không chặn cứng). */
-function browserTier(userAgent) {
+function browserTier(userAgent, userAgentData = null) {
     const ua = String(userAgent || '');
+    const brands = userAgentData && Array.isArray(userAgentData.brands)
+        ? userAgentData.brands.map(b => String(b && b.brand || '')).join(' ')
+        : '';
+    if (brands) {
+        // Chromium hợp lệ; Edge/Opera/Brave/Vivaldi/Samsung là brand khác -> +15.
+        const plainChromium = /Chromium/i.test(brands) && !/Edge|Opera|Brave|Vivaldi|Samsung/i.test(brands);
+        return plainChromium
+            ? { tier: userAgentData.mobile ? 'chromium-mobile' : 'chromium', score: 0 }
+            : { tier: 'other', score: 15 };
+    }
     if (!ua) return { tier: 'unknown', score: 0 };
     const isPlainChrome = /Chrome\//.test(ua) && !/(Edg|OPR|Brave|CocCoc|Vivaldi|SamsungBrowser)\//.test(ua);
     if (isPlainChrome) return { tier: 'chrome', score: 0 };
@@ -106,6 +116,38 @@ function providerRejectsClaim(state) {
     return state === 'pending';
 }
 
+/**
+ * Chấm điểm tín hiệu client thu thập ở trang /redeem (boolean/enum, không nội dung
+ * nhạy cảm). Cộng dồn vào scoreRedeem; không tín hiệu đơn lẻ nào đủ chặn (trừ khi
+ * cộng dồn vượt ngưỡng).
+ */
+function scoreClientSignals(signals = {}) {
+    const s = signals && typeof signals === 'object' ? signals : {};
+    const reasons = [];
+    let score = 0;
+    const add = (condition, points, reason) => { if (condition) { score += points; reasons.push(reason); } };
+    // Userscript / extension
+    add(s.tampermonkey || s.violentmonkey || s.gmGlobals, 30, 'userscript_globals');
+    add(s.chromeRuntimeInPage, 25, 'chrome_runtime');
+    add(Number(s.weirdGlobals) > 0, 10, 'weird_globals');
+    add(Number(s.injectedScripts) > 0, 20, 'injected_scripts');
+    add(Number(s.injectedIframes) > 0, 10, 'injected_iframes');
+    add(Number(s.injectedStyles) > 0, 5, 'injected_styles');
+    add(Number(s.weirdAttrs) > 0, 5, 'weird_attrs');
+    add(s.mutationAfterLoad, 10, 'mutation_after_load');
+    add(s.currentScriptAnomaly, 10, 'current_script');
+    // Automation / headless
+    add(s.webdriver, 25, 'webdriver');
+    add(s.noChromeObject, 15, 'no_chrome');
+    add(s.chromeAppAnomaly, 10, 'chrome_app');
+    add(s.emptyPlugins, 5, 'empty_plugins');
+    add(s.uaMismatch, 15, 'ua_mismatch');
+    add(s.oddViewport, 10, 'odd_viewport');
+    // API quan trọng bị override
+    add(s.apiOverridden, 20, 'api_overridden');
+    return { score, reasons };
+}
+
 function scoreRedeem({
     elapsedMs = 0,
     referrer = '',
@@ -114,8 +156,10 @@ function scoreRedeem({
     interacted = true,
     deviceClaimsLastHour = 0,
     userAgent = '',
+    userAgentData = null,
     extension = null,
     deviceChurn = 0,
+    clientSignals = null,
 } = {}) {
     const reasons = [];
     let score = 0;
@@ -126,12 +170,14 @@ function scoreRedeem({
     if (interacted === false) { score += 20; reasons.push('no_interaction'); }
     const rate = Number(deviceClaimsLastHour) || 0;
     if (rate >= MAX_PER_DEVICE_HOUR) { score += 30; reasons.push('device_rate'); }
-    const browser = browserTier(userAgent);
+    const browser = browserTier(userAgent, userAgentData);
     if (browser.score) { score += browser.score; reasons.push(`browser_${browser.tier}`); }
     const ext = extensionSignals(extension || {});
     if (ext.score) { score += ext.score; reasons.push(...ext.reasons); }
     // Cùng IP mà đổi device id liên tục là dấu hiệu giả lập.
     if (Number(deviceChurn) >= 3) { score += 20; reasons.push('device_churn'); }
+    const client = scoreClientSignals(clientSignals || {});
+    if (client.score) { score += client.score; reasons.push(...client.reasons); }
     return {
         score,
         reasons,
@@ -165,6 +211,7 @@ module.exports = {
     referrerMatchesProvider,
     browserTier,
     extensionSignals,
+    scoreClientSignals,
     providerCompletionState,
     providerRejectsClaim,
     scoreRedeem,

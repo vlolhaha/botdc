@@ -89,3 +89,33 @@ test('provider completion: mock completed/pending/unknown', () => {
     assert.equal(guard.providerRejectsClaim('completed'), false);
     assert.equal(guard.providerRejectsClaim('unknown'), false);
 });
+
+test('browser tier từ userAgentData brands', () => {
+    const chromium = { brands: [{ brand: 'Chromium', version: '131' }, { brand: 'Google Chrome', version: '131' }], mobile: false };
+    const edge = { brands: [{ brand: 'Chromium', version: '131' }, { brand: 'Microsoft Edge', version: '131' }], mobile: false };
+    assert.equal(guard.browserTier('', chromium).score, 0);
+    assert.equal(guard.browserTier('', chromium).tier, 'chromium');
+    assert.equal(guard.browserTier('', edge).score, 15);
+});
+
+test('client signals: userscript/webdriver/injected cộng điểm, object lạ không lỗi', () => {
+    const result = guard.scoreClientSignals({
+        tampermonkey: true, chromeRuntimeInPage: true, injectedScripts: 1, webdriver: true, apiOverridden: true,
+    });
+    assert.equal(result.score, 30 + 25 + 20 + 25 + 20);
+    assert.ok(result.reasons.includes('userscript_globals'));
+    assert.deepEqual(guard.scoreClientSignals(null), { score: 0, reasons: [] });
+    assert.deepEqual(guard.scoreClientSignals({}), { score: 0, reasons: [] });
+});
+
+test('client signals tham gia scoreRedeem và có thể đẩy vượt ngưỡng', () => {
+    const clean = guard.scoreRedeem({ elapsedMs: 20000, referrer: 'https://link4m.com/x', provider: 'link4m', clientSignals: { webdriver: true } });
+    assert.equal(clean.score, 25);
+    assert.equal(clean.reject, false);
+    const bad = guard.scoreRedeem({
+        elapsedMs: 1000, referrer: '', provider: 'link4m',
+        clientSignals: { tampermonkey: true, webdriver: true },
+    });
+    assert.equal(bad.reject, true);
+    assert.ok(bad.reasons.includes('userscript_globals'));
+});

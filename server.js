@@ -471,13 +471,25 @@ app.get('/redeem', async (req, res) => {
         }
 
         const { reward, providerName } = await redeemProviderInfo(sessionData);
+        // CSP chặt CHỈ cho trang /redeem (không áp dashboard). Inline script dùng nonce.
+        const redeemNonce = crypto.randomBytes(16).toString('base64');
+        res.set('Content-Security-Policy', [
+            "default-src 'self'",
+            `script-src 'self' 'nonce-${redeemNonce}'`,
+            "style-src 'self' 'unsafe-inline'",
+            "img-src 'self' data: https:",
+            "connect-src 'self'",
+            "object-src 'none'",
+            "base-uri 'none'",
+            "frame-ancestors 'none'",
+        ].join('; '));
         res.send(`<!DOCTYPE html>
 <html lang="vi" data-theme="${theme}"><head><meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
 <title>ASYNCTAS — Vượt link</title>
 <link rel="icon" type="image/png" href="https://i.postimg.cc/gkbfN52c/Logo-asynctas-1x.png" />
 <link rel="stylesheet" href="/styles.css?v=${REDEEM_ASSET_VERSION}" />
-<script>try{var th=localStorage.getItem('asynctas_theme');if(th==='bubble'||th==='classic')document.documentElement.dataset.theme=th;}catch(e){}</script>
+<script nonce="${redeemNonce}">try{var th=localStorage.getItem('asynctas_theme');if(th==='bubble'||th==='classic')document.documentElement.dataset.theme=th;}catch(e){}</script>
 </head><body>
 <div class="redeem-page"><div class="card redeem-card">
   <div class="redeem-icon">🎁</div>
@@ -496,7 +508,7 @@ app.get('/redeem', async (req, res) => {
     <a class="btn btn-ghost" href="https://discord.com/app">Quay lại Discord</a>
   </div>
 </div></div>
-<script>
+<script nonce="${redeemNonce}">
 (function(){
   var sid = ${JSON.stringify(sid)};
   var status = document.getElementById('redeem-status');
@@ -506,11 +518,68 @@ app.get('/redeem', async (req, res) => {
     status.textContent = text;
     status.className = 'redeem-status' + (kind ? ' ' + kind : '');
   }
+  // ===== Anti-bypass: thu thập tín hiệu client (chỉ boolean/enum, không nội dung DOM) =====
+  var nativeApi = { fetch: window.fetch, stringify: JSON.stringify, now: performance.now };
+  var baseline = null;
+  function snapshotNodes() {
+    return {
+      scripts: document.scripts.length,
+      iframes: document.querySelectorAll('iframe').length,
+      styles: document.querySelectorAll('style, link[rel="stylesheet"]').length
+    };
+  }
+  document.addEventListener('DOMContentLoaded', function () { baseline = snapshotNodes(); });
+  var mutationAfterLoad = false;
+  try {
+    new MutationObserver(function (mutations) {
+      for (var i = 0; i < mutations.length; i++) {
+        var added = mutations[i].addedNodes || [];
+        for (var j = 0; j < added.length; j++) {
+          var node = added[j];
+          if (node.nodeType === 1 && /^(SCRIPT|IFRAME|STYLE|LINK)$/.test(node.tagName)) mutationAfterLoad = true;
+        }
+      }
+    }).observe(document.documentElement, { childList: true, subtree: true });
+  } catch (e) { /* ignore */ }
+
+  function collectClientSignals() {
+    var signals = {};
+    try {
+      var keys = Object.keys(window);
+      signals.tampermonkey = !!window.TM;
+      signals.violentmonkey = !!(window.VM || window.VM_info);
+      signals.gmGlobals = !!(window.GM_info || window.GM);
+      signals.weirdGlobals = keys.filter(function (k) { return k.indexOf('___') === 0 || k.indexOf('GM_') === 0; }).length;
+      try { signals.chromeRuntimeInPage = !!(window.chrome && window.chrome.runtime && window.chrome.runtime.id); } catch (e) { signals.chromeRuntimeInPage = false; }
+      var now = snapshotNodes();
+      var base = baseline || now;
+      signals.injectedScripts = Math.max(0, now.scripts - base.scripts);
+      signals.injectedIframes = Math.max(0, now.iframes - base.iframes);
+      signals.injectedStyles = Math.max(0, now.styles - base.styles);
+      signals.weirdAttrs = document.querySelectorAll('[data-tm],[data-gm],[data-vm]').length;
+      signals.mutationAfterLoad = mutationAfterLoad;
+      signals.currentScriptAnomaly = !!(document.currentScript && document.currentScript.src && document.currentScript.src.indexOf(location.host) === -1);
+      signals.webdriver = !!navigator.webdriver;
+      signals.noChromeObject = !window.chrome;
+      signals.chromeAppAnomaly = !!(window.chrome && window.chrome.app && typeof window.chrome.app.isInstalled !== 'boolean');
+      signals.emptyPlugins = !navigator.plugins || navigator.plugins.length === 0;
+      var brands = (navigator.userAgentData && navigator.userAgentData.brands) || [];
+      signals.uaMismatch = !!(brands.length && /Firefox|Safari/i.test(navigator.userAgent));
+      signals.oddViewport = window.innerWidth < 320 || window.innerHeight < 240;
+      signals.apiOverridden = window.fetch !== nativeApi.fetch
+        || JSON.stringify !== nativeApi.stringify
+        || !!(performance.now && nativeApi.now && performance.now !== nativeApi.now);
+    } catch (e) { /* bỏ qua */ }
+    return signals;
+  }
+
   async function post(path) {
     var r = await fetch(path, { method:'POST', credentials:'same-origin',
       headers:{'Content-Type':'application/json'}, body: JSON.stringify({ sid: sid,
         deviceId: (function(){ try { return localStorage.getItem('asynctas_device_id') || ''; } catch(e) { return ''; } })(),
-        visible: document.visibilityState === 'visible', interacted: true }) });
+        visible: document.visibilityState === 'visible', interacted: true,
+        clientSignals: collectClientSignals(),
+        userAgentData: navigator.userAgentData ? { brands: navigator.userAgentData.brands, mobile: !!navigator.userAgentData.mobile } : null }) });
     var d = {}; try { d = await r.json(); } catch (e) {}
     if (!r.ok || !d.ok) throw new Error(d.error || ('Lỗi ' + r.status));
     return d;
@@ -585,6 +654,9 @@ app.post('/redeem/claim', express.json(), async (req, res) => {
                 visible: req.body && req.body.visible !== false,
                 interacted: req.body && req.body.interacted !== false,
                 deviceClaimsLastHour: await redeemGuard.deviceClaimsLastHour(deviceId),
+                userAgent: String(req.get('user-agent') || ''),
+                userAgentData: req.body && req.body.userAgentData,
+                clientSignals: req.body && req.body.clientSignals,
             });
             if (guard.reject) {
                 console.warn('[redeem-guard] từ chối claim', { sid: String(sid).slice(0, 12), score: guard.score, reasons: guard.reasons });

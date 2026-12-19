@@ -64,6 +64,28 @@ async function unlock(key) {
     });
 }
 
+const MAX_DURATION_MS = 30 * 24 * 60 * 60 * 1000;
+
+/**
+ * Parse thời hạn "10m" | "2h" | "3d" | "1d12h" -> { ms, label, until }.
+ * Tối đa 30 ngày; sai/0 -> null.
+ */
+function parseDuration(value, now = Date.now()) {
+    const text = String(value || '').trim().toLowerCase();
+    const match = /^(?:(\d{1,3})d)?(?:(\d{1,3})h)?(?:(\d{1,3})m)?$/.exec(text);
+    if (!match || (!match[1] && !match[2] && !match[3])) return null;
+    const days = Number(match[1]) || 0;
+    const hours = Number(match[2]) || 0;
+    const minutes = Number(match[3]) || 0;
+    const ms = Math.min(MAX_DURATION_MS, ((days * 24 + hours) * 60 + minutes) * 60 * 1000);
+    if (!(ms > 0)) return null;
+    return {
+        ms,
+        label: [days && `${days}d`, hours && `${hours}h`, minutes && `${minutes}m`].filter(Boolean).join(' '),
+        until: now + ms,
+    };
+}
+
 function isExpired(entry, now = Date.now()) {
     return !entry || (entry.until != null && Number(entry.until) <= now);
 }
@@ -155,5 +177,7 @@ module.exports = {
     unlockIdentity,
     remainingMs,
     isExpired,
+    parseDuration,
+    MAX_DURATION_MS,
     listActive,
 };

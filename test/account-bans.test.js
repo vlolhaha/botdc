@@ -101,3 +101,43 @@ test('web middleware: 403 mọi API (kể cả GET) trừ /api/account/lock', as
     res = await fetch(`${baseUrl}/api/background`, { headers: { cookie: normal.cookie } });
     assert.equal(res.status, 200);
 });
+
+test('parseDuration: 10m/2h/3d/1d12h, sai -> null, tối đa 30 ngày', () => {
+    const now = 1000000;
+    assert.equal(bans.parseDuration('10m', now).ms, 10 * 60000);
+    assert.equal(bans.parseDuration('2h', now).ms, 2 * 3600000);
+    assert.equal(bans.parseDuration('3d', now).ms, 3 * 86400000);
+    assert.equal(bans.parseDuration('1d12h', now).ms, 36 * 3600000);
+    assert.equal(bans.parseDuration('10m', now).until, now + 600000);
+    assert.equal(bans.parseDuration('', now), null);
+    assert.equal(bans.parseDuration('abc', now), null);
+    assert.equal(bans.parseDuration('0m', now), null);
+    assert.equal(bans.parseDuration('99d', now).ms, bans.MAX_DURATION_MS);
+});
+
+test('route admin: khoá tài khoản rồi mở khoá', async () => {
+    await startServer();
+    process.env.ADMIN_DISCORD_ID = '900000000000000001';
+    try {
+        const admin = await makeUser('900000000000000001');
+        const target = await makeUser();
+        let res = await fetch(`${baseUrl}/api/admin/account-bans`, {
+            method: 'POST',
+            headers: { cookie: admin.cookie, 'content-type': 'application/json' },
+            body: JSON.stringify({ id: target.id, permanent: false, duration: '2h', reason: 'test lock' }),
+        });
+        assert.equal(res.status, 200, await res.text());
+        assert.equal(await bans.isLocked([target.id]), true);
+
+        const list = await (await fetch(`${baseUrl}/api/admin/account-bans`, { headers: { cookie: admin.cookie } })).json();
+        assert.ok(list.locks.some(lock => lock.key === target.id));
+
+        res = await fetch(`${baseUrl}/api/admin/account-bans/${encodeURIComponent(target.id)}/unlock`, {
+            method: 'POST', headers: { cookie: admin.cookie },
+        });
+        assert.equal(res.status, 200);
+        assert.equal(await bans.isLocked([target.id]), false);
+    } finally {
+        delete process.env.ADMIN_DISCORD_ID;
+    }
+});

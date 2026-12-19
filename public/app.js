@@ -4815,15 +4815,106 @@ let adminUsersRequest = 0;
 function renderAdminUsers() {
   const root = $('#admin-users');
   if (!root) return;
-  root.innerHTML = adminUsersCache.length ? adminUsersCache.map(u => `
+  root.innerHTML = adminUsersCache.length ? adminUsersCache.map(u => {
+    const lock = accountLockFor(u);
+    const lockText = lock
+      ? `Đã khoá · ${lock.until ? formatLockRemaining(Math.max(0, lock.until - Date.now())) : 'vĩnh viễn'}`
+      : '';
+    return `
     <div class="mini-row">
-      <span>${esc(u.username)} ${u.isAdmin ? icon('admin', 13) : ''} ${u.discordId ? `<small class="muted">Discord ${esc(u.discordId)}</small>` : ''}</span>
+      <span>${esc(u.username)} ${u.isAdmin ? icon('admin', 13) : ''} ${u.discordId ? `<small class="muted">Discord ${esc(u.discordId)}</small>` : ''}
+        ${lock ? `<span class="pill">${esc(lockText)}</span>` : ''}</span>
       <span>
         <b>${num(u.balance)} xu</b> <button class="btn btn-ghost btn-sm" data-adjust="coin" data-target="${esc(u.username)}" title="${esc(t('admin.currencyCoin'))}">${esc(t('admin.edit'))}</button>
         · <b>${num(u.acoin || 0)} ACOIN</b> <button class="btn btn-ghost btn-sm" data-adjust="acoin" data-target="${esc(u.username)}" title="${esc(t('admin.currencyAcoin'))}">${esc(t('admin.edit'))}</button>
+        <button class="btn btn-ghost btn-sm" data-ban-user="${esc(u.id)}" title="${esc(lock ? 'Quản lý khoá tài khoản' : 'Ban / khoá tài khoản')}">${icon('lock', 13)}</button>
       </span>
-    </div>`).join('') : `<div class="empty">${esc(t('admin.noPending'))}</div>`;
+    </div>`;
+  }).join('') : `<div class="empty">${esc(t('admin.noPending'))}</div>`;
   $$('[data-adjust]', root).forEach(b => b.addEventListener('click', () => coinsModal(b.dataset.target, b.dataset.adjust)));
+  $$('[data-ban-user]', root).forEach(b => b.addEventListener('click', () => {
+    openAdminBanModal(adminUsersCache.find(u => String(u.id) === String(b.dataset.banUser)));
+  }));
+}
+
+/** Menu khoá/mở khoá tài khoản: 2 thẻ toggle dùng đúng style provider Buy Device. */
+function openAdminBanModal(user) {
+  if (!user) return;
+  const lock = accountLockFor(user);
+  if (lock) {
+    const body = document.createElement('div');
+    body.innerHTML = `<p class="muted">Đang khoá: <b>${esc(lock.until ? new Date(lock.until).toLocaleString('vi-VN') : 'vĩnh viễn')}</b> · Lý do: ${esc(lock.reason || 'Không có lý do')}</p>`;
+    openModal({
+      title: `Tài khoản ${user.username}`,
+      body,
+      actions: [
+        { label: t('auth.cancel'), onClick: closeModal },
+        {
+          label: 'Mở khoá', className: 'btn-danger', onClick: async btn => {
+            btn.disabled = true;
+            try {
+              await api(`/api/admin/account-bans/${encodeURIComponent(lock.key)}/unlock`, { method: 'POST' });
+              toast('Đã mở khoá tài khoản.');
+              closeModal();
+              await Promise.all([loadAdminUsers($('#admin-user-search')?.value || ''), loadAdminAccountBans()]);
+            } catch (err) { btn.disabled = false; toast(err.message, 'error'); }
+          },
+        },
+      ],
+    });
+    return;
+  }
+
+  const wrap = document.createElement('div');
+  wrap.innerHTML = `
+    <div class="cloud-provider-tabs" id="ban-kind-tabs">
+      <label class="cloud-provider-tab active"><input type="radio" name="ban-kind" value="permanent" class="hidden" checked />Ban</label>
+      <label class="cloud-provider-tab"><input type="radio" name="ban-kind" value="temp" class="hidden" />Temp ban</label>
+    </div>
+    <div id="ban-duration-wrap" class="hidden">
+      <label>Thời gian<input id="ban-duration" placeholder="10m, 2h, 3d" autocomplete="off" /></label>
+    </div>
+    <label>Lý do<input id="ban-reason" maxlength="300" autocomplete="off" /></label>`;
+  const syncKind = () => {
+    const kind = (wrap.querySelector('input[name="ban-kind"]:checked') || {}).value || 'permanent';
+    $$('.cloud-provider-tab', wrap).forEach(tab => tab.classList.toggle('active', tab.querySelector('input').checked));
+    wrap.querySelector('#ban-duration-wrap').classList.toggle('hidden', kind !== 'temp');
+  };
+  wrap.querySelectorAll('input[name="ban-kind"]').forEach(input => input.addEventListener('change', syncKind));
+  syncKind();
+
+  openModal({
+    title: `Ban / khoá ${user.username}`,
+    body: wrap,
+    actions: [
+      { label: t('auth.cancel'), onClick: closeModal },
+      {
+        label: 'Xác nhận', className: 'btn-danger', onClick: async btn => {
+          const kind = (wrap.querySelector('input[name="ban-kind"]:checked') || {}).value || 'permanent';
+          const duration = String((wrap.querySelector('#ban-duration') || {}).value || '').trim();
+          if (kind === 'temp' && !duration) return toast('Nhập thời hạn (vd 10m, 2h, 3d).', 'error');
+          btn.disabled = true;
+          try {
+            const data = await api('/api/admin/account-bans', {
+              method: 'POST',
+              body: JSON.stringify({
+                id: user.id,
+                permanent: kind === 'permanent',
+                duration: kind === 'temp' ? duration : '',
+                reason: (wrap.querySelector('#ban-reason') || {}).value || '',
+              }),
+            });
+            closeModal();
+            const discordNote = data.discord && data.discord.banned
+              ? ` · đã ban Discord (${(data.discord.guilds || []).join(', ')})`
+              : data.discord && data.discord.error ? ` · Discord lỗi: ${data.discord.error}` : '';
+            toast(`Đã khoá ${user.username} · ${data.label} · ${data.reason}${discordNote}`, 'ok');
+            await Promise.all([loadAdminUsers($('#admin-user-search')?.value || ''), loadAdminAccountBans()]);
+          } catch (err) { btn.disabled = false; toast(err.message, 'error'); }
+        },
+      },
+    ],
+  });
 }
 
 async function loadAdminUsers(query = '') {
@@ -4939,12 +5030,24 @@ function bindUserPicker(input) {
 $$('[data-user-picker]').forEach(bindUserPicker);
 
 // ==================== ADMIN: TÀI KHOẢN ĐANG KHOÁ ====================
+/** Cache khoá tài khoản để hiện badge trên user list. */
+let adminAccountLocks = [];
+
+function accountLockFor(user) {
+  if (!user) return null;
+  return adminAccountLocks.find(lock => String(lock.key) === String(user.id)
+    || (user.discordId && String(lock.key) === String(user.discordId))) || null;
+}
+
 async function loadAdminAccountBans() {
   const root = $('#admin-account-bans');
   if (!root) return;
   try {
     const data = await api('/api/admin/account-bans');
     const rows = data.locks || [];
+    adminAccountLocks = rows;
+    // Cập nhật badge "Đã khoá" trên user list.
+    if (adminUsersCache.length) renderAdminUsers();
     root.innerHTML = rows.length ? rows.map(r => `
       <div class="mini-row">
         <span><b>${esc(r.key)}</b><br /><small class="muted">${esc(r.reason || 'Không có lý do')} · ${r.until ? new Date(r.until).toLocaleString('vi-VN') : 'vĩnh viễn'}</small></span>

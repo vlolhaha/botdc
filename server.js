@@ -194,6 +194,19 @@ async function searchDiscordMembers(query, { fetchMissing = true } = {}) {
 
 web.setBotControl({
     searchMembers: (query) => searchDiscordMembers(query),
+    // Ban Discord khi admin khoá tài khoản từ web (lỗi Discord không làm hỏng khoá web).
+    banMember: async (discordId, reason) => {
+        const guilds = [];
+        for (const guild of client.guilds.cache.values()) {
+            try {
+                const member = await guild.members.fetch(String(discordId)).catch(() => null);
+                if (!member) continue;
+                await guild.members.ban(String(discordId), { reason: String(reason || '').slice(0, 500) });
+                guilds.push(guild.name);
+            } catch (e) { /* guild khác vẫn thử tiếp */ }
+        }
+        return { banned: guilds.length > 0, guilds };
+    },
     // Gửi DM cho mã đặt lại mật khẩu (web.js gọi).
     sendDm: async (discordId, content) => {
         const user = await client.users.fetch(String(discordId));

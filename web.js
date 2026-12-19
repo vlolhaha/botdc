@@ -3118,15 +3118,24 @@ router.get('/api/admin/users', requireAdmin, ah(async (req, res) => {
     const users = userSearch.filterUserRows(await db.listWebUsers(1000), req.query.q || '');
     const out = [];
     for (const u of users) {
-        out.push({
-            id: u.id,
-            username: u.username,
-            discordId: u.discord_id || null,
-            balance: await db.getCoins(balanceKey(u)),
-            acoin: await db.getAcoin(balanceKey(u)),
-            isAdmin: await isDiscordAdmin(u.discord_id),
-            createdAt: u.created_at,
-        });
+        try {
+            out.push({
+                id: u.id,
+                username: u.username,
+                discordId: u.discord_id || null,
+                balance: await db.getCoins(balanceKey(u)),
+                acoin: await db.getAcoin(balanceKey(u)),
+                isAdmin: await isDiscordAdmin(u.discord_id),
+                createdAt: u.created_at,
+            });
+        } catch (e) {
+            // 1 user lỗi dữ liệu không được làm cả danh sách thành rỗng.
+            console.error('[admin-users] lỗi đọc user', u.id, e.message);
+            out.push({
+                id: u.id, username: u.username, discordId: u.discord_id || null,
+                balance: 0, acoin: 0, isAdmin: false, createdAt: u.created_at, error: true,
+            });
+        }
     }
     res.json({ users: out });
 }));
@@ -3539,6 +3548,47 @@ router.post('/api/admin/account-bans/:key/unlock', requireAdmin, ah(async (req, 
     const removed = await accountBans.unlock(req.params.key);
     hook('web:admin:account-unlock', { key: req.params.key, removed, by: req.webUser.id });
     res.json({ ok: true, removed });
+}));
+
+/**
+ * Khoá tài khoản từ Admin → Users (giống /ban /tban):
+ * body { id, permanent, duration, reason }. Khoá theo web user id + Discord id,
+ * và ban Discord nếu bot ở guild (lỗi Discord không làm hỏng khoá web).
+ */
+router.post('/api/admin/account-bans', requireAdmin, ah(async (req, res) => {
+    const id = String(req.body.id || '').trim();
+    if (!id) return res.status(400).json({ error: 'Thiếu ID user.' });
+    const webUser = (await db.getWebUserById(id).catch(() => null))
+        || (await db.getWebUserByDiscordId(id).catch(() => null))
+        || null;
+    const discordId = String((webUser && webUser.discord_id) || (/^\d{15,25}$/.test(id) ? id : ''));
+    const keys = [...new Set([id, webUser && webUser.id, discordId].filter(Boolean).map(String))];
+
+    const permanent = req.body.permanent === true || req.body.permanent === 'true';
+    let until = null;
+    let label = 'vĩnh viễn';
+    if (!permanent) {
+        const duration = accountBans.parseDuration(req.body.duration);
+        if (!duration) return res.status(400).json({ error: 'Thời hạn không hợp lệ. Ví dụ: 10m, 2h, 3d (tối đa 30d).' });
+        until = duration.until;
+        label = duration.label;
+    }
+    const reason = String(req.body.reason || '').trim().slice(0, 300) || 'Không có lý do';
+    const by = String(req.webUser.discord_id || req.webUser.id);
+    for (const key of keys) await accountBans.lock(key, until, reason, by);
+
+    // Ban khỏi Discord nếu bot ở guild - lỗi Discord chỉ ghi nhận, không rollback khoá web.
+    let discord = { ok: false, skipped: true };
+    if (discordId && botControl && typeof botControl.banMember === 'function') {
+        try {
+            const result = await botControl.banMember(discordId, `[web] ${reason}`);
+            discord = { ok: true, banned: !!(result && result.banned), guilds: (result && result.guilds) || [] };
+        } catch (e) {
+            discord = { ok: false, error: String(e.message || e).slice(0, 200) };
+        }
+    }
+    hook('web:admin:account-ban', { keys, until, reason, by: req.webUser.id, discord });
+    res.json({ ok: true, keys, until, label, reason, discord });
 }));
 
 // ==================== ADMIN: ROLE QUẢN LÝ ====================

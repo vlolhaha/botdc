@@ -4,7 +4,7 @@
   "main": "server.js",
   "scripts": {
     "start": "node server.js",
-    "test": "node --test --test-concurrency=1 \"test/*.test.js\""
+    "test": "rm -f /tmp/opencode/asynctas-test-db.json && LOCAL_DB_FILE=/tmp/opencode/asynctas-test-db.json node --test --test-concurrency=1 \"test/*.test.js\""
   },
   "dependencies": {
     "cors": "^2.8.5",

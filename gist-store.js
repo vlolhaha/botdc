@@ -96,7 +96,10 @@ async function read(kind) {
             const raw = await github.readGistFile(gistId, cfg.file);
             return normalize(kind, JSON.parse(raw || '{}'));
         } catch (e) {
-            console.error(`[gist-store] đọc ${kind} từ gist lỗi, dùng file local:`, e.message);
+            // Có token thì KHÔNG fallback local: append/prune sau đó sẽ ghi đè Gist
+            // bằng bản local cũ/rỗng -> mất dữ liệu. Thà báo lỗi cho caller.
+            console.error(`[gist-store] đọc ${kind} từ gist lỗi:`, e.message);
+            throw new Error(`Không đọc được ${kind} từ Gist: ${e.message}`);
         }
     }
     return readLocal(kind);

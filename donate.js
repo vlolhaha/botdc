@@ -39,14 +39,12 @@ function computeDonation(amount) {
     return { amount: value, fee, total: value + fee };
 }
 
+/** Lỗi đọc KV được ném ra (không coi là rỗng) để không ghi đè mất yêu cầu donate. */
 async function readRequests() {
-    try {
-        const raw = await db.getKv(REQUESTS_KEY);
-        const list = raw ? JSON.parse(raw) : [];
-        return Array.isArray(list) ? list.filter(row => row && row.id) : [];
-    } catch (e) {
-        return [];
-    }
+    const raw = await db.getKv(REQUESTS_KEY);
+    if (!raw) return [];
+    const list = JSON.parse(raw);
+    return Array.isArray(list) ? list.filter(row => row && row.id) : [];
 }
 
 async function writeRequests(list) {

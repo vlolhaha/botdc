@@ -207,6 +207,31 @@ web.setBotControl({
         }
         return { banned: guilds.length > 0, guilds };
     },
+    // Gỡ ban Discord (web.js gọi khi admin mở khoá tài khoản).
+    unbanMember: async (discordId) => {
+        const guilds = [];
+        for (const guild of client.guilds.cache.values()) {
+            try {
+                await guild.members.unban(String(discordId), 'Mở khoá từ web');
+                guilds.push(guild.name);
+            } catch (e) { /* không có ban hoặc thiếu quyền: bỏ qua guild này */ }
+        }
+        return { unbanned: guilds.length > 0, guilds };
+    },
+    // Ban tạm: ghi tempban_index để processTempBans tự unban sau thời hạn.
+    tempBanMember: async (discordId, until, reason) => {
+        const guilds = [];
+        for (const guild of client.guilds.cache.values()) {
+            try {
+                const member = await guild.members.fetch(String(discordId)).catch(() => null);
+                if (!member) continue;
+                await guild.members.ban(String(discordId), { reason: String(reason || '').slice(0, 500) });
+                await addTempBan(guild.id, String(discordId), Number(until), reason, 'web');
+                guilds.push(guild.name);
+            } catch (e) { /* guild khác vẫn thử tiếp */ }
+        }
+        return { banned: guilds.length > 0, guilds };
+    },
     // Gửi DM cho mã đặt lại mật khẩu (web.js gọi).
     sendDm: async (discordId, content) => {
         const user = await client.users.fetch(String(discordId));
@@ -697,16 +722,9 @@ const TEMPBAN_MAX_MS = 30 * 24 * 60 * 60 * 1000;
 
 /** "10m" / "2h" / "3d" / "1d12h" -> { ms, label }; tối đa 30 ngày. */
 function parseBanDuration(value) {
-    // Chấp nhận "15p" (phút) như "15m".
-    const text = String(value || '').trim().toLowerCase().replace(/(\d)\s*p\b/g, '$1m');
-    const match = /^(?:(\d{1,3})d)?(?:(\d{1,3})h)?(?:(\d{1,3})m)?$/.exec(text);
-    if (!match || (!match[1] && !match[2] && !match[3])) return null;
-    const days = Number(match[1]) || 0;
-    const hours = Number(match[2]) || 0;
-    const minutes = Number(match[3]) || 0;
-    const ms = ((days * 24 + hours) * 60 + minutes) * 60 * 1000;
-    if (!ms || ms > TEMPBAN_MAX_MS) return null;
-    return { ms, label: [days && `${days}d`, hours && `${hours}h`, minutes && `${minutes}m`].filter(Boolean).join(' ') };
+    // Dùng chung parser với web; label tính theo ms đã clamp tối đa 30 ngày.
+    const parsed = accountBans.parseDuration(value);
+    return parsed ? { ms: parsed.ms, label: parsed.label } : null;
 }
 
 async function readTempBans() {
@@ -718,7 +736,8 @@ async function readTempBans() {
 }
 
 async function writeTempBans(list) {
-    await db.setKv(TEMPBAN_INDEX_KEY, JSON.stringify((list || []).slice(0, 500)));
+    // Giữ 500 bản ghi MỚI nhất (slice đầu sẽ bỏ mất mục vừa thêm).
+    await db.setKv(TEMPBAN_INDEX_KEY, JSON.stringify((list || []).slice(-500)));
 }
 
 async function addTempBan(guildId, userId, until, reason, by) {
@@ -847,7 +866,8 @@ async function runBotTerminal(line, webUser) {
             if (!isId(targetId)) return fail('Cần ID Discord hợp lệ.');
             if (cmd === 'uban') {
                 await guild.members.unban(targetId, `${tail.join(' ') || 'Không có lý do'} · bởi ${actorId}`.slice(0, 500));
-                return ok(`Đã bỏ ban ${targetId} ở ${guild.name}.`);
+                await accountBans.unlockIdentity(targetId).catch(() => {});
+                return ok(`Đã bỏ ban ${targetId} ở ${guild.name} và mở khoá tài khoản.`);
             }
             if (cmd === 'tban') {
                 const duration = parseBanDuration(tail.shift());
@@ -856,11 +876,13 @@ async function runBotTerminal(line, webUser) {
                 await guild.members.ban(targetId, { reason: `${reason} · tban ${duration.label} · bởi ${actorId}`.slice(0, 500) });
                 const until = Date.now() + duration.ms;
                 await addTempBan(guild.id, targetId, until, reason, actorId);
-                return ok(`Đã ban tạm ${targetId} trong ${duration.label} ở ${guild.name}. Hết hạn: ${new Date(until).toISOString()}`);
+                await accountBans.lockIdentity(targetId, until, reason, actorId).catch(() => {});
+                return ok(`Đã ban tạm ${targetId} trong ${duration.label} ở ${guild.name} và khoá tài khoản. Hết hạn: ${new Date(until).toISOString()}`);
             }
             const reason = tail.join(' ') || 'Không có lý do';
             await guild.members.ban(targetId, { reason: `${reason} · bởi ${actorId}`.slice(0, 500) });
-            return ok(`Đã ban ${targetId} ở ${guild.name}.`);
+            await accountBans.lockIdentity(targetId, null, reason, actorId).catch(() => {});
+            return ok(`Đã ban ${targetId} ở ${guild.name} và khoá tài khoản.`);
         }
         if (cmd === 'hanamishop') {
             const [productId, qty] = parts;
@@ -3371,6 +3393,10 @@ async function handleInteractionInner(interaction) {
         const isRealAdmin = await isAdmin(userId);
         let webUser = null;
         try { webUser = await ensureWebUserForDiscord(userId, interaction.user); } catch (e) { webUser = null; }
+        // Không xác định được web user thì không được fail-open cap cho người không phải admin.
+        if (!webUser && !isRealAdmin) {
+            return interaction.editReply({ content: '❌ Không xác định được tài khoản để trừ hạn mức giftcode.' });
+        }
         const reserved = webUser
             ? await giftcodeLimits.reserve({ userId: webUser.id, amount: coinAmount * count, isAdmin: isRealAdmin })
             : { ok: true, remaining: null };

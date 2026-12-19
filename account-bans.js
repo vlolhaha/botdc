@@ -18,14 +18,18 @@ function withLock(fn) {
     return run;
 }
 
+/**
+ * Đọc map khoá. Lỗi đọc KV được NÉM RA (không coi là rỗng) để caller không
+ * ghi đè làm mất toàn bộ dữ liệu khoá.
+ */
 async function readAll() {
+    const raw = await db.getKv(KV_KEY);
+    if (!raw) return {};
     try {
-        const raw = await db.getKv(KV_KEY);
-        if (!raw) return {};
         const parsed = JSON.parse(raw);
         return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {};
     } catch (e) {
-        return {};
+        throw new Error('Dữ liệu account_bans hỏng, không ghi đè.');
     }
 }
 
@@ -79,11 +83,14 @@ function parseDuration(value, now = Date.now()) {
     const minutes = Number(match[3]) || 0;
     const ms = Math.min(MAX_DURATION_MS, ((days * 24 + hours) * 60 + minutes) * 60 * 1000);
     if (!(ms > 0)) return null;
-    return {
-        ms,
-        label: [days && `${days}d`, hours && `${hours}h`, minutes && `${minutes}m`].filter(Boolean).join(' '),
-        until: now + ms,
-    };
+    // Label theo ms ĐÃ CLAMP để không báo "99d" khi thực tế chỉ khoá 30 ngày.
+    const totalMinutes = Math.floor(ms / 60000);
+    const label = [
+        Math.floor(totalMinutes / 1440) && `${Math.floor(totalMinutes / 1440)}d`,
+        Math.floor((totalMinutes % 1440) / 60) && `${Math.floor((totalMinutes % 1440) / 60)}h`,
+        totalMinutes % 60 && `${totalMinutes % 60}m`,
+    ].filter(Boolean).join(' ') || '1m';
+    return { ms, label, until: now + ms };
 }
 
 function isExpired(entry, now = Date.now()) {

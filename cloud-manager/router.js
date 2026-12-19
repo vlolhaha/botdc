@@ -220,6 +220,11 @@ async function apiTrial(req, res) {
   if (trialLocks.has(ip)) {
     return res.json({ ok: false, error: 'Đang mua trial, chờ một chút.' });
   }
+  // Dọn map định kỳ theo TTL khi phình (mỗi entry chỉ là timestamp).
+  if (trialCooldowns.size > 500) {
+    const cutoff = Date.now() - TRIAL_COOLDOWN_MS;
+    for (const [key, at] of trialCooldowns) if (at < cutoff) trialCooldowns.delete(key);
+  }
   const lastTry = trialCooldowns.get(cooldownKey) || 0;
   if (Date.now() - lastTry < TRIAL_COOLDOWN_MS) {
     return res.json({

@@ -24,14 +24,12 @@ function withLock(fn) {
     return run;
 }
 
+/** Lỗi đọc KV được ném ra (không coi là rỗng) để không ghi đè mất event. */
 async function readEvents() {
-    try {
-        const raw = await db.getKv(EVENTS_KV);
-        const list = raw ? JSON.parse(raw) : [];
-        return Array.isArray(list) ? list.filter((entry) => entry && entry.code && Number(entry.amount) > 0) : [];
-    } catch (e) {
-        return [];
-    }
+    const raw = await db.getKv(EVENTS_KV);
+    if (!raw) return [];
+    const list = JSON.parse(raw);
+    return Array.isArray(list) ? list.filter((entry) => entry && entry.code && Number(entry.amount) > 0) : [];
 }
 
 async function writeEvents(list) {

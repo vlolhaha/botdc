@@ -125,3 +125,13 @@ test('verify pick: lựa chọn đã dùng bị chặn replay', async () => {
     assert.equal(replayed.ok, false);
     assert.match(replayed.reason, /Lựa chọn đã được dùng/);
 });
+
+test('verify: 2 request đồng thời cùng token chỉ 1 thành công', async () => {
+    const { challenge, record } = await pickChallenge('pick-dev-concurrent');
+    const options = {
+        token: challenge.token, purpose: 'login', ip: '203.0.113.7',
+        deviceId: 'pick-dev-concurrent', selection: record.pick.cells,
+    };
+    const results = await Promise.all([acapcha.verifyChallenge(options), acapcha.verifyChallenge(options)]);
+    assert.equal(results.filter(r => r.ok).length, 1, JSON.stringify(results.map(r => r.reason || 'ok')));
+});

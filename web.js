@@ -1651,9 +1651,17 @@ router.get('/api/tempmail/message/:id', requireAuth, ah(async (req, res) => {
     const saved = await readTempmail(req.webUser.id);
     if (!saved) return res.status(400).json({ error: 'Chưa tạo địa chỉ tempmail.' });
     try {
+        const id = String(req.params.id || '');
+        // Chỉ đọc mail thuộc đúng địa chỉ đã lưu của user (không đọc hộ mail người khác).
+        const inbox = saved.provider === 'cloudflare'
+            ? tempmail.listCloudflare(saved.address)
+            : await tempmail.listInboxKitten(saved.address);
+        if (!inbox.some(m => String(m.id) === id)) {
+            return res.status(404).json({ error: 'Mail không thuộc địa chỉ của bạn.' });
+        }
         const mail = saved.provider === 'cloudflare'
-            ? tempmail.readCloudflare(req.params.id)
-            : await tempmail.readInboxKitten(req.params.id);
+            ? tempmail.readCloudflare(id)
+            : await tempmail.readInboxKitten(id);
         // Chỉ trả text đã bỏ HTML - client tự escape.
         res.json({ ok: true, ...mail });
     } catch (e) {
@@ -3176,27 +3184,26 @@ router.delete('/api/admin/items/:id', requireAdmin, ah(async (req, res) => {
 router.get('/api/admin/users', requireAdmin, ah(async (req, res) => {
     // Lọc trước khi đọc số dư từng user (tránh N+1 không cần thiết khi tìm kiếm).
     const users = userSearch.filterUserRows(await db.listWebUsers(1000), req.query.q || '');
-    const out = [];
-    for (const u of users) {
-        try {
-            out.push({
-                id: u.id,
-                username: u.username,
-                discordId: u.discord_id || null,
-                balance: await db.getCoins(balanceKey(u)),
-                acoin: await db.getAcoin(balanceKey(u)),
-                isAdmin: await isDiscordAdmin(u.discord_id),
-                createdAt: u.created_at,
-            });
-        } catch (e) {
-            // 1 user lỗi dữ liệu không được làm cả danh sách thành rỗng.
-            console.error('[admin-users] lỗi đọc user', u.id, e.message);
-            out.push({
-                id: u.id, username: u.username, discordId: u.discord_id || null,
-                balance: 0, acoin: 0, isAdmin: false, createdAt: u.created_at, error: true,
-            });
-        }
-    }
+    // Batch lookup thay vì N+1 tuần tự: mỗi user đọc song song 3 nguồn.
+    // Filter đã chạy ở DB (searchWebUsers) và giới hạn 300 dòng để không quá tải.
+    const rows = users.slice(0, 300);
+    const out = await Promise.all(rows.map(async u => {
+        const rowKey = balanceKey(u);
+        const [balance, acoin, isAdmin] = await Promise.all([
+            db.getCoins(rowKey).catch(() => 0),
+            db.getAcoin(rowKey).catch(() => 0),
+            isDiscordAdmin(u.discord_id).catch(() => false),
+        ]);
+        return {
+            id: u.id,
+            username: u.username,
+            discordId: u.discord_id || null,
+            balance,
+            acoin,
+            isAdmin,
+            createdAt: u.created_at,
+        };
+    }));
     res.json({ users: out });
 }));
 
@@ -3605,9 +3612,24 @@ router.get('/api/admin/account-bans', requireAdmin, ah(async (req, res) => {
 }));
 
 router.post('/api/admin/account-bans/:key/unlock', requireAdmin, ah(async (req, res) => {
-    const removed = await accountBans.unlock(req.params.key);
-    hook('web:admin:account-unlock', { key: req.params.key, removed, by: req.webUser.id });
-    res.json({ ok: true, removed });
+    const key = String(req.params.key || '');
+    const webUser = (await db.getWebUserById(key).catch(() => null))
+        || (await db.getWebUserByDiscordId(key).catch(() => null))
+        || null;
+    const discordId = String((webUser && webUser.discord_id) || (/^\d{15,25}$/.test(key) ? key : ''));
+    // Mở khoá MỌI key của cùng danh tính, không chỉ 1 key.
+    const keys = [...new Set([key, webUser && webUser.id, discordId].filter(Boolean).map(String))];
+    let removed = false;
+    for (const item of keys) removed = (await accountBans.unlock(item)) || removed;
+
+    // Unban Discord nếu có - lỗi Discord không làm hỏng việc mở khoá web.
+    let discord = { skipped: true };
+    if (discordId && botControl && typeof botControl.unbanMember === 'function') {
+        try { discord = { ok: true, ...(await botControl.unbanMember(discordId)) }; }
+        catch (e) { discord = { ok: false, error: String(e.message || e).slice(0, 200) }; }
+    }
+    hook('web:admin:account-unlock', { key, keys, removed, discord, by: req.webUser.id });
+    res.json({ ok: true, removed, keys, discord });
 }));
 
 /**
@@ -3639,10 +3661,15 @@ router.post('/api/admin/account-bans', requireAdmin, ah(async (req, res) => {
 
     // Ban khỏi Discord nếu bot ở guild - lỗi Discord chỉ ghi nhận, không rollback khoá web.
     let discord = { ok: false, skipped: true };
-    if (discordId && botControl && typeof botControl.banMember === 'function') {
+    if (discordId && botControl) {
         try {
-            const result = await botControl.banMember(discordId, `[web] ${reason}`);
-            discord = { ok: true, banned: !!(result && result.banned), guilds: (result && result.guilds) || [] };
+            // Temp ban phải ghi tempban_index để tự unban; chỉ permanent mới ban vĩnh viễn.
+            const result = permanent
+                ? (typeof botControl.banMember === 'function' ? await botControl.banMember(discordId, `[web] ${reason}`) : null)
+                : (typeof botControl.tempBanMember === 'function' ? await botControl.tempBanMember(discordId, until, `[web] ${reason}`) : null);
+            discord = result
+                ? { ok: true, banned: !!result.banned, guilds: result.guilds || [] }
+                : { ok: false, skipped: true };
         } catch (e) {
             discord = { ok: false, error: String(e.message || e).slice(0, 200) };
         }

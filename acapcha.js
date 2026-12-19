@@ -630,15 +630,18 @@ async function issueToken(options = {}) {
 
 // Khoá theo jti trong process: 2 request đồng thời không cùng qua bước đọc-kiểm-ghi.
 // GIỚI HẠN: multi-instance vẫn cần unique index/RPC ở DB.
-const jtiLocks = new Map();
-function withJtiLock(jti, fn) {
-    const name = String(jti);
-    const previous = jtiLocks.get(name) || Promise.resolve();
+const processLocks = new Map();
+/** Khoá trong process theo tên (dùng cho jti proof và cờ used của challenge). */
+function withNamedLock(name, fn) {
+    const lockName = String(name);
+    const previous = processLocks.get(lockName) || Promise.resolve();
     const run = previous.catch(() => {}).then(fn);
     const tail = run.catch(() => {});
-    jtiLocks.set(name, tail);
-    return run.finally(() => { if (jtiLocks.get(name) === tail) jtiLocks.delete(name); });
+    processLocks.set(lockName, tail);
+    return run.finally(() => { if (processLocks.get(lockName) === tail) processLocks.delete(lockName); });
 }
+function withJtiLock(jti, fn) { return withNamedLock(`jti:${jti}`, fn); }
+function withTokenLock(token, fn) { return withNamedLock(`challenge:${token}`, fn); }
 
 /**
  * Kiểm tra proof và (mặc định) đánh dấu jti đã dùng - proof chỉ dùng 1 lần.
@@ -1024,10 +1027,18 @@ async function verifyChallenge(options = {}) {
             }
         }
 
-        // Token chỉ dùng 1 lần: đánh dấu ngay khi bắt đầu xác minh để không thể thử nhiều đường
-        // vẽ trên cùng một challenge (kể cả khi đường vẽ sai).
-        record.used = true;
-        await db.setKv(key, JSON.stringify(record));
+        // Token chỉ dùng 1 lần: claim cờ used dưới khoá theo token để 2 request
+        // đồng thời không cùng qua (kể cả khi đường vẽ sai).
+        const claimed = await withTokenLock(token, async () => {
+            const latestRaw = await db.getKv(key);
+            let latest = null;
+            try { latest = latestRaw ? JSON.parse(latestRaw) : null; } catch (e) { latest = null; }
+            if (!latest || latest.used === true) return false;
+            latest.used = true;
+            await db.setKv(key, JSON.stringify(latest));
+            return true;
+        });
+        if (!claimed) return fail('Mã captcha đã được sử dụng');
 
         let replayHash;
         if (record.mode === 'pick') {

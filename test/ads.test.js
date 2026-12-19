@@ -64,6 +64,19 @@ test('Discord dùng chung trạng thái opt-out của web user đã liên kết'
     assert.equal(result.webUserId, null);
 });
 
+test('balance key web_<id>: user web-only tắt ads vẫn bị trừ bonus', async () => {
+    await ads.optOut('ads-web-5');
+    const off = await ads.bonusForDiscord('web_ads-web-5', 100);
+    assert.equal(off.bonus, 0);
+    assert.equal(off.optedOut, true);
+    assert.equal(off.webUserId, 'ads-web-5');
+
+    const on = await ads.bonusForDiscord('web_ads-web-6', 100);
+    assert.equal(on.bonus, 10);
+    assert.equal(on.optedOut, false);
+    assert.equal(on.webUserId, 'ads-web-6');
+});
+
 test('nội dung ads: mặc định placeholder, lưu/đọc qua KV', async () => {
     assert.match(await ads.getAdsHtml(), /Ad slot - HilltopAds/);
     await ads.setAdsHtml('<ins class="hilltop"></ins>');

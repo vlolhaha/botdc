@@ -50,12 +50,23 @@ async function bonusForUser(userId, amount) {
     return { ...adsBonus(amount, optedOut), optedOut };
 }
 
-/** Bonus cho Discord ID: tra web user đã liên kết để dùng chung trạng thái opt-out. */
+/**
+ * Bonus cho Discord ID hoặc balance key `web_<id>` (user web-only): tra web user
+ * đã liên kết để dùng chung trạng thái opt-out. Trước đây key `web_<id>` bị coi
+ * là Discord ID nên user web-only tắt ads vẫn nhận bonus.
+ */
 async function bonusForDiscord(discordId, amount) {
-    let webUser = null;
-    try { webUser = await db.getWebUserByDiscordId(String(discordId)); } catch (e) { webUser = null; }
-    const optedOut = webUser ? await isOptedOut(webUser.id) : false;
-    return { ...adsBonus(amount, optedOut), optedOut, webUserId: webUser ? String(webUser.id) : null };
+    const raw = String(discordId || '').trim();
+    let webUserId = '';
+    if (raw.startsWith('web_')) {
+        webUserId = raw.slice(4);
+    } else {
+        let webUser = null;
+        try { webUser = await db.getWebUserByDiscordId(raw); } catch (e) { webUser = null; }
+        webUserId = webUser ? String(webUser.id) : '';
+    }
+    const optedOut = webUserId ? await isOptedOut(webUserId) : false;
+    return { ...adsBonus(amount, optedOut), optedOut, webUserId: webUserId || null };
 }
 
 async function getAdsHtml() {

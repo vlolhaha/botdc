@@ -424,9 +424,20 @@ function acapchaIdentityKeys(req, purpose) {
     if (username) keys.push(`acapcha-fail:${purpose}:user:${username}`);
     return keys;
 }
+/**
+ * Khoá dùng để CHẶN: chỉ thiết bị, hoặc username khi không có device id.
+ * IP (NAT/4G dùng chung) và username của tài khoản không được khoá mọi người.
+ */
+function acapchaBlockKeys(req, purpose) {
+    const body = req.body && typeof req.body === 'object' ? req.body : {};
+    const deviceId = String(body.deviceId || req.get('x-device-id') || '').trim();
+    if (deviceId) return [`acapcha-fail:${purpose}:dev:${sha256(deviceId)}`];
+    const username = String(body.username || '').trim().toLowerCase();
+    return username ? [`acapcha-fail:${purpose}:user:${username}`] : [];
+}
 function acapchaBlocked(req, purpose) {
     const now = Date.now();
-    return acapchaIdentityKeys(req, purpose).some(key => {
+    return acapchaBlockKeys(req, purpose).some(key => {
         const bucket = acapchaFailBuckets.get(key);
         return bucket && now < bucket.reset && bucket.count >= ACAPCHA_FAIL_MAX;
     });
@@ -486,12 +497,13 @@ setInterval(pruneRateBuckets, 5 * 60 * 1000).unref?.();
 
 /**
  * Dọn KV hết hạn định kỳ (KV không có TTL): challenge acapcha, jti proof,
- * giftcode_manager_used của ngày cũ, redeem_meta cũ.
+ * replay acapcha, giftcode_manager_used của ngày cũ, redeem_meta cũ.
  */
 async function cleanupExpiredKv() {
     const now = Date.now();
     const today = getTodayString();
-    const clear = async key => { try { await db.setKv(key, ''); } catch (e) { /* ignore */ } };
+    // Xoá hẳn row thay vì ghi chuỗi rỗng: KV không phình thêm mỗi lần dọn.
+    const clear = async key => { try { await db.deleteKv(key); } catch (e) { /* ignore */ } };
     const parse = value => { try { return JSON.parse(value); } catch (e) { return null; } };
     try {
         for (const row of await db.listKv('acapcha:')) {
@@ -503,6 +515,12 @@ async function cleanupExpiredKv() {
         for (const row of await db.listKv('acapcha:proof:jti:')) {
             const rec = parse(row.value);
             if (rec && Number(rec.exp) && Number(rec.exp) < now) await clear(row.key);
+        }
+        // Replay pick/trail quá TTL 24h không còn tác dụng, xoá hẳn.
+        for (const row of await db.listKv(acapcha.REPLAY_PREFIX)) {
+            const rec = parse(row.value);
+            const at = Number(rec && rec.at);
+            if (!at || at < now - acapcha.REPLAY_TTL_MS) await clear(row.key);
         }
         for (const row of await db.listKv('giftcode_manager_used:')) {
             const day = String(row.key).split(':').pop();
@@ -4604,4 +4622,9 @@ module.exports = {
     _rateBuckets: rateBuckets,
     _pruneRateBuckets: pruneRateBuckets,
     _cleanupExpiredKv: cleanupExpiredKv,
+    _acapchaFailBuckets: acapchaFailBuckets,
+    _acapchaBlockKeys: acapchaBlockKeys,
+    _acapchaBlocked: acapchaBlocked,
+    _acapchaRecordFailure: acapchaRecordFailure,
+    _acapchaClearFailures: acapchaClearFailures,
 };

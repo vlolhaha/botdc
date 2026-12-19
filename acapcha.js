@@ -416,11 +416,18 @@ function pickReason(selection, pick) {
     return null;
 }
 
-/** Hash tập lựa chọn đã chuẩn hoá để chống replay. */
-function selectionHash(selection) {
+/**
+ * Hash tập lựa chọn đã chuẩn hoá để chống replay.
+ * `scope` (device hash, hoặc token khi không có device) giữ khoá theo từng
+ * danh tính/challenge. Chỉ có 246 tập đáp án nên khoá toàn cục sẽ chặn oan
+ * người khác khi mọi tập đã từng được giải trong 24h.
+ */
+function selectionHash(selection, scope = '') {
     if (!Array.isArray(selection) || !selection.length) return '';
     const list = [...new Set(selection.map(Number).filter(Number.isInteger))].sort((a, b) => a - b);
-    return list.length ? sha256(`pick:${list.join(',')}`) : '';
+    if (!list.length) return '';
+    const prefix = scope ? `pick:${String(scope)}:` : 'pick:';
+    return sha256(prefix + list.join(','));
 }
 
 // ==================== KHOÁ THIẾT BỊ / CHỮ KÝ / REPLAY / PROOF / TRUST ====================
@@ -1044,7 +1051,9 @@ async function verifyChallenge(options = {}) {
         if (record.mode === 'pick') {
             const invalidPick = pickReason(opts.selection, record.pick);
             if (invalidPick) return fail(invalidPick);
-            replayHash = selectionHash(opts.selection);
+            // Scope theo device (hoặc token nếu thiếu device): không dùng chung
+            // một khoá toàn cục cho mọi người dùng.
+            replayHash = selectionHash(opts.selection, deviceId ? deviceHash : sha256(token));
         } else {
             const invalidTrace = record.mode === 'drag'
                 ? dragReason(opts.trace, record.targets)

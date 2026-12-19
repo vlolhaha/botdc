@@ -49,9 +49,11 @@ const STRIKE_THRESHOLD = 25;
 const STRIKE_LIMIT = 3;
 const STRIKE_WINDOW_MS = 60 * 60 * 1000;
 // Quota (MB) của navigator.storage.estimate():
-// - < 130MB: Chrome incognito thường chỉ ~120MB -> coi là chắc chắn.
-// - < 500MB: nhỏ bất thường nhưng chưa chắc -> chỉ soft.
-const INCOGNITO_QUOTA_HARD_MB = 130;
+// - < 130MB: Chrome incognito thường chỉ ~120MB, NHƯNG quota cũng phản ánh dung
+//   lượng trống nên điện thoại gần đầy cũng thấp -> chỉ là tín hiệu yếu (soft).
+// - < 500MB: nhỏ bất thường nhưng chưa chắc -> soft.
+// Không bao giờ chặn cứng chỉ vì quota.
+const INCOGNITO_QUOTA_LOW_MB = 130;
 const INCOGNITO_QUOTA_SOFT_MB = 500;
 
 const PROVIDER_DOMAINS = Object.freeze({
@@ -80,6 +82,50 @@ function countOf(value) {
     if (value === true) return 1;
     const n = Number(value);
     return Number.isFinite(n) && n > 0 ? n : 0;
+}
+
+// ==================== TIỆN ÍCH TRANG REDEEM (thuần, dễ test) ====================
+
+/**
+ * Device id hiệu lực cho rate limit/strike: ưu tiên id client gửi, thiếu thì
+ * dùng cookie trình duyệt httpOnly (cùng danh tính với strike), cuối cùng mới
+ * là 'unknown'. Tránh mọi client không có localStorage dồn vào 1 bucket chung.
+ */
+function effectiveDeviceId(deviceId, browserId) {
+    const fromBody = String(deviceId == null ? '' : deviceId).trim();
+    const fromCookie = String(browserId == null ? '' : browserId).trim();
+    return (fromBody || fromCookie || 'unknown').slice(0, 80);
+}
+
+/**
+ * Ghi thông tin lần đầu mở link redeem vào meta:
+ * - Chưa có browserId (link tạo từ Discord): gán trình duyệt + theme + webUrl.
+ * - Referrer luôn được ghi ở lần mở đầu tiên, kể cả link do web tạo (đã có
+ *   browserId) - nếu không mọi link web đều bị điểm 'no_referrer'.
+ * Trả { meta, changed } để caller chỉ ghi KV khi thật sự đổi.
+ */
+function applyFirstTouch(meta, input = {}) {
+    const out = { ...(meta && typeof meta === 'object' ? meta : {}) };
+    const data = input && typeof input === 'object' ? input : {};
+    let changed = false;
+    const hadBrowser = !!out.browserId;
+    if (!hadBrowser && data.browserId) { out.browserId = String(data.browserId); changed = true; }
+    if (!hadBrowser && data.theme) { out.theme = String(data.theme); changed = true; }
+    if (!hadBrowser && data.webUrl) { out.webUrl = String(data.webUrl); changed = true; }
+    if (out.referrer === undefined) { out.referrer = String(data.referrer || ''); changed = true; }
+    return { meta: out, changed };
+}
+
+/**
+ * JSON an toàn để nhúng vào <script> inline: JSON.stringify không escape
+ * `</script>` nên phải đổi `<`/`>` (và U+2028/2029) sang escape Unicode.
+ */
+function escapeInlineScriptJson(value) {
+    return JSON.stringify(value == null ? '' : value)
+        .replace(/</g, '\\u003c')
+        .replace(/>/g, '\\u003e')
+        .replace(/\u2028/g, '\\u2028')
+        .replace(/\u2029/g, '\\u2029');
 }
 
 /**
@@ -134,8 +180,9 @@ function classifyHeadless(input = {}) {
 /**
  * Phân loại incognito/private (hàm thuần):
  * - hard khi bằng chứng đáng tin: ghi storage lỗi (Safari private cũ),
- *   IndexedDB mở lỗi (Firefox private cũ), hoặc quota quá nhỏ (Chrome incognito).
- * - soft khi quota nhỏ bất thường nhưng chưa đủ chắc -> không chặn oan.
+ *   IndexedDB mở lỗi (Firefox private cũ).
+ * - soft khi quota nhỏ bất thường: quota là dung lượng trống nên máy gần đầy
+ *   cũng thấp; cần tín hiệu khác mới kết luận, không chặn oan.
  */
 function classifyIncognito(input = {}) {
     const s = input && typeof input === 'object' ? input : {};
@@ -148,8 +195,10 @@ function classifyIncognito(input = {}) {
     // Quota nhỏ chỉ đáng tin trên Chromium (Chrome incognito ~120MB); Firefox/Safari
     // thường có quota khác nên bỏ qua để tránh chặn oan.
     if (s.chromium !== false && Number.isFinite(quotaMb) && quotaMb > 0) {
-        if (quotaMb < INCOGNITO_QUOTA_HARD_MB) hard.push('incognito_quota');
-        else if (quotaMb < INCOGNITO_QUOTA_SOFT_MB) {
+        if (quotaMb < INCOGNITO_QUOTA_LOW_MB) {
+            softReasons.push('incognito_quota_soft');
+            softPoints += 15;
+        } else if (quotaMb < INCOGNITO_QUOTA_SOFT_MB) {
             softReasons.push('incognito_quota_soft');
             softPoints += 10;
         }
@@ -468,10 +517,13 @@ module.exports = {
     STRIKE_THRESHOLD,
     STRIKE_LIMIT,
     STRIKE_WINDOW_MS,
-    INCOGNITO_QUOTA_HARD_MB,
+    INCOGNITO_QUOTA_LOW_MB,
     INCOGNITO_QUOTA_SOFT_MB,
     PROVIDER_DOMAINS,
     referrerMatchesProvider,
+    effectiveDeviceId,
+    applyFirstTouch,
+    escapeInlineScriptJson,
     browserTier,
     classifyHeadless,
     classifyIncognito,

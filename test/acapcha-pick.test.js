@@ -70,6 +70,12 @@ test('selectionHash: ổn định và không phụ thuộc thứ tự', () => {
     assert.equal(acapcha._selectionHash([]), '');
 });
 
+test('selectionHash: scope theo device/challenge, không dùng chung khoá toàn cục', () => {
+    assert.equal(acapcha._selectionHash([0, 2], 'dev-a'), acapcha._selectionHash([2, 0], 'dev-a'));
+    assert.notEqual(acapcha._selectionHash([0, 2], 'dev-a'), acapcha._selectionHash([0, 2], 'dev-b'));
+    assert.notEqual(acapcha._selectionHash([0, 2]), acapcha._selectionHash([0, 2], 'dev-a'));
+});
+
 test('verify pick: đúng đáp án thì ok + có proof', async () => {
     const { challenge, record } = await pickChallenge('pick-dev-2');
     const result = await acapcha.verifyChallenge({
@@ -124,6 +130,26 @@ test('verify pick: lựa chọn đã dùng bị chặn replay', async () => {
     });
     assert.equal(replayed.ok, false);
     assert.match(replayed.reason, /Lựa chọn đã được dùng/);
+});
+
+test('verify pick: cùng lựa chọn ở device khác không bị chặn replay', async () => {
+    const first = await pickChallenge('pick-dev-scope-a');
+    const ok = await acapcha.verifyChallenge({
+        token: first.challenge.token, purpose: 'login', ip: '203.0.113.7', deviceId: 'pick-dev-scope-a',
+        selection: first.record.pick.cells,
+    });
+    assert.equal(ok.ok, true, ok.reason);
+
+    // Device khác gặp đúng tập đáp án đã dùng: phải được qua, không chặn oan.
+    const second = await pickChallenge('pick-dev-scope-b');
+    second.record.pick.cells = first.record.pick.cells;
+    second.record.pick.count = first.record.pick.cells.length;
+    await db.setKv(acapcha.KV_PREFIX + sha256Hex(second.challenge.token), JSON.stringify(second.record));
+    const other = await acapcha.verifyChallenge({
+        token: second.challenge.token, purpose: 'login', ip: '203.0.113.7', deviceId: 'pick-dev-scope-b',
+        selection: first.record.pick.cells,
+    });
+    assert.equal(other.ok, true, other.reason);
 });
 
 test('verify: 2 request đồng thời cùng token chỉ 1 thành công', async () => {

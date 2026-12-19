@@ -445,6 +445,14 @@ module.exports = {
         if (res.length === 0) await supabaseFetch('kv', 'POST', { key: String(key), value: String(value) });
         else await supabaseFetch(`kv?key=eq.${enc(key)}`, 'PATCH', { value: String(value) });
     },
+    /** Xoá hẳn 1 key KV (dọn hết hạn không để lại row rỗng). */
+    async deleteKv(key) {
+        if (USE_LOCAL) {
+            removeRows('kv', { key: String(key) });
+            return;
+        }
+        await supabaseFetch(`kv?key=eq.${enc(key)}`, 'DELETE');
+    },
     /** Tăng nhãn coin của 1 user; web âm thầm so sánh nhãn và reload khi khác nhau. */
     async bumpCoinVersion(userId) {
         try {

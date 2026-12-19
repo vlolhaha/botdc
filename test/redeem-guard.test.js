@@ -182,17 +182,28 @@ test('headless yếu: 1 tín hiệu đơn lẻ không chặn', () => {
     assert.equal(result.softScore, 4);
 });
 
-test('incognito rõ ràng: storage ghi lỗi / IndexedDB lỗi / quota quá nhỏ => HARD', () => {
+test('incognito rõ ràng: storage ghi lỗi / IndexedDB lỗi => HARD; quota nhỏ chỉ soft', () => {
     assert.ok(guard.classifyIncognito({ storageWriteFailed: true }).hard.includes('incognito_storage'));
     assert.ok(guard.classifyIncognito({ idbOpenFailed: true }).hard.includes('incognito_idb'));
-    assert.ok(guard.classifyIncognito({ quotaMb: 100 }).hard.includes('incognito_quota'));
+    // Quota = dung lượng trống: máy gần đầy cũng thấp -> không chặn cứng một mình.
+    const lowQuota = guard.classifyIncognito({ quotaMb: 100 });
+    assert.deepEqual(lowQuota.hard, []);
+    assert.ok(lowQuota.softReasons.includes('incognito_quota_soft'));
+    assert.equal(lowQuota.softPoints, 15);
     // Firefox/Safari có quota khác Chrome -> không dùng quota để kết luận.
-    assert.deepEqual(guard.classifyIncognito({ quotaMb: 100, chromium: false }).hard, []);
+    assert.deepEqual(guard.classifyIncognito({ quotaMb: 100, chromium: false }), { hard: [], softReasons: [], softPoints: 0 });
     const blocked = guard.scoreRedeem({
         elapsedMs: 20000, referrer: 'https://link4m.com/x', provider: 'link4m',
         clientSignals: { storageWriteFailed: true },
     });
     assert.equal(blocked.reject, true);
+
+    const quotaOnly = guard.scoreRedeem({
+        elapsedMs: 20000, referrer: 'https://link4m.com/x', provider: 'link4m',
+        clientSignals: { quotaMb: 100 },
+    });
+    assert.equal(quotaOnly.reject, false);
+    assert.equal(quotaOnly.softScore, 15);
 });
 
 test('incognito không chắc chắn: quota nhỏ bất thường chỉ soft, không tín hiệu thì PASS', () => {
@@ -213,6 +224,43 @@ test('incognito không chắc chắn: quota nhỏ bất thường chỉ soft, kh
         userAgent: 'Mozilla/5.0 (X11; Linux x86_64) Gecko/20100101 Firefox/133.0',
     });
     assert.equal(clean.reject, false);
+});
+
+// ==================== Tiện ích trang redeem ====================
+
+test('device id hiệu lực: body -> cookie trình duyệt -> unknown, cắt 80 ký tự', () => {
+    assert.equal(guard.effectiveDeviceId(' dev-a ', 'cookie-1'), 'dev-a');
+    assert.equal(guard.effectiveDeviceId('', 'cookie-1'), 'cookie-1');
+    assert.equal(guard.effectiveDeviceId(null, null), 'unknown');
+    assert.equal(guard.effectiveDeviceId('x'.repeat(200), 'cookie-1').length, 80);
+});
+
+test('first touch: referrer ghi lần đầu kể cả link web đã có browserId', () => {
+    const first = guard.applyFirstTouch(
+        { browserId: 'b1', theme: 'classic' },
+        { browserId: 'b1', theme: 'bubble', webUrl: 'https://x', referrer: 'https://link4m.com/a' },
+    );
+    assert.equal(first.changed, true);
+    assert.equal(first.meta.referrer, 'https://link4m.com/a');
+    assert.equal(first.meta.theme, 'classic', 'không ghi đè theme khi đã có browser');
+
+    // Lần mở sau: giữ referrer đầu tiên.
+    const again = guard.applyFirstTouch(first.meta, { browserId: 'b2', referrer: 'https://khac' });
+    assert.equal(again.changed, false);
+    assert.equal(again.meta.referrer, 'https://link4m.com/a');
+
+    // Link từ Discord chưa có browser: gán browser + theme + webUrl + referrer.
+    const discord = guard.applyFirstTouch({}, { browserId: 'b2', theme: 'bubble', webUrl: 'https://w', referrer: '' });
+    assert.deepEqual(discord.meta, { browserId: 'b2', theme: 'bubble', webUrl: 'https://w', referrer: '' });
+    assert.equal(discord.changed, true);
+});
+
+test('escapeInlineScriptJson: không cho đóng thẻ script, parse lại vẫn đúng', () => {
+    const out = guard.escapeInlineScriptJson('a</script><b>');
+    assert.equal(out.includes('<'), false);
+    assert.equal(out.includes('>'), false);
+    assert.equal(JSON.parse(out), 'a</script><b>');
+    assert.equal(guard.escapeInlineScriptJson(null), '""');
 });
 
 // ==================== Kịch bản đầy đủ qua evaluateRedeem ====================

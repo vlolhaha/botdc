@@ -15,6 +15,7 @@ delete process.env.GITHUB_TOKEN;
 const db = require('../database');
 const marketplace = require('../marketplace');
 const donate = require('../donate');
+const acapcha = require('../acapcha');
 const web = require('../web');
 
 after(() => {
@@ -71,18 +72,23 @@ test('#11 donate: ghi KV lỗi sau khi chuyển coin thì hoàn tác cả hai ph
     assert.equal(await db.getCoins('web-owner-9'), 0, 'owner không bị cộng khi ghi lỗi');
 });
 
-test('#14 dọn KV hết hạn (acapcha, proof jti, giftcode used cũ, redeem_meta cũ)', async () => {
+test('#14 dọn KV hết hạn (acapcha, proof jti, replay cũ, giftcode used cũ, redeem_meta cũ)', async () => {
     const now = Date.now();
     await db.setKv('acapcha:' + 'a'.repeat(64), JSON.stringify({ expiresAt: now - 3600 * 1000 }));
     await db.setKv('acapcha:proof:jti:abc', JSON.stringify({ exp: now - 1000 }));
+    await db.setKv(acapcha.REPLAY_PREFIX + 'old', JSON.stringify({ at: now - acapcha.REPLAY_TTL_MS - 1000 }));
+    await db.setKv(acapcha.REPLAY_PREFIX + 'fresh', JSON.stringify({ at: now }));
     await db.setKv('giftcode_manager_used:u1:2000-01-01', '50');
     await db.setKv('redeem_meta:old', JSON.stringify({ at: now - 30 * 24 * 3600 * 1000 }));
     await db.setKv('acapcha:' + 'b'.repeat(64), JSON.stringify({ expiresAt: now + 3600 * 1000 }));
 
     await web._cleanupExpiredKv();
-    assert.equal(await db.getKv('acapcha:' + 'a'.repeat(64)), '');
-    assert.equal(await db.getKv('acapcha:proof:jti:abc'), '');
-    assert.equal(await db.getKv('giftcode_manager_used:u1:2000-01-01'), '');
-    assert.equal(await db.getKv('redeem_meta:old'), '');
-    assert.notEqual(await db.getKv('acapcha:' + 'b'.repeat(64)), '');
+    // Dọn hẳn row (deleteKv) thay vì ghi chuỗi rỗng.
+    assert.equal(await db.getKv('acapcha:' + 'a'.repeat(64)), null);
+    assert.equal(await db.getKv('acapcha:proof:jti:abc'), null);
+    assert.equal(await db.getKv(acapcha.REPLAY_PREFIX + 'old'), null);
+    assert.equal(await db.getKv('giftcode_manager_used:u1:2000-01-01'), null);
+    assert.equal(await db.getKv('redeem_meta:old'), null);
+    assert.notEqual(await db.getKv('acapcha:' + 'b'.repeat(64)), null);
+    assert.notEqual(await db.getKv(acapcha.REPLAY_PREFIX + 'fresh'), null);
 });

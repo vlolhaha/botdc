@@ -461,14 +461,12 @@ app.get('/redeem', async (req, res) => {
             setBrowserCookie(res, browserId);
         }
         // Link tạo từ Discord không có trình duyệt gốc: gán lần đầu tiên mở link.
-        if (!meta.browserId) {
-            meta.browserId = browserId;
-            meta.theme = theme;
-            meta.webUrl = webUrl;
-            // Referrer lúc mở trang redeem (provider) để chấm điểm anti-bypass.
-            if (meta.referrer === undefined) meta.referrer = String(req.get('referer') || '');
-            await setRedeemMeta(sid, meta);
-        }
+        // Referrer luôn ghi ở lần mở đầu, kể cả link web đã có browserId, để
+        // anti-bypass không chấm 'no_referrer' oan cho mọi link tạo từ web.
+        const firstTouch = redeemGuard.applyFirstTouch(meta, {
+            browserId, theme, webUrl, referrer: String(req.get('referer') || ''),
+        });
+        if (firstTouch.changed) await setRedeemMeta(sid, firstTouch.meta);
 
         const { reward, providerName } = await redeemProviderInfo(sessionData);
         // CSP chặt CHỈ cho trang /redeem (không áp dashboard). Inline script dùng nonce.
@@ -510,7 +508,18 @@ app.get('/redeem', async (req, res) => {
 </div></div>
 <script nonce="${redeemNonce}">
 (function(){
-  var sid = ${JSON.stringify(sid)};
+  var sid = ${redeemGuard.escapeInlineScriptJson(sid)};
+  // Device id ổn định cho rate limit/strike: tạo ngay tại trang redeem nếu chưa có.
+  var deviceId = (function(){
+    try {
+      var id = localStorage.getItem('asynctas_device_id');
+      if (!id) {
+        id = (window.crypto && crypto.randomUUID) ? crypto.randomUUID() : 'd-' + Date.now() + '-' + Math.random().toString(36).slice(2);
+        localStorage.setItem('asynctas_device_id', id);
+      }
+      return id;
+    } catch (e) { return ''; }
+  })();
   var status = document.getElementById('redeem-status');
   var verifyBtn = document.getElementById('redeem-verify');
   var claimBtn = document.getElementById('redeem-claim');
@@ -658,7 +667,7 @@ app.get('/redeem', async (req, res) => {
     var clientSignals = await collectClientSignals();
     var r = await fetch(path, { method:'POST', credentials:'same-origin',
       headers:{'Content-Type':'application/json'}, body: JSON.stringify({ sid: sid,
-        deviceId: (function(){ try { return localStorage.getItem('asynctas_device_id') || ''; } catch(e) { return ''; } })(),
+        deviceId: deviceId,
         visible: document.visibilityState === 'visible', interacted: interacted,
         clientSignals: clientSignals,
         userAgentData: navigator.userAgentData ? { brands: navigator.userAgentData.brands, mobile: !!navigator.userAgentData.mobile } : null }) });
@@ -727,43 +736,47 @@ app.post('/redeem/claim', express.json(), async (req, res) => {
         }
         // Đánh giá anti-bypass TRƯỚC khi tiêu session (từ chối thì link vẫn còn).
         const preSession = await db.getSession(sid).catch(() => null);
-        if (preSession) {
-            const deviceId = String((req.body && req.body.deviceId) || '').slice(0, 80) || 'unknown';
-            // Strike gắn theo device; client không có device id thì dùng cookie trình duyệt (httpOnly).
-            const strikeDevice = deviceId !== 'unknown' ? deviceId : String(browserId || 'unknown');
-            const guard = await redeemGuard.evaluateRedeem({
-                deviceId: strikeDevice,
-                elapsedMs: Date.now() - (Date.parse(preSession.created_at) || Date.now()),
-                referrer: meta.referrer || '',
-                provider: preSession.provider,
-                visible: req.body && req.body.visible !== false,
-                interacted: req.body && req.body.interacted !== false,
-                deviceClaimsLastHour: await redeemGuard.deviceClaimsLastHour(deviceId),
-                userAgent: String(req.get('user-agent') || ''),
-                userAgentData: req.body && req.body.userAgentData,
-                clientSignals: req.body && req.body.clientSignals,
-                providerState: redeemGuard.providerCompletionState(preSession.provider, null),
-            });
-            if (guard.reject) {
-                console.warn('[redeem-guard] từ chối claim', {
-                    sid: String(sid).slice(0, 12), decision: guard.decision, block: guard.block,
-                    hard: guard.hard, soft: guard.softScore, reasons: guard.reasons, strikes: guard.strikes,
-                });
-                const waitSec = Math.max(1, Math.ceil(Number(guard.retryAfterMs || 0) / 1000));
-                const error = guard.block === 'strikes'
-                    ? `Thiết bị này có dấu hiệu bất thường lặp lại, vui lòng thử lại sau ${waitSec} giây.`
-                    : 'Thao tác quá nhanh hoặc đáng ngờ, vui lòng thử lại sau.';
-                return res.status(429).json({ ok: false, error });
-            }
-            await redeemGuard.recordDeviceClaim(deviceId).catch(() => {});
+        if (!preSession) {
+            return res.status(403).json({ ok: false, error: 'Link này đã được sử dụng hoặc đã hết hạn.' });
         }
+        // Không có device id ở localStorage thì dùng cookie trình duyệt httpOnly
+        // (cùng danh tính với strike) thay vì dồn mọi người vào bucket 'unknown'.
+        const deviceId = redeemGuard.effectiveDeviceId(req.body && req.body.deviceId, browserId);
+        const guard = await redeemGuard.evaluateRedeem({
+            deviceId,
+            elapsedMs: Date.now() - (Date.parse(preSession.created_at) || Date.now()),
+            referrer: meta.referrer || '',
+            provider: preSession.provider,
+            visible: req.body && req.body.visible !== false,
+            interacted: req.body && req.body.interacted !== false,
+            deviceClaimsLastHour: await redeemGuard.deviceClaimsLastHour(deviceId),
+            userAgent: String(req.get('user-agent') || ''),
+            userAgentData: req.body && req.body.userAgentData,
+            clientSignals: req.body && req.body.clientSignals,
+            providerState: redeemGuard.providerCompletionState(preSession.provider, null),
+        });
+        if (guard.reject) {
+            console.warn('[redeem-guard] từ chối claim', {
+                sid: String(sid).slice(0, 12), decision: guard.decision, block: guard.block,
+                hard: guard.hard, soft: guard.softScore, reasons: guard.reasons, strikes: guard.strikes,
+            });
+            const waitSec = Math.max(1, Math.ceil(Number(guard.retryAfterMs || 0) / 1000));
+            const error = guard.block === 'strikes'
+                ? `Thiết bị này có dấu hiệu bất thường lặp lại, vui lòng thử lại sau ${waitSec} giây.`
+                : 'Thao tác quá nhanh hoặc đáng ngờ, vui lòng thử lại sau.';
+            return res.status(429).json({ ok: false, error });
+        }
+
+        // Tính thưởng TRƯỚC khi tiêu session: lỗi ở invites/ads không làm mất link.
+        const { reward, providerName, bonus } = await redeemProviderInfo(preSession);
+        // +10% ads (làm tròn lên) khi user chưa tắt ads.
+        const adsInfo = await ads.bonusForDiscord(preSession.user_id, reward);
+
         const sessionData = await db.getAndDeleteSession(sid);
         if (!sessionData) return res.status(403).json({ ok: false, error: 'Link này đã được sử dụng hoặc đã hết hạn.' });
 
         const { user_id, provider } = sessionData;
-        const { reward, providerName, bonus } = await redeemProviderInfo(sessionData);
-        // +10% ads (làm tròn lên) khi user chưa tắt ads.
-        const adsInfo = await ads.bonusForDiscord(user_id, reward);
+        await redeemGuard.recordDeviceClaim(deviceId).catch(() => {});
         let newBalance;
         try {
             newBalance = await db.updateCoins(user_id, adsInfo.total);

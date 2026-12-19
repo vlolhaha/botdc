@@ -68,7 +68,7 @@ test('tạo yêu cầu: email sai bị chặn', async () => {
 test('tạo yêu cầu: dưới mức tối thiểu bị chặn', async () => {
     await resetWithdraw();
     await fund('2', 100000);
-    await assert.rejects(() => withdraw.createRequest({ webUser: user(2), userKey: key(2), amountVnd: 40000, email: 'a@b.com' }), /tối thiểu 50.000đ/);
+    await assert.rejects(() => withdraw.createRequest({ webUser: user(2), userKey: key(2), amountVnd: 10000, email: 'a@b.com' }), /tối thiểu 20.000đ/);
 });
 
 test('tạo yêu cầu: mệnh giá không bật bị chặn', async () => {
@@ -140,7 +140,7 @@ test('mệnh giá: lưu danh sách hợp lệ, lọc < 50.000đ và bỏ trùng'
     const saved = await withdraw.setDenominations([100000, 50000, 50000, 10000]);
     assert.deepEqual(saved, [50000, 100000]);
     assert.deepEqual(await withdraw.getDenominations(), [50000, 100000]);
-    await assert.rejects(() => withdraw.setDenominations([10000, 20000]), /ít nhất 1 mệnh giá/);
+    await assert.rejects(() => withdraw.setDenominations([10000, 15000]), /ít nhất 1 mệnh giá/);
 });
 
 test('chặn admin rút tiền: cả admin env và admin /op', async () => {

@@ -4136,7 +4136,7 @@ $('#admin-withdraw-slots-save')?.addEventListener('click', () => {
 $('#admin-withdraw-denom-add')?.addEventListener('click', async () => {
   const input = $('#admin-withdraw-denom-input');
   const value = Math.floor(Number(input && input.value));
-  if (!(value >= 50000)) return toast(t('admin.withdrawDenomInvalid'), 'error');
+  if (!(value >= 20000)) return toast(t('admin.withdrawDenomInvalid'), 'error');
   await saveWithdrawSettings({ denominations: [...adminWithdrawDenoms, value] });
   if (input) input.value = '';
 });

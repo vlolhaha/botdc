@@ -1,0 +1,55 @@
+const { test, after } = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+
+const TMP_DB = path.join(os.tmpdir(), `redeem-guard-test-${process.pid}-${Date.now()}.json`);
+process.env.LOCAL_DB_FILE = TMP_DB;
+const guard = require('../redeem-guard');
+
+after(() => { try { fs.rmSync(TMP_DB, { force: true }); } catch (e) { /* ignore */ } });
+
+test('referrer: khớp domain provider (kể cả subdomain), rỗng/sai thì không', () => {
+    assert.equal(guard.referrerMatchesProvider('https://link4m.com/abc', 'link4m'), true);
+    assert.equal(guard.referrerMatchesProvider('https://www.link4m.com/abc', 'link4m'), true);
+    assert.equal(guard.referrerMatchesProvider('https://evil.com/link4m.com', 'link4m'), false);
+    assert.equal(guard.referrerMatchesProvider('', 'link4m'), false);
+});
+
+test('min elapsed: quá nhanh bị cộng điểm', () => {
+    const fast = guard.scoreRedeem({ elapsedMs: 3000, referrer: 'https://link4m.com/x', provider: 'link4m' });
+    assert.ok(fast.reasons.includes('too_fast'));
+    const slow = guard.scoreRedeem({ elapsedMs: guard.MIN_ELAPSED_MS + 1, referrer: 'https://link4m.com/x', provider: 'link4m' });
+    assert.equal(slow.reasons.includes('too_fast'), false);
+});
+
+test('chấm điểm: nhanh + không referrer -> từ chối; nhanh + referrer đúng -> chưa từ chối', () => {
+    const bad = guard.scoreRedeem({ elapsedMs: 1000, referrer: '', provider: 'link4m' });
+    assert.equal(bad.score, 60);
+    assert.equal(bad.reject, true);
+
+    const ok = guard.scoreRedeem({ elapsedMs: 1000, referrer: 'https://link4m.com/x', provider: 'link4m' });
+    assert.equal(ok.score, 40);
+    assert.equal(ok.reject, false);
+});
+
+test('tab ẩn / không tương tác cộng thêm điểm', () => {
+    const result = guard.scoreRedeem({ elapsedMs: 20000, referrer: 'https://link4m.com/x', provider: 'link4m', visible: false, interacted: false });
+    assert.equal(result.score, 40);
+    assert.deepEqual(result.reasons.sort(), ['hidden_tab', 'no_interaction']);
+});
+
+test('device rate limit: vượt hạn mức thì từ chối', () => {
+    const result = guard.scoreRedeem({ elapsedMs: 20000, referrer: 'https://link4m.com/x', provider: 'link4m', deviceClaimsLastHour: guard.MAX_PER_DEVICE_HOUR });
+    assert.equal(result.reject, true);
+    assert.ok(result.reasons.includes('device_rate'));
+});
+
+test('đếm claim theo device tăng dần', async () => {
+    const now = Date.now();
+    assert.equal(await guard.deviceClaimsLastHour('dev-1', now), 0);
+    await guard.recordDeviceClaim('dev-1', now);
+    await guard.recordDeviceClaim('dev-1', now);
+    assert.equal(await guard.deviceClaimsLastHour('dev-1', now), 2);
+});

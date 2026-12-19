@@ -25,6 +25,7 @@ const autobuy = require('./autobuy');
 const hostIp = require('./host-ip');
 const giftcodeLimits = require('./giftcode-limits');
 const accountBans = require('./account-bans');
+const redeemGuard = require('./redeem-guard');
 const bypassApi = require('./bypass');
 const { chooseAnnouncementTarget } = require('./announcement-channel');
 const ads = require('./ads');
@@ -464,6 +465,8 @@ app.get('/redeem', async (req, res) => {
             meta.browserId = browserId;
             meta.theme = theme;
             meta.webUrl = webUrl;
+            // Referrer lúc mở trang redeem (provider) để chấm điểm anti-bypass.
+            if (meta.referrer === undefined) meta.referrer = String(req.get('referer') || '');
             await setRedeemMeta(sid, meta);
         }
 
@@ -505,7 +508,9 @@ app.get('/redeem', async (req, res) => {
   }
   async function post(path) {
     var r = await fetch(path, { method:'POST', credentials:'same-origin',
-      headers:{'Content-Type':'application/json'}, body: JSON.stringify({ sid: sid }) });
+      headers:{'Content-Type':'application/json'}, body: JSON.stringify({ sid: sid,
+        deviceId: (function(){ try { return localStorage.getItem('asynctas_device_id') || ''; } catch(e) { return ''; } })(),
+        visible: document.visibilityState === 'visible', interacted: true }) });
     var d = {}; try { d = await r.json(); } catch (e) {}
     if (!r.ok || !d.ok) throw new Error(d.error || ('Lỗi ' + r.status));
     return d;
@@ -568,6 +573,24 @@ app.post('/redeem/claim', express.json(), async (req, res) => {
         const browserId = readBrowserCookie(req);
         if (!meta.browserId || !browserId || meta.browserId !== browserId) {
             return res.status(403).json({ ok: false, error: 'Xác minh trình duyệt thất bại. Vui lòng tải lại trang và thử lại.' });
+        }
+        // Chấm điểm anti-bypass TRƯỚC khi tiêu session (từ chối thì link vẫn còn).
+        const preSession = await db.getSession(sid).catch(() => null);
+        if (preSession) {
+            const deviceId = String((req.body && req.body.deviceId) || '').slice(0, 80) || 'unknown';
+            const guard = redeemGuard.scoreRedeem({
+                elapsedMs: Date.now() - (Date.parse(preSession.created_at) || Date.now()),
+                referrer: meta.referrer || '',
+                provider: preSession.provider,
+                visible: req.body && req.body.visible !== false,
+                interacted: req.body && req.body.interacted !== false,
+                deviceClaimsLastHour: await redeemGuard.deviceClaimsLastHour(deviceId),
+            });
+            if (guard.reject) {
+                console.warn('[redeem-guard] từ chối claim', { sid: String(sid).slice(0, 12), score: guard.score, reasons: guard.reasons });
+                return res.status(429).json({ ok: false, error: 'Thao tác quá nhanh hoặc đáng ngờ, vui lòng thử lại sau.' });
+            }
+            await redeemGuard.recordDeviceClaim(deviceId).catch(() => {});
         }
         const sessionData = await db.getAndDeleteSession(sid);
         if (!sessionData) return res.status(403).json({ ok: false, error: 'Link này đã được sử dụng hoặc đã hết hạn.' });

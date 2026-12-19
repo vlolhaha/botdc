@@ -3261,3 +3261,11 @@ body.admin-mode .sidebar-brand-texts { display: flex; flex-direction: column; ga
 .devapi-provider b { font-size: 12.5px; flex: 1; }
 .devapi-provider code { color: var(--muted); font-size: 11px; }
 .devapi-copy-btn { margin: 2px 0; }
+
+/* BXH dạng list cuộn, item gọn như list admin. */
+#lb-list, #lb-invite-list, #lb-gmail-list, #lb-topup-root, #invite-mini-leaderboard {
+  max-height: 420px; overflow-y: auto;
+}
+#lb-list .lb-row, #lb-invite-list .lb-row, #lb-gmail-list .lb-row, #lb-topup-root .lb-row, #invite-mini-leaderboard .lb-row {
+  padding: 7px 9px;
+}

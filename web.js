@@ -532,24 +532,6 @@ async function cleanupExpiredKv() {
             const at = Number(rec.at || rec.createdAt || 0);
             if (at && at < now - 7 * 24 * 60 * 60 * 1000) await clear(row.key);
         }
-        // Strike redeem-guard: bỏ timestamp quá 1 giờ, key rỗng thì xoá hẳn.
-        for (const row of await db.listKv('redeem_strikes:')) {
-            const parsed = parse(row.value);
-            const list = Array.isArray(parsed) ? parsed : [];
-            const active = list
-                .map(Number)
-                .filter(t => Number.isFinite(t) && t > now - 60 * 60 * 1000);
-            if (!active.length) await clear(row.key);
-            else if (active.length !== list.length) await db.setKv(row.key, JSON.stringify(active)).catch(() => {});
-        }
-        // Đếm claim redeem theo device+giờ: chỉ có ý nghĩa trong giờ hiện tại,
-        // giữ 2 giờ rồi xoá để KV không phình mãi.
-        const vnHour = (ms) => new Date(ms + 7 * 3600 * 1000).toISOString().slice(0, 13);
-        const redeemCutoff = vnHour(now - 2 * 60 * 60 * 1000);
-        for (const row of await db.listKv('redeem_device:')) {
-            const hour = String(row.key).split(':').pop() || '';
-            if (!hour || hour < redeemCutoff) await clear(row.key);
-        }
     } catch (e) {
         console.error('[cleanup-kv] lỗi:', e.message);
     }

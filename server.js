@@ -26,7 +26,6 @@ const hostIp = require('./host-ip');
 const giftcodeLimits = require('./giftcode-limits');
 const accountBans = require('./account-bans');
 const kingdev = require('./kingdev');
-const redeemGuard = require('./redeem-guard');
 const bypassApi = require('./bypass');
 const { chooseAnnouncementTarget } = require('./announcement-channel');
 const ads = require('./ads');
@@ -413,6 +412,15 @@ async function setRedeemMeta(sid, meta) {
     catch (e) { console.error('[redeem] không lưu được meta:', e.message); }
 }
 
+/** JSON an toàn để nhúng vào <script> inline: escape <, >, U+2028/2029. */
+function escapeInlineScriptJson(value) {
+    return JSON.stringify(value == null ? '' : value)
+        .replace(/</g, '\\u003c')
+        .replace(/>/g, '\\u003e')
+        .replace(/\u2028/g, '\\u2028')
+        .replace(/\u2029/g, '\\u2029');
+}
+
 async function redeemProviderInfo(session) {
     const config = linkProviders.get(session && session.provider);
     const base = config ? config.reward : linkProviders.rewardFor(session && session.provider);
@@ -461,16 +469,13 @@ app.get('/redeem', async (req, res) => {
             browserId = crypto.randomBytes(16).toString('hex');
             setBrowserCookie(res, browserId);
         }
-        // Link tạo từ Discord không có trình duyệt gốc: gán lần đầu tiên mở link.
-        // Referrer luôn ghi ở lần mở đầu, kể cả link web đã có browserId, để
-        // anti-bypass không chấm 'no_referrer' oan cho mọi link tạo từ web.
-        const firstTouch = redeemGuard.applyFirstTouch(meta, {
-            browserId, theme, webUrl, referrer: String(req.get('referer') || ''),
-        });
-        if (firstTouch.changed) await setRedeemMeta(sid, firstTouch.meta);
+        // Link tạo từ Discord không có trình duyệt gốc: gán trình duyệt ở lần mở
+        // đầu tiên để /verify và /claim binding đúng (không chấm điểm bypass).
+        if (!meta.browserId) await setRedeemMeta(sid, { ...meta, browserId, theme, webUrl });
 
         const { reward, providerName } = await redeemProviderInfo(sessionData);
-        // CSP chặt CHỈ cho trang /redeem (không áp dashboard). Inline script dùng nonce.
+        // CSP chặt CHỈ cho trang /redeem (không áp dashboard) để chống XSS trên
+        // trang có inline script; KHÔNG phải anti-bypass. Inline script dùng nonce.
         const redeemNonce = crypto.randomBytes(16).toString('base64');
         res.set('Content-Security-Policy', [
             "default-src 'self'",
@@ -509,18 +514,7 @@ app.get('/redeem', async (req, res) => {
 </div></div>
 <script nonce="${redeemNonce}">
 (function(){
-  var sid = ${redeemGuard.escapeInlineScriptJson(sid)};
-  // Device id ổn định cho rate limit/strike: tạo ngay tại trang redeem nếu chưa có.
-  var deviceId = (function(){
-    try {
-      var id = localStorage.getItem('asynctas_device_id');
-      if (!id) {
-        id = (window.crypto && crypto.randomUUID) ? crypto.randomUUID() : 'd-' + Date.now() + '-' + Math.random().toString(36).slice(2);
-        localStorage.setItem('asynctas_device_id', id);
-      }
-      return id;
-    } catch (e) { return ''; }
-  })();
+  var sid = ${escapeInlineScriptJson(sid)};
   var status = document.getElementById('redeem-status');
   var verifyBtn = document.getElementById('redeem-verify');
   var claimBtn = document.getElementById('redeem-claim');
@@ -528,150 +522,9 @@ app.get('/redeem', async (req, res) => {
     status.textContent = text;
     status.className = 'redeem-status' + (kind ? ' ' + kind : '');
   }
-  // ===== Anti-bypass: thu thập tín hiệu client (chỉ boolean/enum, không nội dung DOM) =====
-  var nativeApi = { fetch: window.fetch, stringify: JSON.stringify, now: performance.now };
-  var baseline = null;
-  var interacted = false;
-  ['pointerdown', 'keydown', 'touchstart', 'click'].forEach(function (name) {
-    try { window.addEventListener(name, function () { interacted = true; }, { passive: true }); } catch (e) {}
-  });
-  function snapshotNodes() {
-    return {
-      scripts: document.scripts.length,
-      iframes: document.querySelectorAll('iframe').length,
-      styles: document.querySelectorAll('style, link[rel="stylesheet"]').length
-    };
-  }
-  document.addEventListener('DOMContentLoaded', function () { baseline = snapshotNodes(); });
-  var mutationAfterLoad = false;
-  try {
-    new MutationObserver(function (mutations) {
-      for (var i = 0; i < mutations.length; i++) {
-        var added = mutations[i].addedNodes || [];
-        for (var j = 0; j < added.length; j++) {
-          var node = added[j];
-          if (node.nodeType === 1 && /^(SCRIPT|IFRAME|STYLE|LINK)$/.test(node.tagName)) mutationAfterLoad = true;
-        }
-      }
-    }).observe(document.documentElement, { childList: true, subtree: true });
-  } catch (e) { /* ignore */ }
-
-  function isMobileUa() { return /Mobi|Android|iPhone|iPad|iPod/i.test(navigator.userAgent || ''); }
-  function isChromiumUa() { return /Chrome|Chromium|Edg\//i.test(navigator.userAgent || ''); }
-  function cdpArtifactCount() {
-    try {
-      var hit = function (obj) {
-        return Object.getOwnPropertyNames(obj).filter(function (k) {
-          return k.indexOf('cdc_') === 0 || k.indexOf('$cdc_') === 0;
-        }).length;
-      };
-      return hit(window) + hit(document);
-    } catch (e) { return 0; }
-  }
-  function softwareGl() {
-    try {
-      var canvas = document.createElement('canvas');
-      var gl = canvas.getContext('webgl') || canvas.getContext('experimental-webgl');
-      if (!gl) return false;
-      var ext = gl.getExtension('WEBGL_debug_renderer_info');
-      var renderer = ext ? String(gl.getParameter(ext.UNMASKED_RENDERER_WEBGL) || '') : String(gl.getParameter(gl.RENDERER) || '');
-      return /SwiftShader|llvmpipe|softpipe|ANGLE \(Google, Vulkan/i.test(renderer);
-    } catch (e) { return false; }
-  }
-  // Incognito/private: thử ghi storage, mở IndexedDB, đọc quota (chỉ thu thập, server quyết định).
-  function storageProbeFailed() {
-    var failed = false;
-    try { localStorage.setItem('__ast_probe', '1'); localStorage.removeItem('__ast_probe'); } catch (e) { failed = true; }
-    try { sessionStorage.setItem('__ast_probe', '1'); sessionStorage.removeItem('__ast_probe'); } catch (e) { failed = true; }
-    return failed;
-  }
-  function idbProbeFailed() {
-    return new Promise(function (resolve) {
-      var done = false;
-      var finish = function (value) { if (!done) { done = true; resolve(value); } };
-      try {
-        var req = indexedDB.open('__ast_probe', 1);
-        req.onupgradeneeded = function () { try { req.result.createObjectStore('t'); } catch (e) {} };
-        req.onsuccess = function () { try { req.result.close(); indexedDB.deleteDatabase('__ast_probe'); } catch (e) {} finish(false); };
-        req.onerror = function () { finish(!!req.error && /InvalidState|Security/i.test(String(req.error.name))); };
-        req.onblocked = function () { finish(false); };
-        setTimeout(function () { finish(false); }, 1500);
-      } catch (e) { finish(/InvalidState|Security/i.test(String(e && e.name))); }
-    });
-  }
-  function quotaProbeMb() {
-    return new Promise(function (resolve) {
-      var done = false;
-      var finish = function (value) { if (!done) { done = true; resolve(value); } };
-      try {
-        if (!navigator.storage || !navigator.storage.estimate) return finish(null);
-        navigator.storage.estimate().then(function (est) {
-          var quota = Number(est && est.quota);
-          finish(quota > 0 ? Math.round(quota / (1024 * 1024)) : null);
-        }, function () { finish(null); });
-        setTimeout(function () { finish(null); }, 1500);
-      } catch (e) { finish(null); }
-    });
-  }
-  async function collectClientSignals() {
-    var signals = {};
-    try {
-      var keys = Object.keys(window);
-      var mobile = isMobileUa();
-      var chromium = isChromiumUa();
-      signals.tampermonkey = !!window.TM;
-      signals.violentmonkey = !!(window.VM || window.VM_info);
-      signals.gmGlobals = !!(window.GM_info || window.GM);
-      signals.weirdGlobals = keys.filter(function (k) { return k.indexOf('___') === 0 || k.indexOf('GM_') === 0; }).length;
-      try { signals.chromeRuntimeInPage = !!(window.chrome && window.chrome.runtime && window.chrome.runtime.id); } catch (e) { signals.chromeRuntimeInPage = false; }
-      var now = snapshotNodes();
-      var base = baseline || now;
-      signals.injectedScripts = Math.max(0, now.scripts - base.scripts);
-      signals.injectedIframes = Math.max(0, now.iframes - base.iframes);
-      signals.injectedStyles = Math.max(0, now.styles - base.styles);
-      signals.weirdAttrs = document.querySelectorAll('[data-tm],[data-gm],[data-vm]').length;
-      signals.mutationAfterLoad = mutationAfterLoad;
-      signals.currentScriptAnomaly = !!(document.currentScript && document.currentScript.src && document.currentScript.src.indexOf(location.host) === -1);
-      signals.webdriver = !!navigator.webdriver;
-      signals.headlessUa = /HeadlessChrome/i.test(navigator.userAgent || '');
-      signals.noChromeObject = chromium && !window.chrome;
-      signals.chromeAppAnomaly = !!(window.chrome && window.chrome.app && typeof window.chrome.app.isInstalled !== 'boolean');
-      signals.zeroOuterSize = window.outerWidth === 0 || window.outerHeight === 0;
-      // screenX/screenY = 0 là bình thường khi cửa sổ maximized/mobile -> chỉ tính khi outerSize cũng 0.
-      signals.zeroScreenPosition = window.screenX === 0 && window.screenY === 0 && !window.outerWidth;
-      // plugins rỗng là bình thường trên mobile -> chỉ tính trên desktop.
-      signals.emptyPlugins = !mobile && (!navigator.plugins || navigator.plugins.length === 0);
-      signals.emptyLanguages = !navigator.languages || navigator.languages.length === 0;
-      signals.zeroHardwareConcurrency = navigator.hardwareConcurrency === 0;
-      signals.softwareGl = softwareGl();
-      signals.chromium = chromium;
-      // Chrome UA trên desktop/iOS thiếu userAgentData mới đáng nghi (mobile Chrome, Cốc Cốc có thể thiếu).
-      signals.noUaData = chromium && !mobile && !/iPhone|iPad|iPod|CocCoc/i.test(navigator.userAgent || '') && !navigator.userAgentData;
-      signals.cdpArtifacts = cdpArtifactCount();
-      signals.deniedNotificationNoPlugins = !mobile && typeof Notification !== 'undefined'
-        && Notification.permission === 'denied' && (!navigator.plugins || navigator.plugins.length === 0);
-      signals.storageWriteFailed = storageProbeFailed();
-      var probes = await Promise.all([idbProbeFailed(), quotaProbeMb()]);
-      signals.idbOpenFailed = probes[0];
-      signals.quotaMb = probes[1];
-      var brands = (navigator.userAgentData && navigator.userAgentData.brands) || [];
-      signals.uaMismatch = !!(brands.length && /Firefox|Safari/i.test(navigator.userAgent));
-      signals.oddViewport = window.innerWidth < 320 || window.innerHeight < 240;
-      signals.apiOverridden = window.fetch !== nativeApi.fetch
-        || JSON.stringify !== nativeApi.stringify
-        || !!(performance.now && nativeApi.now && performance.now !== nativeApi.now);
-    } catch (e) { /* bỏ qua */ }
-    return signals;
-  }
-
   async function post(path) {
-    var clientSignals = await collectClientSignals();
     var r = await fetch(path, { method:'POST', credentials:'same-origin',
-      headers:{'Content-Type':'application/json'}, body: JSON.stringify({ sid: sid,
-        deviceId: deviceId,
-        visible: document.visibilityState === 'visible', interacted: interacted,
-        clientSignals: clientSignals,
-        userAgentData: navigator.userAgentData ? { brands: navigator.userAgentData.brands, mobile: !!navigator.userAgentData.mobile } : null }) });
+      headers:{'Content-Type':'application/json'}, body: JSON.stringify({ sid: sid }) });
     var d = {}; try { d = await r.json(); } catch (e) {}
     if (!r.ok || !d.ok) throw new Error(d.error || ('Lỗi ' + r.status));
     return d;
@@ -735,37 +588,11 @@ app.post('/redeem/claim', express.json(), async (req, res) => {
         if (!meta.browserId || !browserId || meta.browserId !== browserId) {
             return res.status(403).json({ ok: false, error: 'Xác minh trình duyệt thất bại. Vui lòng tải lại trang và thử lại.' });
         }
-        // Đánh giá anti-bypass TRƯỚC khi tiêu session (từ chối thì link vẫn còn).
+        // Kiểm tra session còn hợp lệ/đúng hạn TRƯỚC khi tiêu (db.getSession đã
+        // tự từ chối + xoá session hết hạn).
         const preSession = await db.getSession(sid).catch(() => null);
         if (!preSession) {
             return res.status(403).json({ ok: false, error: 'Link này đã được sử dụng hoặc đã hết hạn.' });
-        }
-        // Không có device id ở localStorage thì dùng cookie trình duyệt httpOnly
-        // (cùng danh tính với strike) thay vì dồn mọi người vào bucket 'unknown'.
-        const deviceId = redeemGuard.effectiveDeviceId(req.body && req.body.deviceId, browserId);
-        const guard = await redeemGuard.evaluateRedeem({
-            deviceId,
-            elapsedMs: Date.now() - (Date.parse(preSession.created_at) || Date.now()),
-            referrer: meta.referrer || '',
-            provider: preSession.provider,
-            visible: req.body && req.body.visible !== false,
-            interacted: req.body && req.body.interacted !== false,
-            deviceClaimsLastHour: await redeemGuard.deviceClaimsLastHour(deviceId),
-            userAgent: String(req.get('user-agent') || ''),
-            userAgentData: req.body && req.body.userAgentData,
-            clientSignals: req.body && req.body.clientSignals,
-            providerState: redeemGuard.providerCompletionState(preSession.provider, null),
-        });
-        if (guard.reject) {
-            console.warn('[redeem-guard] từ chối claim', {
-                sid: String(sid).slice(0, 12), decision: guard.decision, block: guard.block,
-                hard: guard.hard, soft: guard.softScore, reasons: guard.reasons, strikes: guard.strikes,
-            });
-            const waitSec = Math.max(1, Math.ceil(Number(guard.retryAfterMs || 0) / 1000));
-            const error = guard.block === 'strikes'
-                ? `Thiết bị này có dấu hiệu bất thường lặp lại, vui lòng thử lại sau ${waitSec} giây.`
-                : 'Thao tác quá nhanh hoặc đáng ngờ, vui lòng thử lại sau.';
-            return res.status(429).json({ ok: false, error });
         }
 
         // Tính thưởng TRƯỚC khi tiêu session: lỗi ở invites/ads không làm mất link.
@@ -777,7 +604,6 @@ app.post('/redeem/claim', express.json(), async (req, res) => {
         if (!sessionData) return res.status(403).json({ ok: false, error: 'Link này đã được sử dụng hoặc đã hết hạn.' });
 
         const { user_id, provider } = sessionData;
-        await redeemGuard.recordDeviceClaim(deviceId).catch(() => {});
         let newBalance;
         try {
             newBalance = await db.updateCoins(user_id, adsInfo.total);

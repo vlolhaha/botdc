@@ -13,9 +13,10 @@
  *    đã trả về pending.
  */
 
-// Poll ngắn ngay trong request mua: 2+4+8+15+15 = 44s. Sau đó trả pending và
-// để client kiểm tra lại (xem nextPendingDelay) thay vì giữ HTTP request hàng phút.
-const INLINE_BACKOFF_MS = [2000, 4000, 8000, 15000, 15000];
+// Poll ngắn ngay trong request mua: 6 lần thử, nghỉ 2+4+8+15+15 = 44s giữa các
+// lần (lần cuối không nghỉ nữa). Sau đó trả pending và để client kiểm tra lại
+// (xem nextPendingDelay) thay vì giữ HTTP request hàng phút.
+const INLINE_BACKOFF_MS = [2000, 4000, 8000, 15000, 15000, 15000];
 
 const PENDING_DELAY_BASE_MS = 10000;
 const PENDING_DELAY_MAX_MS = 60000;

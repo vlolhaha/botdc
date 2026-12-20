@@ -64,6 +64,17 @@ function esc(value) {
     .replace(/'/g, '&#39;');
 }
 
+/**
+ * URL an toàn để nhúng vào style `background-image:url("...")`.
+ * Chỉ http(s) và không có ký tự phá cú pháp CSS/attribute: esc() không đủ vì
+ * trình duyệt decode entity trong attribute trước khi parse CSS.
+ */
+function cssUrl(value) {
+  const raw = String(value == null ? '' : value).trim();
+  if (!/^https?:\/\//i.test(raw)) return '';
+  return /["'\\()<>\s]/.test(raw) ? '' : raw;
+}
+
 function num(value) { return Number(value || 0).toLocaleString('en-US'); }
 
 /** Gán text an toàn: không throw nếu element đã bị i18n/CSS thay thế. */
@@ -2137,7 +2148,7 @@ function renderUserShopCards(shops) {
   if (!shops.length) { grid.innerHTML = `<div class="empty">${esc(t('userShop.empty'))}</div>`; return; }
   grid.innerHTML = shops.map(shop => `
     <button class="product shop-card" data-shop="${esc(shop.id)}" type="button">
-      <div class="shop-cover" style="${shop.backgroundUrl ? `background-image:url('${esc(shop.backgroundUrl)}')` : ''}">
+      <div class="shop-cover" style="${cssUrl(shop.backgroundUrl) ? `background-image:url("${cssUrl(shop.backgroundUrl)}")` : ''}">
         ${shop.logoUrl
           ? `<img class="shop-logo" src="${esc(shop.logoUrl)}" alt="${esc(shop.name)}" onerror="this.replaceWith(Object.assign(document.createElement('span'),{className:'shop-logo placeholder',innerHTML:window.icons.icon('store',26)}))" />`
           : `<span class="shop-logo placeholder">${icon('store', 26)}</span>`}
@@ -2191,7 +2202,7 @@ function renderUserShopDetail() {
   const sellerId = seller.userId || seller.id || seller.discordId;
   const head = $('#user-shop-detail-head');
   head.innerHTML = `
-    <div class="shop-detail-cover" style="${shop.backgroundUrl ? `background-image:url('${esc(shop.backgroundUrl)}')` : ''}">
+    <div class="shop-detail-cover" style="${cssUrl(shop.backgroundUrl) ? `background-image:url("${cssUrl(shop.backgroundUrl)}")` : ''}">
       ${(() => {
         const box = () => `<span class="shop-detail-logo placeholder">${icon('store', 36)}</span>`;
         return shop.logoUrl
@@ -3128,7 +3139,7 @@ function renderSellerShops(shops) {
   if (!shops.length) { root.innerHTML = `<div class="empty">${esc(t('seller.noShops'))}</div>`; return; }
   root.innerHTML = shops.map(s => `
     <div class="store-card">
-      <div class="store-banner" style="${s.backgroundUrl ? `background-image:url('${esc(s.backgroundUrl)}')` : ''}"></div>
+      <div class="store-banner" style="${cssUrl(s.backgroundUrl) ? `background-image:url("${cssUrl(s.backgroundUrl)}")` : ''}"></div>
       <div class="store-card-body">
         <div class="store-card-top">
           ${s.logoUrl

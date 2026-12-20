@@ -297,28 +297,60 @@ module.exports = {
     },
 
     // ==================== SESSION VƯỢT LINK ====================
+    /**
+     * Thời điểm hết hạn của session vượt link.
+     * Ưu tiên cột expires_at nếu có; không có thì suy ra từ created_at:
+     * link sống đến 00:00 giờ VN kế tiếp (giống link_history). Row quá cũ
+     * hoặc thiếu dữ liệu ngày tạo thì coi như không hết hạn (tương thích cũ).
+     */
+    sessionExpiry(row) {
+        if (!row) return 0;
+        const explicit = Date.parse(row.expires_at);
+        if (Number.isFinite(explicit)) return explicit;
+        const created = Date.parse(row.created_at);
+        if (!Number.isFinite(created)) return 0;
+        const vn = created + 7 * 3600 * 1000;
+        const nextMidnightVn = Math.floor(vn / 86400000) * 86400000 + 86400000;
+        return nextMidnightVn - 7 * 3600 * 1000;
+    },
+
+    async deleteSession(sid) {
+        if (USE_LOCAL) { removeRows('sessions', { id: String(sid) }); return; }
+        await supabaseFetch(`sessions?id=eq.${enc(sid)}`, 'DELETE').catch(() => {});
+    },
+
     /** Đọc session mà không xóa — dùng cho bước xác minh trình duyệt trước khi nhận xu. */
     async getSession(sid) {
-        if (USE_LOCAL) return findOne('sessions', { id: String(sid) }) || null;
-        const res = await supabaseFetch(`sessions?id=eq.${enc(sid)}`);
-        return res[0] || null;
+        const row = USE_LOCAL
+            ? (findOne('sessions', { id: String(sid) }) || null)
+            : ((await supabaseFetch(`sessions?id=eq.${enc(sid)}`))[0] || null);
+        // Link hết hạn: xoá luôn row và coi như không tồn tại.
+        if (row && module.exports.sessionExpiry(row) && module.exports.sessionExpiry(row) <= Date.now()) {
+            await module.exports.deleteSession(sid);
+            return null;
+        }
+        return row;
     },
 
     async getAndDeleteSession(sid) {
+        let row;
         if (USE_LOCAL) {
-            const row = findOne('sessions', { id: String(sid) });
-            if (!row) return null;
-            removeRows('sessions', { id: String(sid) });
-            return row;
+            row = findOne('sessions', { id: String(sid) });
+            if (row) removeRows('sessions', { id: String(sid) });
+        } else {
+            // DELETE có trả row: 2 request claim đồng thời chỉ 1 nhận được session.
+            const res = await supabaseFetch(`sessions?id=eq.${enc(sid)}`, 'DELETE');
+            row = res && res.length ? res[0] : null;
         }
-        // DELETE có trả row: 2 request claim đồng thời chỉ 1 nhận được session.
-        const res = await supabaseFetch(`sessions?id=eq.${enc(sid)}`, 'DELETE');
-        return res && res.length ? res[0] : null;
+        // Row đã bị xoá; hết hạn thì không cho claim (trả null).
+        if (row && module.exports.sessionExpiry(row) && module.exports.sessionExpiry(row) <= Date.now()) return null;
+        return row || null;
     },
 
-    async createSession(sid, userId, provider) {
-        if (USE_LOCAL) return insert('sessions', { id: String(sid), user_id: String(userId), provider, created_at: new Date().toISOString() });
-        await supabaseFetch('sessions', 'POST', { id: sid, user_id: String(userId), provider });
+    async createSession(sid, userId, provider, { createdAt } = {}) {
+        const row = { id: String(sid), user_id: String(userId), provider, created_at: createdAt || new Date().toISOString() };
+        if (USE_LOCAL) return insert('sessions', row);
+        await supabaseFetch('sessions', 'POST', row);
     },
 
     // ==================== GIFT CODE ====================

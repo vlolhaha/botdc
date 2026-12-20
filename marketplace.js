@@ -60,6 +60,17 @@ function validHttpUrl(value) {
     }
 }
 
+/**
+ * URL ảnh nền an toàn để nhúng vào CSS `url("...")`: chỉ http(s) và không
+ * chứa ký tự phá cú pháp CSS/attribute (nháy, ngoặc, backslash, khoảng trắng).
+ * Chặn cả dữ liệu cũ đã lưu trước khi siết validate.
+ */
+function safeBackgroundUrl(value) {
+    const raw = String(value == null ? '' : value).trim();
+    if (!raw || !validHttpUrl(raw)) return '';
+    return /["'\\()<>\s]/.test(raw) ? '' : raw;
+}
+
 function balanceKey(user) {
     return user && user.discord_id ? String(user.discord_id) : `web_${user && user.id}`;
 }
@@ -561,7 +572,7 @@ function shopSummary(shopRow, products = []) {
         name: shopRow.name,
         description: shopRow.description || '',
         logoUrl: shopRow.logo_url || '',
-        backgroundUrl: shopRow.background_url || '',
+        backgroundUrl: safeBackgroundUrl(shopRow.background_url),
         productCount: products.length,
         createdAt: shopRow.created_at,
     };
@@ -700,10 +711,12 @@ function validateShopBody(body) {
     const name = String(body.name || '').trim();
     const description = String(body.description || '').trim();
     const logoUrl = String(body.logoUrl || '').trim();
-    const backgroundUrl = String(body.backgroundUrl || '').trim();
+    const backgroundUrl = safeBackgroundUrl(body.backgroundUrl);
     if (name.length < 2) return { error: 'Tên shop tối thiểu 2 ký tự.' };
     if (logoUrl && !validHttpUrl(logoUrl)) return { error: 'Logo phải là link http(s).' };
-    if (backgroundUrl && !validHttpUrl(backgroundUrl)) return { error: 'Ảnh nền phải là link http(s).' };
+    if (String(body.backgroundUrl || '').trim() && !backgroundUrl) {
+        return { error: 'Ảnh nền phải là link http(s) hợp lệ, không chứa dấu nháy/ngoặc/khoảng trắng.' };
+    }
     return { name, description, logoUrl, backgroundUrl };
 }
 
@@ -887,7 +900,7 @@ function shopMetrics(shopRow, products, reviews, orders, complaints, sellerInfo)
         name: shopRow.name,
         description: shopRow.description || '',
         logoUrl: shopRow.logo_url || '',
-        backgroundUrl: shopRow.background_url || '',
+        backgroundUrl: safeBackgroundUrl(shopRow.background_url),
         rating,
         reviewCount: sellerInfo ? sellerInfo.reviewCount : shopReviews.filter(r => r.status !== 'hidden').length,
         minPrice: cheapest ? Number(cheapest.price_value === undefined ? cheapest.price : cheapest.price_value) || 0 : 0,
@@ -1384,4 +1397,5 @@ module.exports = {
     publicOrder,
     parsePrice,
     requireSeller,
+    safeBackgroundUrl,
 };

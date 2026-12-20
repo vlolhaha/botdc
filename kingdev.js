@@ -50,6 +50,19 @@ function upstreamMessage(data, text = '') {
     return String(raw).replace(/\s+/g, ' ').trim().slice(0, 240);
 }
 
+/** Che API key khỏi mọi thông báo lỗi trước khi trả ra ngoài. */
+function redactKey(text, key) {
+    const raw = String(text == null ? '' : text);
+    const secret = String(key || '').trim();
+    if (!secret) return raw;
+    const variants = new Set([secret, encodeURIComponent(secret)]);
+    let out = raw;
+    for (const variant of variants) {
+        if (variant) out = out.split(variant).join('[redacted]');
+    }
+    return out;
+}
+
 /** Phân loại lỗi provider để UI báo đúng: hết tiền / sai key / IP chặn. */
 function classifyKingDevError(status, message) {
     const m = String(message || '').toLowerCase();
@@ -61,8 +74,8 @@ function classifyKingDevError(status, message) {
     return 'error';
 }
 
-function kingDevErrorFrom(status, data, text = '') {
-    const upstream = upstreamMessage(data, text);
+function kingDevErrorFrom(status, data, text = '', key = '') {
+    const upstream = redactKey(upstreamMessage(data, text), key || (data && data.__kingdevKey));
     const kind = classifyKingDevError(status, upstream);
     return new KingDevError(upstream || `KingDev HTTP ${status || '?'}`, { kind, status, upstream });
 }
@@ -96,7 +109,8 @@ const defaultRequest = async (url, options) => {
 };
 
 /**
- * Gọi KingDev: tự thêm api_key vào query, header X-API-Key + Bearer.
+ * Gọi KingDev: api_key chỉ đi qua header (X-API-Key + Bearer), KHÔNG nằm trong
+ * URL để node-fetch không nhét key vào error.message.
  * `request` được tiêm vào để test mock (không gọi mạng thật).
  */
 async function callKingDev(path, {
@@ -117,8 +131,8 @@ async function callKingDev(path, {
     for (const [name, value] of Object.entries(query)) {
         if (value !== undefined && value !== null && value !== '') params.set(name, String(value));
     }
-    params.set('api_key', key);
-    const url = `${KINGDEV_BASE}${path}?${params.toString()}`;
+    const qs = params.toString();
+    const url = `${KINGDEV_BASE}${path}${qs ? `?${qs}` : ''}`;
 
     const headers = {
         Accept: 'application/json',
@@ -146,14 +160,18 @@ async function callKingDev(path, {
             timeout: timeoutMs,
         });
     } catch (error) {
-        throw new KingDevError(`Không gọi được KingDev: ${error.message}`, { kind: 'network' });
+        throw new KingDevError(`Không gọi được KingDev: ${redactKey(error.message, key)}`, { kind: 'network' });
     }
 
     const text = typeof response.text === 'string' ? response.text : String(response.raw || '');
     let data = null;
     try { data = text ? JSON.parse(text) : null; } catch (e) { /* giữ raw để báo lỗi */ }
     if (!response.ok || data === null) {
-        throw kingDevErrorFrom(response.status, data, text);
+        throw kingDevErrorFrom(response.status, data, text, key);
+    }
+    // Giữ key (không enumerable) để envelope error phía sau vẫn redact được.
+    if (data && typeof data === 'object') {
+        Object.defineProperty(data, '__kingdevKey', { value: key, enumerable: false, configurable: true });
     }
     return data;
 }

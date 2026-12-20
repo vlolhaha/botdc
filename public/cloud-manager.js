@@ -152,20 +152,19 @@
 
   function cookieObject(cookie) {
     const value = cookie?.value;
-    if (value && typeof value === 'object') return value;
+    if (value && typeof value === 'object') return CloudManagerUtils.normalizeCookieObject(value);
     if (typeof value === 'string') {
       try {
         const parsed = JSON.parse(value);
-        return parsed && typeof parsed === 'object' ? parsed : {};
+        return parsed && typeof parsed === 'object' ? CloudManagerUtils.normalizeCookieObject(parsed) : {};
       } catch { return {}; }
     }
     return {};
   }
 
-  /** Trial mua qua Meows cần cookie UGPhone thật của tài khoản. */
+  /** Trial mua qua Meows cần cookie UGPhone thật: token + id + public key. */
   function hasUgCookie(cookie) {
-    const value = cookieObject(cookie);
-    return !!(value['UGPHONE-Token'] && value['UGPHONE-ID']);
+    return CloudManagerUtils.hasUgCookieValue(cookieObject(cookie));
   }
 
   function isOnline(device) {
@@ -310,7 +309,7 @@
     const id = obj['UGPHONE-ID'] || obj['login-id'] || obj['UGPHONE-Id'] || obj.userId || '';
     if (!token) throw new Error('Thiếu UGPHONE-Token trong cookie.');
     if (!id) throw new Error('Thiếu UGPHONE-ID trong cookie.');
-    return obj;
+    return CloudManagerUtils.normalizeCookieObject(obj);
   }
 
   /* ============================== data loading ============================== */
@@ -1519,6 +1518,10 @@
       saveCookies();
       renderTrialList();
       addTrialLog(`> ${cookie.name}: gửi Meows…`);
+      // Chụp cookie lúc gửi: nếu người dùng sửa/xoá dòng trong lúc chờ thì bỏ
+      // response, tránh gán máy của account cũ vào cookie mới.
+      const sentValue = CloudManagerUtils.cookieFingerprint(cookie.value);
+      const sentId = cookie.id;
 
       try {
         const response = await api('/cloud-manager/api/trial', {
@@ -1526,6 +1529,11 @@
           cookie: cookie.value,
           region: prefs.trialRegion,
         });
+        const current = cookies.find((item) => item.id === sentId);
+        if (!current || !CloudManagerUtils.isFreshResponse(sentValue, current.value)) {
+          addTrialLog(`BỎ ${cookie.name}: cookie đã đổi trong lúc mua, không áp kết quả cũ.`);
+          continue;
+        }
         const devices = Array.isArray(response.devices) ? response.devices : [];
         // Chỉ báo thành công khi THẬT SỰ có máy: Meows chỉ xác nhận đơn.
         if (response.ok && devices.length) {

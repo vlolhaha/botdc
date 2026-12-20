@@ -100,3 +100,13 @@ test('nextPendingDelay: tăng theo số lần kiểm tra và có trần', () => 
     assert.equal(trial.nextPendingDelay(3), 40000);
     assert.equal(trial.nextPendingDelay(9), trial.PENDING_DELAY_MAX_MS);
 });
+
+test('pollDevices: nghỉ đúng lịch giữa các lần thử, không nghỉ sau lần cuối', async () => {
+    const sleeps = [];
+    await trial.pollDevices({
+        schedule: [10, 20, 30],
+        sleep: async (ms) => { sleeps.push(ms); },
+        listDevices: async () => ({ code: '200', data: { list: [] } }),
+    });
+    assert.deepEqual(sleeps, [10, 20]);
+});

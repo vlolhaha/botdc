@@ -1422,11 +1422,11 @@ client.once('clientReady', async () => {
         new SlashCommandBuilder().setName('code').setDescription('Nhập Gift Code để nhận xu')
             .addStringOption(o => o.setName('gift_code').setDescription('Mã quà tặng').setRequired(true)),
         new SlashCommandBuilder().setName('buycloud').setDescription('Mua máy Cloud (mọi provider 10 xu)')
-            .addStringOption(o => o.setName('provider').setDescription('Loại cloud (Hanami)').setRequired(true)
+            .addStringOption(o => o.setName('provider').setDescription('Loại cloud (VM/VS: Hanami · UG: KingDev)').setRequired(true)
                 .addChoices(
                     { name: 'VMOS - Hanami', value: 'VM_HANAMI' },
                     { name: 'VSPhone - Hanami', value: 'VS_HANAMI' },
-                    { name: 'UGPhone - Hanami', value: 'UG' }
+                    { name: 'UGPhone - KingDev', value: 'UG' }
                 ))
             .addStringOption(o => o.setName('server').setDescription('Khu vực (bắt buộc với UGPhone)').setRequired(false)
                 .addChoices(
@@ -1677,16 +1677,20 @@ async function handleBuycloudModal(interaction) {
         if (balance < cost) return await interaction.editReply({ content: `❌ Không đủ xu (cần ${cost}). Số dư: ${balance} xu.` });
 
         if (provider === 'UG') {
+            // Trừ xu trước khi gọi KingDev (conditional debit), hoàn nếu lỗi.
+            const debit = await db.tryDebitCoins(userId, cost);
+            if (!debit.ok) return await interaction.editReply({ content: `❌ Không đủ xu (cần ${cost}). Số dư: ${debit.balance} xu.` });
             let result;
             try {
                 result = await kingdev.buyCloud({ mode: 'device', server, localstorage: inputData });
             } catch (error) {
+                await db.updateCoins(userId, cost).catch(() => {});
                 if (error instanceof kingdev.KingDevError) {
                     return await interaction.editReply({ content: `❌ ${kingdev.userMessage(error)}` });
                 }
                 throw error;
             }
-            const newBalance = await db.updateCoins(userId, -cost);
+            const newBalance = debit.balance;
             const order = result.requestId ? `\nMã đơn KingDev: \`${result.requestId}\`` : '';
             return await interaction.editReply({ content: `✅ **Mua UGPhone (KingDev) thành công!** Đã trừ ${cost} xu (còn ${newBalance} xu).\n${result.message}${order}` });
         }

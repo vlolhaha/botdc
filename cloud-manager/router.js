@@ -190,7 +190,6 @@ function registerShare(cookie, serviceId, device = {}) {
 
 // One purchase per caller at a time. The UI also has a cooldown, but the
 // server must not trust it: a double click must never buy two trials.
-const trialLocks = new Set();
 const trialCooldowns = new Map();
 const trialHistory = new Map();
 
@@ -199,6 +198,21 @@ function pruneTrialHistory(key, now = Date.now()) {
   if (recent.length) trialHistory.set(key, recent);
   else trialHistory.delete(key);
   return recent;
+}
+
+/** Dọn MỌI IP (không chỉ IP hiện tại) để Map không phình vô hạn. */
+function pruneTrialHistoryMap(now = Date.now(), max = 500) {
+  for (const [key, list] of [...trialHistory]) {
+    const recent = (list || []).filter((at) => now - at < TRIAL_WINDOW_MS);
+    if (recent.length) trialHistory.set(key, recent);
+    else trialHistory.delete(key);
+  }
+  while (trialHistory.size > max) {
+    const oldest = [...trialHistory.entries()]
+      .sort((a, b) => (a[1][a[1].length - 1] || 0) - (b[1][b[1].length - 1] || 0))[0];
+    if (!oldest) break;
+    trialHistory.delete(oldest[0]);
+  }
 }
 
 // Đơn đã mua nhưng máy chưa xuất hiện. Khoá theo cookieKey (token tài khoản)
@@ -259,107 +273,123 @@ async function apiTrial(req, res) {
   const clientId = String(body.clientId || '').trim().slice(0, 80);
   const cooldownKey = clientId ? `${ip}|${clientId}` : ip;
 
-  if (trialLocks.has(ip)) {
-    return res.json({ ok: false, error: 'Đang mua trial, chờ một chút.' });
-  }
-  // Dọn map định kỳ theo TTL khi phình (mỗi entry chỉ là timestamp).
-  if (trialCooldowns.size > 500) {
-    const cutoff = Date.now() - TRIAL_COOLDOWN_MS;
-    for (const [key, at] of trialCooldowns) if (at < cutoff) trialCooldowns.delete(key);
-  }
-  const lastTry = trialCooldowns.get(cooldownKey) || 0;
-  if (Date.now() - lastTry < TRIAL_COOLDOWN_MS) {
-    return res.json({
-      ok: false,
-      error: 'Vừa thử mua trial cho tài khoản này. Chờ vài giây rồi thử lại.',
-    });
-  }
-
-  let cookie;
-  try {
-    cookie = parseCookie(body.cookie);
-  } catch (error) {
-    return res.json({ ok: false, error: `Cookie UGPhone không hợp lệ: ${error.message}` });
-  }
-  if (!cookie['UGPHONE-Token'] || !cookie['UGPHONE-ID']) {
-    return res.json({ ok: false, error: 'Cần cookie UGPhone (UGPHONE-Token + UGPHONE-ID) trước khi mua trial.' });
-  }
-
-  let meowsCookie = '';
-  try {
-    meowsCookie = await services.getMeowsCookie();
-  } catch (error) {
-    return res.json({ ok: false, error: `Không đọc được cookie Meows: ${error.message}` });
-  }
-  if (!meowsCookie) {
-    return res.json({
-      ok: false,
-      error: 'Server chưa lưu cookie Meows. Vào Quản trị → Cookie để thêm.',
-      meows: false,
-    });
-  }
-
-  const recentTrials = pruneTrialHistory(ip);
-  if (recentTrials.length >= TRIAL_MAX_PER_WINDOW) {
-    return res.json({
-      ok: false,
-      error: `Đã đạt giới hạn ${TRIAL_MAX_PER_WINDOW} lượt trial mỗi 10 phút. Thử lại sau.`,
-    });
-  }
-
-  trialLocks.add(ip);
-  recentTrials.push(Date.now());
-  trialHistory.set(ip, recentTrials);
-  try {
-    const purchase = await services.buyMeowsUgTrial(cookie, body.region);
-    const orderId = purchase.orderId;
-
-    // Meows chỉ xác nhận đơn (step=payment), KHÔNG có nghĩa máy đã sẵn sàng.
-    // Poll ngắn có backoff; chưa có máy thì giữ đơn lại để client kiểm tra tiếp.
-    const wait = await Trial.pollDevices({
-      orderId,
-      listDevices: () => listDevices(cookie),
-    });
-
-    if (!wait.ok) {
-      // Không báo thành công khi chưa có máy. Client giữ trạng thái Chờ máy
-      // kèm orderId và tự kiểm tra lại (kể cả sau khi reload trang).
-      const entry = registerPendingTrial(cookie, orderId, {
-        attempts: wait.attempts,
-        lastError: wait.lastError,
-      });
+  // Khoá theo IP bằng promise-chain: acquire TRƯỚC mọi await nên 2 request
+  // đồng thời không cùng mua; request sau xếp hàng rồi thấy cooldown của trước.
+  return withSessionLock(`trial:${ip}`, async () => {
+    // Dọn map định kỳ theo TTL khi phình (mỗi entry chỉ là timestamp).
+    if (trialCooldowns.size > 500) {
+      const cutoff = Date.now() - TRIAL_COOLDOWN_MS;
+      for (const [key, at] of trialCooldowns) if (at < cutoff) trialCooldowns.delete(key);
+    }
+    const lastTry = trialCooldowns.get(cooldownKey) || 0;
+    if (Date.now() - lastTry < TRIAL_COOLDOWN_MS) {
       return res.json({
         ok: false,
-        pending: true,
-        orderId,
-        network: purchase.network,
-        source: purchase.source,
-        devices: [],
-        error: `Meows đã tạo đơn trial${orderId ? ` #${orderId}` : ''} nhưng tài khoản UGPhone chưa có máy${wait.lastError ? ` (lỗi kiểm tra: ${wait.lastError})` : ''}. Hệ thống sẽ tự kiểm tra lại.`,
-        ...pendingView(entry),
-        meowsMessage: purchase.message,
+        error: 'Vừa thử mua trial cho tài khoản này. Chờ vài giây rồi thử lại.',
       });
     }
 
-    pendingTrials.delete(cookieKey(cookie));
-    return res.json({
-      ok: true,
-      orderId,
-      network: purchase.network,
-      message: purchase.message,
-      devices: wait.devices,
-      source: purchase.source,
-      pending: false,
-    });
-  } catch (error) {
-    return res.json({
-      ok: false,
-      error: error.message || 'Không mua được trial.',
-    });
-  } finally {
-    trialLocks.delete(ip);
+    let cookie;
+    try {
+      cookie = parseCookie(body.cookie);
+    } catch (error) {
+      return res.json({ ok: false, error: `Cookie UGPhone không hợp lệ: ${error.message}` });
+    }
+    if (!cookie['UGPHONE-Token'] || !cookie['UGPHONE-ID']) {
+      return res.json({ ok: false, error: 'Cần cookie UGPhone (UGPHONE-Token + UGPHONE-ID) trước khi mua trial.' });
+    }
+    if (!cookie['UGPHONE-PUBLICKEY']) {
+      return res.json({ ok: false, error: 'Thiếu UGPHONE-PUBLICKEY trong cookie (cần để gọi UGPhone).' });
+    }
+
+    // Đã có đơn chờ máy cho đúng tài khoản này: không mua thêm từ tab/máy khác.
+    prunePendingTrials();
+    const pendingEntry = pendingTrials.get(cookieKey(cookie));
+    if (pendingEntry) {
+      return res.json({
+        ok: false,
+        pending: true,
+        devices: [],
+        error: `Tài khoản này đã có đơn trial đang chờ máy${pendingEntry.orderId ? ` #${pendingEntry.orderId}` : ''}. Không mua thêm.`,
+        ...pendingView(pendingEntry),
+      });
+    }
+
+    let meowsCookie = '';
+    try {
+      meowsCookie = await services.getMeowsCookie();
+    } catch (error) {
+      return res.json({ ok: false, error: `Không đọc được cookie Meows: ${error.message}` });
+    }
+    if (!meowsCookie) {
+      return res.json({
+        ok: false,
+        error: 'Server chưa lưu cookie Meows. Vào Quản trị → Cookie để thêm.',
+        meows: false,
+      });
+    }
+
+    pruneTrialHistoryMap();
+    const recentTrials = pruneTrialHistory(ip);
+    if (recentTrials.length >= TRIAL_MAX_PER_WINDOW) {
+      return res.json({
+        ok: false,
+        error: `Đã đạt giới hạn ${TRIAL_MAX_PER_WINDOW} lượt trial mỗi 10 phút. Thử lại sau.`,
+      });
+    }
+
+    // Set cooldown TRƯỚC await provider để request khác không lọt qua.
     trialCooldowns.set(cooldownKey, Date.now());
-  }
+    recentTrials.push(Date.now());
+    trialHistory.set(ip, recentTrials);
+    try {
+      const purchase = await services.buyMeowsUgTrial(cookie, body.region);
+      const orderId = purchase.orderId;
+
+      // Meows chỉ xác nhận đơn (step=payment), KHÔNG có nghĩa máy đã sẵn sàng.
+      // Poll ngắn có backoff; chưa có máy thì giữ đơn lại để client kiểm tra tiếp.
+      const wait = await Trial.pollDevices({
+        orderId,
+        listDevices: () => listDevices(cookie),
+      });
+
+      if (!wait.ok) {
+        // Không báo thành công khi chưa có máy. Client giữ trạng thái Chờ máy
+        // kèm orderId và tự kiểm tra lại (kể cả sau khi reload trang).
+        const entry = registerPendingTrial(cookie, orderId, {
+          attempts: wait.attempts,
+          lastError: wait.lastError,
+        });
+        return res.json({
+          ok: false,
+          pending: true,
+          orderId,
+          network: purchase.network,
+          source: purchase.source,
+          devices: [],
+          error: `Meows đã tạo đơn trial${orderId ? ` #${orderId}` : ''} nhưng tài khoản UGPhone chưa có máy${wait.lastError ? ` (lỗi kiểm tra: ${wait.lastError})` : ''}. Hệ thống sẽ tự kiểm tra lại.`,
+          ...pendingView(entry),
+          meowsMessage: purchase.message,
+        });
+      }
+
+      pendingTrials.delete(cookieKey(cookie));
+      return res.json({
+        ok: true,
+        orderId,
+        network: purchase.network,
+        message: purchase.message,
+        devices: wait.devices,
+        source: purchase.source,
+        pending: false,
+      });
+    } catch (error) {
+      return res.json({
+        ok: false,
+        error: error.message || 'Không mua được trial.',
+      });
+    }
+  });
 }
 
 /**
@@ -560,10 +590,16 @@ router.post('/cloud-manager/api/action', async (req, res) => {
   const body = req.body || {};
   try {
     const cookie = parseCookie(body.cookie);
-    const action = body.action || 'device_apply';
-    const result = action === 'replace'
-      ? await UG.replaceDevice(cookie, body.service_id, body.reason)
-      : await UG.actionDevice(cookie, body.service_id, action);
+    const serviceId = String(body.service_id || '').trim();
+    if (!serviceId) return res.json({ ok: false, error: 'Thiếu service_id' });
+    // Chỉ nhận action đã biết: không chuyển chuỗi tuỳ ý xuống UGPhone.
+    const action = body.action === 'replace' ? 'replace' : 'device_apply';
+    // device_apply/replace đều đổi trạng thái máy: khoá theo tài khoản như /session.
+    const result = await withSessionLock(cookieKey(cookie), () => (
+      action === 'replace'
+        ? UG.replaceDevice(cookie, serviceId, body.reason)
+        : UG.actionDevice(cookie, serviceId, action)
+    ));
     return res.json({ ok: true, result });
   } catch (error) {
     return res.json({ ok: false, error: error.message });
@@ -635,3 +671,20 @@ router.use('/cloud-manager/api', (err, req, res, next) => {
 });
 
 module.exports = router;
+
+// Test-only: gọi handler trực tiếp với req/res giả và đọc/dọn state trong bộ nhớ.
+module.exports._test = {
+  apiTrial,
+  apiTrialStatus,
+  pendingTrials,
+  trialCooldowns,
+  trialHistory,
+  pruneTrialHistoryMap,
+  reset() {
+    pendingTrials.clear();
+    pendingLocks.clear();
+    trialCooldowns.clear();
+    trialHistory.clear();
+    meowsSessionFailures.clear();
+  },
+};

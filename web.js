@@ -542,6 +542,14 @@ async function cleanupExpiredKv() {
             if (!active.length) await clear(row.key);
             else if (active.length !== list.length) await db.setKv(row.key, JSON.stringify(active)).catch(() => {});
         }
+        // Đếm claim redeem theo device+giờ: chỉ có ý nghĩa trong giờ hiện tại,
+        // giữ 2 giờ rồi xoá để KV không phình mãi.
+        const vnHour = (ms) => new Date(ms + 7 * 3600 * 1000).toISOString().slice(0, 13);
+        const redeemCutoff = vnHour(now - 2 * 60 * 60 * 1000);
+        for (const row of await db.listKv('redeem_device:')) {
+            const hour = String(row.key).split(':').pop() || '';
+            if (!hour || hour < redeemCutoff) await clear(row.key);
+        }
     } catch (e) {
         console.error('[cleanup-kv] lỗi:', e.message);
     }
@@ -2460,16 +2468,21 @@ router.post('/api/device/buycloud', requireAuth, ah(async (req, res) => {
         // UGPhone: KingDev /api/v2/buy-cloud.php (JSON). Lỗi provider (hết tiền,
         // sai key, IP không whitelist) phải hiện rõ, không nuốt thành lỗi chung.
         if (provider === 'UG') {
+            // Trừ xu có điều kiện TRƯỚC khi gọi provider (chống 2 request đồng
+            // thời cùng qua bước đọc số dư); hoàn lại nếu KingDev lỗi.
+            const debit = await db.tryDebitCoins(key, cost);
+            if (!debit.ok) return res.status(400).json({ error: `Không đủ xu (cần ${cost}). Số dư: ${debit.balance}.` });
             let result;
             try {
                 result = await kingdev.buyCloud({ mode: 'device', server, localstorage: inputData });
             } catch (error) {
+                await db.updateCoins(key, cost).catch(() => {});
                 if (error instanceof kingdev.KingDevError) {
                     return res.status(400).json({ error: kingdev.userMessage(error) });
                 }
                 throw error;
             }
-            const newBalance = await db.updateCoins(key, -cost);
+            const newBalance = debit.balance;
             await recordDevicePurchase(req.webUser, {
                 itemId: 'cloud-ug',
                 itemName: 'UGPhone cloud claim',

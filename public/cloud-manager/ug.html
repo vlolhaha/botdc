@@ -165,6 +165,7 @@
       return;
     }
     say(icon('i-loader') + '<strong>Đang kiểm tra link…</strong>');
+    try {
     var info = await post('/cloud-manager/api/share/resolve', { token: token });
     if (info.ok === false) {
       say(icon('i-x-circle') + '<strong>Link không dùng được</strong><div class="error-text">' + esc(info.error) + '</div>');
@@ -188,6 +189,11 @@
     session = res.session;
     device = res.device || device;
     makePlayer(session);
+    } catch (error) {
+      // Không để trang kẹt "Đang kiểm tra link…": luôn hiện lỗi + nút thử lại.
+      say(icon('i-alert') + '<strong>Không tải được link</strong><div class="error-text">' + esc(error && error.message || error) + '</div><button class="btn btn-primary btn-sm" id="again" type="button">' + icon('i-refresh') + ' Thử lại</button>');
+      $('#again') && $('#again').addEventListener('click', load);
+    }
   }
 
   window.addEventListener('message', function (e) {

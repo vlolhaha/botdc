@@ -32,8 +32,8 @@ test('profile: parse username/money/email từ envelope KingDev', async () => {
     assert.equal(result.username, 'admin');
     assert.equal(result.money, 10);
     assert.equal(result.email, 'a@b.c');
-    // Key đi qua header và query, không hardcode trong module.
-    assert.match(request.calls[0].url, /profile\.php\?api_key=k/);
+    // Key đi qua header, KHÔNG nằm trong URL (tránh node-fetch nhét key vào error.message).
+    assert.equal(request.calls[0].url.includes('api_key'), false);
     assert.equal(request.calls[0].options.headers['X-API-Key'], 'k');
 });
 
@@ -129,8 +129,7 @@ test('lỗi IP không whitelist: phân loại ip', async () => {
     );
 });
 
-test('fallback stream: không bịa endpoint, chỉ trả hướng dẫn kèm mã đơn', () => {
-    const guidance = kingdev.streamGuidance({ orderId: 'CR9' });
+test('fallback stream: không bịa endpoint, chỉ trả hướng dẫn kèm mã đơn', () => {    const guidance = kingdev.streamGuidance({ orderId: 'CR9' });
     assert.equal(guidance.provider, 'kingdev');
     assert.equal(guidance.available, false);
     assert.equal(guidance.orderId, 'CR9');
@@ -147,4 +146,42 @@ test('mua TÀI KHOẢN UG vẫn qua Meows; Buy Device UG mới dùng KingDev', (
     assert.deepEqual([...services.BUY_CLOUD_BACKENDS.UG], ['kingdev']);
     assert.equal(services.parseBuyCloudChoice('UG', 'kingdev').backend, 'kingdev');
     assert.equal(services.hanamiCloudId('UG'), null);
+});
+
+test('redact: API key không lọt vào lỗi mạng', async () => {
+    const request = async (url) => { throw new Error(`connect ECONNREFUSED ${url} api_key=SECRET-KEY`); };
+    await assert.rejects(
+        () => kingdev.profile({ apiKey: 'SECRET-KEY', request }),
+        (error) => {
+            assert.equal(error.kind, 'network');
+            assert.equal(error.message.includes('SECRET-KEY'), false);
+            assert.match(error.message, /\[redacted\]/);
+            assert.equal(kingdev.userMessage(error).includes('SECRET-KEY'), false);
+            return true;
+        },
+    );
+});
+
+test('redact: API key không lọt vào lỗi HTTP 401', async () => {
+    const request = fakeRequest({ message: 'bad key SECRET-KEY' }, { status: 401, ok: false });
+    await assert.rejects(
+        () => kingdev.profile({ apiKey: 'SECRET-KEY', request }),
+        (error) => {
+            assert.equal(error.kind, 'unauthorized');
+            assert.equal(error.message.includes('SECRET-KEY'), false);
+            return true;
+        },
+    );
+});
+
+test('redact: API key không lọt vào lỗi envelope (HTTP 200)', async () => {
+    const request = fakeRequest({ status: false, message: 'key SECRET-KEY hết hạn' });
+    await assert.rejects(
+        () => kingdev.products({ apiKey: 'SECRET-KEY', request }),
+        (error) => {
+            assert.equal(error.message.includes('SECRET-KEY'), false);
+            assert.match(error.message, /\[redacted\]/);
+            return true;
+        },
+    );
 });

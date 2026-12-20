@@ -1732,7 +1732,6 @@ function buildRegPanel(ownerId) {
             '**Mua nhanh ASYNCTAS**',
             `• UGPhone (Meows) — ${prices.UG} xu`,
             `• VSPhone (AutoBuy) — ${prices.VSA || 150} xu`,
-            `• BBCloud (AutoBuy) — ${prices.BB || 40} xu`,
             '',
             '💰 Chỉ trừ xu khi tạo thành công.',
             '',
@@ -1760,14 +1759,10 @@ function buildRegPanel(ownerId) {
         regButton(`reg:meows-ug:${ownerId}`, `UGPhone · ${prices.UG} xu`, ButtonStyle.Primary, 'REG_EMOJI_UGPHONE', '🟢', false),
         regButton(`reg:vsphone:${ownerId}`, `VSPhone · ${prices.VSA || 150} xu`, ButtonStyle.Primary, 'REG_EMOJI_VSVIP', '💎', false)
     );
-    // BBCloud thêm sau nên để hàng riêng (mỗi ActionRow tối đa 5 nút).
-    const bbRow = new ActionRowBuilder().addComponents(
-        regButton(`reg:bb:${ownerId}`, `BBCloud · ${prices.BB || 40} xu`, ButtonStyle.Primary, 'REG_EMOJI_BB', '☁️', false)
-    );
     const freeRow = new ActionRowBuilder().addComponents(
         regButton(`reg:vmos-free:${ownerId}`, 'VMOS Free · 0 xu', ButtonStyle.Secondary, 'REG_EMOJI_VMOS', '🌐', false)
     );
-    return { embeds: [main, ugEmbed, vsEmbed], components: [paidRow, bbRow, freeRow] };
+    return { embeds: [main, ugEmbed, vsEmbed], components: [paidRow, freeRow] };
 }
 
 // Lưu tài khoản tạm vào KV để nút "Copy" gửi lại đúng nội dung (có thể thêm nút copy phụ).
@@ -1970,7 +1965,6 @@ async function handleRegButton(interaction) {
         else if (service === 'meows-vsvip') await buyMeowsForUser(interaction, userId, 'VSVIP');
         else if (service === 'meows-vs11h') await buyMeowsForUser(interaction, userId, 'VS11H');
         else if (service === 'vsphone') await regAutobuyAccount(interaction, userId, 'vs');
-        else if (service === 'bb') await regAutobuyAccount(interaction, userId, 'bb');
         else await interaction.editReply({ content: '🚧 Dịch vụ này sắp có.' });
         const prices = economy.snapshot().deviceCosts;
         const regCost = service === 'vmos' ? prices.VM
@@ -1979,8 +1973,7 @@ async function handleRegButton(interaction) {
                     : service === 'meows-vsvip' ? prices.VSVIP
                         : service === 'meows-vs11h' ? prices.VS11H
                             : service === 'vsphone' ? autobuy.providerCost('vs', prices)
-                                : service === 'bb' ? autobuy.providerCost('bb', prices)
-                                    : prices.VM;
+                                : prices.VM;
         hook('bot:device:reg', { service, userId, cost: regCost });
     } catch (error) {
         console.error(`[reg:${service}] lỗi:`, error, error.cause);

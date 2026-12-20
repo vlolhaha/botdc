@@ -593,7 +593,6 @@
             <div class="device-actions">
               <button class="btn btn-soft" data-meows="UG" data-provider-logo="ugphone">UGPhone — <span data-device-cost="UG">490</span> xu</button>
               <button class="btn btn-soft" data-autobuy="vs" data-provider-logo="vsphone">VSPhone account (AutoBuy) — <span data-device-cost="VSA">150</span> xu</button>
-              <button class="btn btn-soft" data-autobuy="bb" data-provider-logo="bb">BBCloud (AutoBuy) — <span data-device-cost="BB">40</span> xu</button>
             </div>
             <div id="meows-result" class="result-box hidden"></div>
           </div>
@@ -1384,7 +1383,7 @@
     &quot;badge&quot;: { &quot;type&quot;: &quot;topup&quot;, &quot;tier&quot;: &quot;gold&quot;, &quot;color&quot;: &quot;#ffc107&quot;, &quot;label&quot;: &quot;Vàng&quot;, &quot;crown&quot;: false }
   },
   &quot;language&quot;: &quot;vi&quot;, &quot;acoin&quot;: 10, &quot;exchangeRate&quot;: 1000,
-  &quot;deviceCosts&quot;: { &quot;VM&quot;: 60, &quot;VSA&quot;: 150, &quot;BB&quot;: 150, &quot;BYPASS&quot;: 10, &quot;BUYCLOUD&quot;: 10 },
+  &quot;deviceCosts&quot;: { &quot;VM&quot;: 60, &quot;VSA&quot;: 150, &quot;BYPASS&quot;: 10, &quot;BUYCLOUD&quot;: 10 },
   &quot;adminRoles&quot;: [], &quot;managerPermissions&quot;: [], &quot;adsOptOut&quot;: false
 }</pre>
           <p class="muted">Response lỗi</p><pre class="terminal-output">{
@@ -2007,7 +2006,6 @@ ERRORS: {"error":"..."} với HTTP 4xx/5xx</pre>
                 <li><span>UGPhone</span><b>490 xu</b></li>
                 <li><span>VSPhone 6h</span><b>150 xu</b></li>
                 <li><span>VSPhone 8-11h</span><b>400 xu</b></li>
-                <li><span>BBCloud</span><b>150 xu</b></li>
               </ul>
               <p class="muted" style="margin-top:14px"><span data-i18n="admin.proxyDesc">Dùng chung cho Cloud Status, Mua nhanh và mua UGPhone.</span></p>
             </div>
@@ -2099,7 +2097,6 @@ ERRORS: {"error":"..."} với HTTP 4xx/5xx</pre>
                 <label class="form-group"><span>VSPhone Cloud</span><input id="admin-cost-vs" type="number" min="1" value="100" /></label>
                 <label class="form-group"><span>VSPhone 6h</span><input id="admin-cost-vsvip" type="number" min="1" value="150" /></label>
                 <label class="form-group"><span>VSPhone 8-11h</span><input id="admin-cost-vs11h" type="number" min="1" value="400" /></label>
-                <label class="form-group"><span>BBCloud (AutoBuy)</span><input id="admin-cost-bb" type="number" min="1" value="40" /></label>
                 <label class="form-group"><span>UGPhone</span><input id="admin-cost-ug" type="number" min="1" value="490" /></label>
                 <label class="form-group"><span>Mua Cloud (/buycloud)</span><input id="admin-cost-buycloud" type="number" min="1" value="10" /></label>
                 <label class="form-group"><span>Coin / 10.000đ khi rút</span><input id="admin-withdraw-rate" type="number" min="1" value="9000" /></label>

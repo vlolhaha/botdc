@@ -25,7 +25,7 @@ const state = {
   shopResumeChecked: false,
   chat: { contacts: [], with: null, withAdmin: false, messages: [], poll: null, unread: 0, open: false },
   adminReviews: [],
-  deviceCosts: { VM: 60, VSVIP: 150, VS11H: 400, BB: 150, UG: 490 },
+  deviceCosts: { VM: 60, VSVIP: 150, VS11H: 400, UG: 490 },
   googleReward: 2000,
 };
 
@@ -3459,12 +3459,12 @@ $$('[data-meows]').forEach(btn => btn.addEventListener('click', async () => {
   finally { btn.disabled = false; }
 }));
 
-// Mua account từ pool AutoBuy (VMOS / VSPhone / BBCloud), giá lấy theo provider.
+// Mua account từ pool AutoBuy (VMOS / VSPhone), giá lấy theo provider.
 $$('[data-autobuy]').forEach(btn => btn.addEventListener('click', async () => {
   const provider = btn.dataset.autobuy;
   const box = $('#meows-result');
-  const economyKey = provider === 'vm' ? 'VM' : provider === 'vs' ? 'VSA' : 'BB';
-  const name = provider === 'vm' ? 'VMOS' : provider === 'vs' ? 'VSPhone' : 'BBCloud';
+  const economyKey = provider === 'vm' ? 'VM' : 'VSA';
+  const name = provider === 'vm' ? 'VMOS' : 'VSPhone';
   const cost = Number((state.deviceCosts || {})[economyKey]) || (provider === 'vm' ? 60 : 150);
   if (!window.confirm(t('device.confirmQuick', { name, cost: num(cost) }))) return;
   btn.disabled = true;
@@ -5381,7 +5381,6 @@ async function loadAdminEconomy() {
     $('#admin-cost-vs').value = c.deviceCosts.VS;
     $('#admin-cost-vsvip').value = c.deviceCosts.VSVIP;
     $('#admin-cost-vs11h').value = c.deviceCosts.VS11H;
-    $('#admin-cost-bb').value = c.deviceCosts.BB;
     $('#admin-cost-ug').value = c.deviceCosts.UG;
     $('#admin-cost-buycloud').value = c.deviceCosts.BUYCLOUD;
     $('#admin-cost-bypass').value = c.deviceCosts.BYPASS;
@@ -5420,7 +5419,6 @@ function readEconomyForm() {
       VS: Math.max(1, Number($('#admin-cost-vs').value) || 100),
       VSVIP: Math.max(1, Number($('#admin-cost-vsvip').value) || 150),
       VS11H: Math.max(1, Number($('#admin-cost-vs11h').value) || 400),
-      BB: Math.max(1, Number($('#admin-cost-bb').value) || 150),
       UG: Math.max(1, Number($('#admin-cost-ug').value) || 490),
       BUYCLOUD: Math.max(1, Number($('#admin-cost-buycloud').value) || 10),
       BYPASS: Math.max(1, Number($('#admin-cost-bypass').value) || 10),

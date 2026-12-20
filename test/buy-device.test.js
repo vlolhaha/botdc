@@ -10,6 +10,7 @@ process.env.LOCAL_DB_FILE = TMP_DB;
 
 const services = require('../services');
 const autobuy = require('../autobuy');
+const economy = require('../economy');
 
 after(() => {
     try { fs.rmSync(TMP_DB, { force: true }); } catch (e) { /* ignore */ }
@@ -56,15 +57,23 @@ test('Buy Device: UG dùng KingDev, VM/VS vẫn Hanami; UMO/BB không còn', () 
     assert.equal(services.cloudServerFor('VM', 'SG'), null);
 });
 
-test('Mua nhanh vẫn giữ CTVM/AutoBuy: autobuy module hỗ trợ vm/vs/bb/umo', () => {
+test('autobuy module vẫn hỗ trợ vm/vs/bb/umo (bb không còn đường UI)', () => {
     for (const provider of ['vm', 'vs', 'bb', 'umo']) {
         assert.equal(autobuy.normalizeProvider(provider), provider);
     }
     assert.equal(autobuy.POOL_PATHS.vm, '/reg_vm');
     assert.equal(autobuy.POOL_PATHS.vs, '/reg_vs');
     assert.equal(autobuy.POOL_PATHS.bb, '/reg_bb');
-    // BBCloud chỉ dùng mua nhanh (không nằm trong Buy Device).
+    // Giữ support module cho bb, nhưng không còn nút/giá BB trong UI.
     assert.equal(autobuy.providerCost('bb', {}), 150);
+});
+
+test('Mua nhanh UI không còn BBCloud; economy không còn giá BB', () => {
+    const html = fs.readFileSync(path.join(__dirname, '..', 'public', 'index.html'), 'utf8');
+    assert.equal(html.includes('data-autobuy="bb"'), false);
+    assert.equal(html.includes('data-device-cost="BB"'), false);
+    assert.equal(html.includes('admin-cost-bb'), false);
+    assert.equal('BB' in economy.DEFAULTS.deviceCosts, false);
 });
 
 test('giá buy device dùng chung 10 xu cho mọi provider', () => {

@@ -592,6 +592,7 @@
             <div class="card-head"><h3><span class="ico" data-icon="bolt"></span><span data-i18n="device.quickTitle">Mua nhanh</span></h3></div>
             <div class="device-actions">
               <button class="btn btn-soft" data-meows="UG" data-provider-logo="ugphone">UGPhone — <span data-device-cost="UG">490</span> xu</button>
+              <button class="btn btn-soft" data-meows="UG2" data-provider-logo="ugphone">UGPhone 2 — <span data-device-cost="UG2">300</span> xu</button>
               <button class="btn btn-soft" data-autobuy="vs" data-provider-logo="vsphone">VSPhone account (AutoBuy) — <span data-device-cost="VSA">150</span> xu</button>
             </div>
             <div id="meows-result" class="result-box hidden"></div>
@@ -1099,7 +1100,7 @@
             <div class="card-head"><h3><span class="ico" data-icon="coin"></span><span data-i18n="withdraw.formTitle">Tạo yêu cầu rút</span></h3><span id="withdraw-balance" class="pill">—</span></div>
             <ul class="withdraw-notes">
               <li data-i18n="withdraw.noteEmail">Thẻ Garena sẽ được gửi qua email, vui lòng nhập đúng email.</li>
-              <li data-i18n="withdraw.noteDenoms">Hiện chỉ có mệnh giá 50.000đ (admin có thể thêm mệnh giá khác).</li>
+              <li data-i18n="withdraw.noteDenoms">Mệnh giá tối thiểu 20.000đ (admin có thể thêm mệnh giá khác).</li>
               <li data-i18n="withdraw.noteDays">Thẻ cần 7-20 ngày để thực hiện thanh toán, vui lòng đợi.</li>
             </ul>
             <div class="card-subhead"><b data-i18n="withdraw.chooseAmount">Chọn mệnh giá</b></div>
@@ -2003,6 +2004,7 @@ ERRORS: {"error":"..."} với HTTP 4xx/5xx</pre>
               <div class="card-head"><h3><span class="ico" data-icon="bolt"></span><span data-i18n="admin.quickServices">Dịch vụ nhanh</span></h3></div>
               <ul class="reward-list">
                 <li><span>UGPhone</span><b>490 xu</b></li>
+                <li><span>UGPhone 2</span><b>300 xu</b></li>
                 <li><span>VSPhone 6h</span><b>150 xu</b></li>
                 <li><span>VSPhone 8-11h</span><b>400 xu</b></li>
               </ul>
@@ -2097,6 +2099,7 @@ ERRORS: {"error":"..."} với HTTP 4xx/5xx</pre>
                 <label class="form-group"><span>VSPhone 6h</span><input id="admin-cost-vsvip" type="number" min="1" value="150" /></label>
                 <label class="form-group"><span>VSPhone 8-11h</span><input id="admin-cost-vs11h" type="number" min="1" value="400" /></label>
                 <label class="form-group"><span>UGPhone</span><input id="admin-cost-ug" type="number" min="1" value="490" /></label>
+                <label class="form-group"><span>UGPhone 2</span><input id="admin-cost-ug2" type="number" min="1" value="300" /></label>
                 <label class="form-group"><span>Mua Cloud (/buycloud)</span><input id="admin-cost-buycloud" type="number" min="1" value="10" /></label>
                 <label class="form-group"><span>Coin / 10.000đ khi rút</span><input id="admin-withdraw-rate" type="number" min="1" value="9000" /></label>
                 <label class="form-group"><span>Phí rút (%)</span><input id="admin-withdraw-fee" type="number" min="0" max="99" value="10" /></label>

@@ -1813,9 +1813,17 @@ router.post('/api/bypass', requireAuth, ah(async (req, res) => {
 // ==================== DONATE (trong mục Chuyển tiền) ====================
 router.get('/api/donate', requireAuth, ah(async (req, res) => {
     const list = await donate.listRequests();
+    // Gắn huy hiệu chủ yêu cầu: gom id tra 1 lần (không N+1), badge cache 60s.
+    const ids = [...new Set(list.map(row => String(row.userId || '')).filter(Boolean))];
+    const users = ids.length ? await db.getWebUsersByIds(ids).catch(() => []) : [];
+    const badgeMap = new Map();
+    await Promise.all(users.map(async user => {
+        badgeMap.set(String(user.id), await badges.badgeFor(user).catch(() => null));
+    }));
+    const withBadge = (row) => ({ ...donate.publicRequest(row), badge: badgeMap.get(String(row.userId)) || null });
     res.json({
-        requests: list.filter(row => row.status === 'open').map(donate.publicRequest),
-        mine: list.filter(row => String(row.userId) === String(req.webUser.id)).map(donate.publicRequest),
+        requests: list.filter(row => row.status === 'open').map(withBadge),
+        mine: list.filter(row => String(row.userId) === String(req.webUser.id)).map(withBadge),
         maxOpen: donate.MAX_OPEN,
         feePercent: Math.round(donate.FEE_RATE * 100),
         balance: await db.getCoins(balanceKey(req.webUser)),
@@ -1950,8 +1958,16 @@ router.post('/api/admin/manager-salary', requireAdmin, ah(async (req, res) => {
 // ==================== ADMIN: RÚT TIỀN ====================
 router.get('/api/admin/withdraw', requireAdmin, ah(async (req, res) => {
     const config = economy.snapshot();
+    const requests = await withdraw.listRequests();
+    // Huy hiệu chủ yêu cầu: gom id tra 1 lần (không N+1), badge cache 60s.
+    const ids = [...new Set(requests.map(r => String(r.userId || '')).filter(Boolean))];
+    const users = ids.length ? await db.getWebUsersByIds(ids).catch(() => []) : [];
+    const badgeMap = new Map();
+    await Promise.all(users.map(async user => {
+        badgeMap.set(String(user.id), await badges.badgeFor(user).catch(() => null));
+    }));
     res.json({
-        requests: await withdraw.listRequests(),
+        requests: requests.map(r => ({ ...r, badge: badgeMap.get(String(r.userId)) || null })),
         maxSlots: await withdraw.getMaxSlots(),
         denominations: await withdraw.getDenominations(),
         minVnd: withdraw.MIN_VND,

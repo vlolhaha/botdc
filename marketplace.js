@@ -392,6 +392,7 @@ function publicReview(review) {
         id: review.id,
         buyer: review.buyer_name || review.buyer_id,
         buyerIsAdmin: !!review.buyer_is_admin,
+        buyerBadge: review.buyer_badge || null,
         stars: Number(review.stars) || 0,
         content: String(review.content || ''),
         status: review.status || 'visible',
@@ -677,11 +678,15 @@ router.get('/api/seller/dashboard', requireAuth, requireSeller, ah(async (req, r
     const buyerIds = [...new Set(orders.slice(0, 8).map(o => String(o.buyer_id || '')).filter(Boolean))];
     const buyers = await Promise.all(buyerIds.map(id => safe(() => db.getWebUserById(id), null)));
     const buyerNames = Object.fromEntries(buyerIds.map((id, i) => [id, (buyers[i] && (buyers[i].username || buyers[i].discord_id)) || id.slice(0, 8)]));
+    const buyerBadges = Object.fromEntries(await Promise.all(buyerIds.map(async (id, i) => [
+        id, buyers[i] ? await badges.badgeFor(buyers[i]).catch(() => null) : null,
+    ])));
     const recentOrders = orders.slice(0, 8).map(o => ({
         id: o.id,
         itemName: o.item_name || '',
         buyerId: String(o.buyer_id || ''),
         buyer: buyerNames[String(o.buyer_id || '')] || String(o.buyer_id || '').slice(0, 8),
+        buyerBadge: buyerBadges[String(o.buyer_id || '')] || null,
         total: Number(o.total) || 0,
         sellerAmount: Number(o.seller_amount) || 0,
         quantity: Number(o.quantity) || 1,
@@ -974,11 +979,21 @@ router.get('/api/user-shop/:id', ah(async (req, res) => {
         rating: ratingInfo.rating,
         reviewCount: ratingInfo.reviewCount,
     };
+    // Huy hiệu người mua: gom id rồi tra 1 lần (không N+1), badge có cache 60s.
+    const buyerIdList = [...new Set(reviews.map(r => String(r.buyer_id || '')).filter(Boolean))];
+    const buyerRows = buyerIdList.length
+        ? await db.getWebUsersByIds(buyerIdList).catch(() => [])
+        : [];
+    const buyerBadges = new Map();
+    await Promise.all(buyerRows.map(async buyer => {
+        buyerBadges.set(String(buyer.id), await badges.badgeFor(buyer).catch(() => null));
+    }));
     const reviewsOut = await Promise.all(reviews.map(async review =>
         publicReview({
             ...review,
             buyer_name: await displayName(review.buyer_id),
             buyer_is_admin: await isAdminUserKey(review.buyer_id),
+            buyer_badge: buyerBadges.get(String(review.buyer_id)) || null,
         })));
     res.json({
         shop: shopSummary(row, products),
@@ -1398,4 +1413,5 @@ module.exports = {
     parsePrice,
     requireSeller,
     safeBackgroundUrl,
+    publicReview,
 };

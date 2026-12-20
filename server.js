@@ -1561,6 +1561,7 @@ function buildRegPanel(ownerId) {
             '',
             '**Mua nhanh ASYNCTAS**',
             `• UGPhone (Meows) — ${prices.UG} xu`,
+            `• UGPhone 2 (Meows) — ${prices.UG2} xu`,
             `• VSPhone (AutoBuy) — ${prices.VSA || 150} xu`,
             '',
             '💰 Chỉ trừ xu khi tạo thành công.',
@@ -1587,6 +1588,7 @@ function buildRegPanel(ownerId) {
         regButton(`reg:vmos:${ownerId}`, `VMOS CTVM · ${prices.VM} xu`, ButtonStyle.Success, 'REG_EMOJI_VMOS', '🌐', false),
         regButton(`reg:vmos-auto:${ownerId}`, `VMOS AutoBuy · ${prices.VM} xu`, ButtonStyle.Success, 'REG_EMOJI_VMOS', '🌐', false),
         regButton(`reg:meows-ug:${ownerId}`, `UGPhone · ${prices.UG} xu`, ButtonStyle.Primary, 'REG_EMOJI_UGPHONE', '🟢', false),
+        regButton(`reg:meows-ug2:${ownerId}`, `UGPhone 2 · ${prices.UG2} xu`, ButtonStyle.Primary, 'REG_EMOJI_UGPHONE', '🟢', false),
         regButton(`reg:vsphone:${ownerId}`, `VSPhone · ${prices.VSA || 150} xu`, ButtonStyle.Primary, 'REG_EMOJI_VSVIP', '💎', false)
     );
     const freeRow = new ActionRowBuilder().addComponents(
@@ -1792,6 +1794,7 @@ async function handleRegButton(interaction) {
         if (service === 'vmos') await regVmos(interaction, userId);
         else if (service === 'vmos-auto') await regAutobuyAccount(interaction, userId, 'vm');
         else if (service === 'meows-ug') await buyMeowsForUser(interaction, userId, 'UG');
+        else if (service === 'meows-ug2') await buyMeowsForUser(interaction, userId, 'UG2');
         else if (service === 'meows-vsvip') await buyMeowsForUser(interaction, userId, 'VSVIP');
         else if (service === 'meows-vs11h') await buyMeowsForUser(interaction, userId, 'VS11H');
         else if (service === 'vsphone') await regAutobuyAccount(interaction, userId, 'vs');
@@ -1800,7 +1803,8 @@ async function handleRegButton(interaction) {
         const regCost = service === 'vmos' ? prices.VM
             : service === 'vmos-auto' ? autobuy.providerCost('vm', prices)
                 : service === 'meows-ug' ? prices.UG
-                    : service === 'meows-vsvip' ? prices.VSVIP
+                    : service === 'meows-ug2' ? prices.UG2
+                        : service === 'meows-vsvip' ? prices.VSVIP
                         : service === 'meows-vs11h' ? prices.VS11H
                             : service === 'vsphone' ? autobuy.providerCost('vs', prices)
                                 : prices.VM;

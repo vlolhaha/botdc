@@ -25,7 +25,7 @@ const state = {
   shopResumeChecked: false,
   chat: { contacts: [], with: null, withAdmin: false, messages: [], poll: null, unread: 0, open: false },
   adminReviews: [],
-  deviceCosts: { VM: 60, VSVIP: 150, VS11H: 400, UG: 490 },
+  deviceCosts: { VM: 60, VSVIP: 150, VS11H: 400, UG: 490, UG2: 300 },
   googleReward: 2000,
 };
 
@@ -2270,7 +2270,7 @@ function renderShopReviews(d, shop, sellerId) {
       <div class="review-card${appealed ? ' appealed' : ''}">
         <div class="review-head">
           ${renderStars(r.stars, appealed)}
-          <b>${esc(r.buyer || t('profile.member'))}${r.buyerIsAdmin ? adminCrown() : ''}</b>
+          <b>${esc(r.buyer || t('profile.member'))}${r.buyerIsAdmin ? adminCrown() : ''}${userBadgeHtml({ badge: r.buyerBadge })}</b>
           <span class="pill${appealed ? ' appealed-pill' : ''}">${esc(appealed ? t('userShop.appealed') : statusLabel(r.status))}</span>
         </div>
         <p>${esc(r.content)}</p>
@@ -2797,7 +2797,7 @@ function sellerOrderCard(o) {
     <div class="order-card-body">
       <div class="order-info-row">
         <div class="order-info-item"><span class="info-label">${esc(t('seller.productName'))}</span><span class="info-value">${esc(o.itemName)}</span></div>
-        <div class="order-info-item"><span class="info-label">${esc(t('seller.buyer'))}</span><span class="info-value">${esc(o.buyer || '')}</span></div>
+        <div class="order-info-item"><span class="info-label">${esc(t('seller.buyer'))}</span><span class="info-value">${esc(o.buyer || '')}${userBadgeHtml({ badge: o.buyerBadge })}</span></div>
         <div class="order-info-item"><span class="info-label">${esc(t('seller.qty'))}</span><span class="info-value">${num(o.quantity || 1)}</span></div>
         <div class="order-info-item"><span class="info-label">${esc(t('seller.sellerReceived'))}</span><span class="info-value price-highlight">${num(o.sellerAmount || o.total)} ${esc(t('topbar.coinShort'))}</span></div>
         <div class="order-info-item"><span class="info-label">${esc(t('seller.gross'))}</span><span class="info-value">${num(o.total)} ${esc(t('topbar.coinShort'))}</span></div>
@@ -3418,7 +3418,7 @@ $$('[data-reg]').forEach(btn => btn.addEventListener('click', async () => {
   finally { btn.disabled = false; }
 }));
 
-const MEOWS_LABELS = { UG: 'UGPhone', VS: 'VSPhone' };
+const MEOWS_LABELS = { UG: 'UGPhone', UG2: 'UGPhone 2', VS: 'VSPhone' };
 
 $$('[data-meows]').forEach(btn => btn.addEventListener('click', async () => {
   const provider = btn.dataset.meows;
@@ -4109,7 +4109,7 @@ function adminWithdrawRow(r) {
       : r.createdAt;
   return `
     <div class="mini-row">
-      <span><b>${esc(r.username || r.userId || '')}</b> · ${esc(r.email || '')}<br />
+      <span><b>${esc(r.username || r.userId || '')}</b>${userBadgeHtml({ badge: r.badge })} · ${esc(r.email || '')}<br />
         <small class="muted">${Number(r.amountVnd || 0).toLocaleString('vi-VN')}đ · ${num(r.coins)} coin · ${esc(String(at || '').slice(0, 16).replace('T', ' '))}</small></span>
       <span><span class="pill">${esc(t(`withdraw.status.${r.status || 'pending'}`))}</span>
       ${done ? '' : `
@@ -4576,7 +4576,7 @@ async function loadDonate() {
       const mine = String(r.userId) === String(state.user && state.user.id);
       return `
         <div class="mini-row">
-          <span><b>${esc(r.username || r.userId)}</b> · ${num(r.donated)}/${num(r.amount)} coin
+          <span><b>${esc(r.username || r.userId)}</b>${userBadgeHtml({ badge: r.badge })} · ${num(r.donated)}/${num(r.amount)} coin
             ${r.message ? `<br /><small class="muted">${esc(r.message)}</small>` : ''}</span>
           <span>${mine
             ? `<button class="btn btn-danger btn-sm" data-donate-cancel="${esc(r.id)}">${esc(t('donate.cancel'))}</button>`
@@ -5393,6 +5393,7 @@ async function loadAdminEconomy() {
     $('#admin-cost-vsvip').value = c.deviceCosts.VSVIP;
     $('#admin-cost-vs11h').value = c.deviceCosts.VS11H;
     $('#admin-cost-ug').value = c.deviceCosts.UG;
+    if ($('#admin-cost-ug2')) $('#admin-cost-ug2').value = c.deviceCosts.UG2;
     $('#admin-cost-buycloud').value = c.deviceCosts.BUYCLOUD;
     $('#admin-cost-bypass').value = c.deviceCosts.BYPASS;
     $('#admin-withdraw-rate').value = c.withdrawRate;
@@ -5431,6 +5432,7 @@ function readEconomyForm() {
       VSVIP: Math.max(1, Number($('#admin-cost-vsvip').value) || 150),
       VS11H: Math.max(1, Number($('#admin-cost-vs11h').value) || 400),
       UG: Math.max(1, Number($('#admin-cost-ug').value) || 490),
+      UG2: Math.max(1, Number($('#admin-cost-ug2')?.value) || 300),
       BUYCLOUD: Math.max(1, Number($('#admin-cost-buycloud').value) || 10),
       BYPASS: Math.max(1, Number($('#admin-cost-bypass').value) || 10),
     },
@@ -7175,28 +7177,4 @@ checkAdblock();
 setInterval(checkAdblock, 5000);
 checkAccountLock();
 
-// ==================== INIT ====================
-(async function init() {
-  // enterApp() always switches to the dashboard and rewrites the hash, so the
-  // deep link has to be captured before the /api/me round-trip.
-  const initialView = location.hash.replace('#', '');
-  renderIcons(document);
-  renderProviderLogos(document);
-  updateLanguageChrome();
-  updateSellerLinesCount();
-  try {
-    const [data] = await Promise.all([api('/api/me'), loadPublicBackground()]);
-    const user = data.user || data;
-    if (user) {
-      await enterApp(user);
-      checkAppVersion();
-      checkServerNotification();
-      if (VIEW_TITLE_KEYS[initialView] && initialView !== 'dashboard') switchView(initialView);
-    } else showAuth();
-  } catch (e) { showAuth(); }
-})();
-
-window.addEventListener('hashchange', () => {
-  const hash = location.hash.replace('#', '');
-  if (VIEW_TITLE_KEYS[hash] && state.user) switchView(hash);
-});
+// ==============

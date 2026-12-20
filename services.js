@@ -78,13 +78,19 @@ const DEVICE_COSTS = { VM: 60, VSVIP: 150, VS11H: 400, UMO: 150, UG: 490 };
 // Dịch vụ mua nhanh qua Meows — cookie được admin lưu trong bảng kv.
 // VSVIP = VSPhone Trial 8h, VS11H = VSPhone Trial 11h, UMO = UmoCloud Trial.
 const MEOWS_COOKIE_KEY = 'meows_cookie';
-const MEOWS_COSTS = { UG: 490, VSVIP: 150, VS11H: 400, UMO: 150 };
-const MEOWS_NAMES = { UG: 'UGPhone', VSVIP: 'VSPhone 6h', VS11H: 'VSPhone 8-11h', UMO: 'UmoCloud' };
+const MEOWS_COSTS = { UG: 490, UG2: 300, VSVIP: 150, VS11H: 400, UMO: 150 };
+const MEOWS_NAMES = { UG: 'UGPhone', UG2: 'UGPhone 2', VSVIP: 'VSPhone 6h', VS11H: 'VSPhone 8-11h', UMO: 'UmoCloud' };
 const MEOWS_BUY_CONFIG = {
     UG: {
         url: 'https://meows.vn/api/ugphone/redeem/buy',
         referer: 'https://meows.vn/client/ugphone-trial',
         body: {},
+    },
+    // Gói UGPhone thứ 2: cùng endpoint, chỉ khác provider trong body.
+    UG2: {
+        url: 'https://meows.vn/api/ugphone/redeem/buy',
+        referer: 'https://meows.vn/client/ugphone-trial',
+        body: { provider: 'ugphone_2' },
     },
     VSVIP: {
         url: 'https://meows.vn/api/vsphone/fast-buy',
@@ -875,7 +881,7 @@ function meowsApiError(response, data, raw) {
  * UmoCloud chạy nền: trả kind 'umocloud-task' kèm taskId để caller theo dõi,
  * hoặc chờ xong khi truyền waitMs (dùng cho bot Discord).
  */
-async function buyMeows(provider, { waitMs = 0 } = {}) {
+async function buyMeows(provider, { waitMs = 0, request = requestWithFallback } = {}) {
     const key = String(provider || '').toUpperCase();
     const config = MEOWS_BUY_CONFIG[key];
     if (!config) throw new Error('Provider không hợp lệ.');
@@ -883,7 +889,7 @@ async function buyMeows(provider, { waitMs = 0 } = {}) {
     const cookie = await getMeowsCookie();
     if (!cookie) throw new Error('Admin chưa lưu cookie dịch vụ nhanh (Quản trị → Cookie).');
 
-    const result = await requestWithFallback(config.url, {
+    const result = await request(config.url, {
         method: 'POST',
         headers: {
             'Content-Type': 'application/json',
@@ -983,7 +989,8 @@ async function buyMeows(provider, { waitMs = 0 } = {}) {
     }
 
     // UGPhone trả Local Storage trong "Nội dung chính" — tách riêng, không đổ cả raw JSON.
-    if (key === 'UG') {
+    // UG2 là gói UGPhone thứ 2 nên parse y hệt.
+    if (key === 'UG' || key === 'UG2') {
         const { payload, ug } = parseUgPurchase(data, raw);
         // Dù API đổi format vẫn trả kind=ugphone + script để FE luôn có nút Copy.
         const copyText = ug.copyText;
@@ -2766,6 +2773,7 @@ module.exports = {
     MEOWS_COOKIE_KEY,
     MEOWS_COSTS,
     MEOWS_NAMES,
+    MEOWS_BUY_CONFIG,
     HANAMI_WEB_STATUS_URL,
     HANAMI_WEB_STATUS_SOURCE,
     HANAMI_WEB_COOKIE_KEY,

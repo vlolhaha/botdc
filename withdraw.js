@@ -82,7 +82,7 @@ async function saveRequests(rows) {
     return rows;
 }
 
-/** Mệnh giá đang bật: số nguyên >= 50.000đ, bỏ trùng, tăng dần. */
+/** Mệnh giá đang bật: số nguyên >= 20.000đ (MIN_VND), bỏ trùng, tăng dần. */
 async function getDenominations() {
     const raw = parseArray(await db.getKv(DENOMINATIONS_KEY));
     const list = raw.map(Number).filter(v => Number.isFinite(v) && v >= MIN_VND);

@@ -7253,4 +7253,19 @@ checkAdblock();
 setInterval(checkAdblock, 5000);
 checkAccountLock();
 
+// Khôi phục phiên khi tải trang: OAuth redirect, F5, mở link trực tiếp.
+// Trước đây thiếu block này nên sau khi Discord phê duyệt xong vẫn đứng ở màn hình login.
+(async function bootSession() {
+  const initialView = location.hash.replace('#', '');
+  try {
+    const data = await api('/api/me');
+    const user = data && (data.user || data);
+    if (!user || !user.id) { showAuth(); return; }
+    await enterApp(user);
+    if (initialView && initialView !== 'dashboard' && VIEW_TITLE_KEYS[initialView]) switchView(initialView);
+  } catch (e) {
+    showAuth();
+  }
+})();
+
 // ==============

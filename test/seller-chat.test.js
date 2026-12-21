@@ -138,6 +138,7 @@ test('contacts: luôn có admin env (ADMIN_DISCORD_ID), không có admin /op', a
     assert.equal(ids.includes(String(opAdmin.id)), false, 'không hiện admin cấp bằng /op');
     const admin = res.data.contacts.find(c => String(c.userId) === String(envAdmin.id));
     assert.equal(admin.isAdmin, true);
+    assert.equal(admin.badge && admin.badge.type, 'admin', 'chat contact phải có badge admin');
 });
 
 test('messages search: tìm user bất kỳ để bắt đầu chat', async () => {
@@ -148,4 +149,7 @@ test('messages search: tìm user bất kỳ để bắt đầu chat', async () =
     assert.equal(res.status, 200);
     const ids = (res.data.users || []).map(u => String(u.userId));
     assert.ok(ids.includes(String(target.id)), `phải tìm thấy target, nhận: ${ids.join(',')}`);
+    const found = res.data.users.find(u => String(u.userId) === String(target.id));
+    assert.equal('badge' in found, true, 'kết quả tìm kiếm phải kèm badge để mở chat là có nền');
+    assert.equal(found.badge, null, 'user chưa nạp thì badge null');
 });

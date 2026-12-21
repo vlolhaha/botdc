@@ -1089,7 +1089,14 @@ $('#forgot-verify')?.addEventListener('click', async () => {
     $('#discord-login-btn')?.classList.toggle('hidden', !options.discord);
   } catch (e) { /* route chưa sẵn: giữ ẩn */ }
   if (new URLSearchParams(location.search).get('discord') === 'error') {
-    toast(t('auth.discordError'), 'error');
+    // Toast dễ trôi mất: hiện thêm banner ngay trong form đăng nhập kèm gợi ý thử lại.
+    const message = `${t('auth.discordError')} ${t('auth.discordRetryHint')}`;
+    toast(message, 'error');
+    const box = $('#discord-auth-error');
+    if (box) {
+      setText(box, message);
+      box.classList.remove('hidden');
+    }
   }
 })();
 
@@ -5592,6 +5599,46 @@ $('#admin-seller-limit-save')?.addEventListener('click', async () => {
   }
 });
 
+async function loadAdminComplaints() {
+  const root = $('#admin-complaints');
+  if (!root) return;
+  root.innerHTML = `<div class="empty">${esc(t('common.loading'))}</div>`;
+  try {
+    const data = await api('/api/admin/complaints');
+    renderAdminComplaints(data.complaints || []);
+  } catch (err) {
+    root.innerHTML = `<div class="empty">${esc(err.message)}</div>`;
+  }
+}
+
+/** Danh sách khiếu nại: huy hiệu cạnh tên người mua/người bán + nút duyệt/từ chối. */
+function renderAdminComplaints(rows) {
+  const root = $('#admin-complaints');
+  if (!root) return;
+  if (!rows.length) { root.innerHTML = `<div class="empty">${esc(t('admin.noPending'))}</div>`; return; }
+  root.innerHTML = rows.map(c => `
+    <div class="mini-row">
+      <span>${icon('warning', 14)} <b>${esc(c.buyerName || c.buyerId)}</b>${userBadgeHtml({ badge: c.buyerBadge })}
+        <small class="muted">→ ${esc(t('admin.complaintSeller'))}: ${esc(c.sellerName || c.sellerId)}</small>${userBadgeHtml({ badge: c.sellerBadge })}
+        <span class="pill">${esc(statusLabel(c.status))}</span><br />
+        <small class="muted">${esc(c.reason || '')}</small></span>
+      <span>
+        <button type="button" class="btn btn-soft btn-sm" data-admin-complaint="${esc(c.id)}" data-approve="1">${icon('check', 13)}</button>
+        <button type="button" class="btn btn-danger btn-sm" data-admin-complaint="${esc(c.id)}" data-approve="0">${icon('close', 13)}</button>
+      </span>
+    </div>`).join('');
+  $$('[data-admin-complaint]', root).forEach(btn => btn.addEventListener('click', async () => {
+    btn.disabled = true;
+    try {
+      await api(`/api/admin/complaints/${encodeURIComponent(btn.dataset.adminComplaint)}/decision`, {
+        method: 'POST', body: JSON.stringify({ approve: btn.dataset.approve === '1' }),
+      });
+      toast(t('admin.complaintHandled'));
+      loadAdminMarket();
+    } catch (err) { btn.disabled = false; toast(err.message, 'error'); }
+  }));
+}
+
 async function loadAdminMarket() {
   const perms = managerPermissions();
   const full = isAdmin();
@@ -5662,7 +5709,7 @@ async function loadAdminMarket() {
         loadAdminMarket();
       } catch (err) { toast(err.message, 'error'); }
     }));
-    $('#admin-complaints').innerHTML = `<div class="empty">${esc(t('admin.noPending'))}</div>`;
+    await loadAdminComplaints();
   }
 
   if (canTopup) loadAdminTopupOrders();
@@ -6645,6 +6692,8 @@ async function loadChatContacts(silent = false) {
     lastChatUnread = count;
     setUnreadCount(count);
     renderChatContacts();
+    // Poll 10s: hạng của người đang chat đổi thì nền khung chat đổi theo.
+    syncChatWith();
   } catch (err) { if (!silent) toast(err.message, 'error'); }
 }
 
@@ -6657,7 +6706,7 @@ function renderChatContacts() {
   const known = new Set(state.chat.contacts.map(c => String(c.userId)));
   const found = chatSearchResults
     .filter(u => !known.has(String(u.userId)))
-    .map(u => ({ userId: String(u.userId), display: u.username || u.userId, lastMessage: t('chat.startNew'), unread: 0 }));
+    .map(u => ({ userId: String(u.userId), display: u.username || u.userId, lastMessage: t('chat.startNew'), unread: 0, badge: u.badge || null }));
   const list = [...contacts, ...found];
   if (!list.length) { root.innerHTML = `<div class="empty">${esc(t('chat.noContacts'))}</div>`; return; }
   root.innerHTML = list.map(c => `
@@ -6691,19 +6740,44 @@ function applyChatBadge(badge) {
   }
 }
 
+function updateChatWithLabel() {
+  const label = $('#chat-with-label');
+  if (!label) return;
+  label.innerHTML = `${esc(state.chat.display)}${state.chat.withAdmin ? adminCrown() : ''}${userBadgeHtml({ badge: state.chat.withBadge })}`;
+}
+
+/**
+ * Đồng bộ badge của người đang chat từ danh bạ/kết quả tìm mới nhất.
+ * Trả về true khi badge đổi (đã cập nhật nhãn + nền chat).
+ */
+function syncChatWith(rerender = true) {
+  if (!state.chat.with) return false;
+  const src = state.chat.contacts.find(c => String(c.userId) === String(state.chat.with))
+    || chatSearchResults.find(u => String(u.userId) === String(state.chat.with));
+  if (!src) return false;
+  const next = src.badge || null;
+  const changed = JSON.stringify(next) !== JSON.stringify(state.chat.withBadge || null)
+    || !!src.isAdmin !== !!state.chat.withAdmin;
+  state.chat.withBadge = next;
+  state.chat.withAdmin = !!src.isAdmin;
+  if (!changed) return false;
+  updateChatWithLabel();
+  applyChatBadge(next);
+  if (rerender && state.chat.messages.length) renderChatMessages();
+  return true;
+}
+
 function openChatWith(userId, display) {
   if (!userId) { toast(t('chat.noContacts'), 'error'); return; }
   state.chat.with = userId;
   state.chat.display = display || userId;
   const contact = state.chat.contacts.find(c => String(c.userId) === String(userId));
   state.chat.withAdmin = !!(contact && contact.isAdmin);
-  const badge = (contact && contact.badge)
+  state.chat.withBadge = (contact && contact.badge)
     || ((chatSearchResults.find(u => String(u.userId) === String(userId)) || {}).badge)
     || null;
-  state.chat.withBadge = badge;
-  const label = $('#chat-with-label');
-  if (label) label.innerHTML = `${esc(state.chat.display)}${state.chat.withAdmin ? adminCrown() : ''}${userBadgeHtml({ badge })}`;
-  applyChatBadge(badge);
+  updateChatWithLabel();
+  applyChatBadge(state.chat.withBadge);
   $('#chat-contacts-view').classList.add('hidden');
   $('#chat-conversation-view').classList.remove('hidden');
   openChatPanel();
@@ -6720,6 +6794,8 @@ async function loadChatMessages(silent = false) {
       !isOwnMessage(m) && !state.chat.messages.some(old => String(old.id) === String(m.id)));
     if (silent && incoming.length) playNotificationSound();
     state.chat.messages = data.messages || [];
+    // Cập nhật badge mới nhất trước khi vẽ lại bubble (không tự render lần 2).
+    syncChatWith(false);
     renderChatMessages();
     root.scrollTop = root.scrollHeight;
   } catch (err) { if (!silent) { root.innerHTML = `<div class="empty">${esc(err.message)}</div>`; toast(err.message, 'error'); } }

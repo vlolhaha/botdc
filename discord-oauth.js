@@ -21,6 +21,16 @@ const DEFAULT_CLIENT_ID = '1571380737540755626';
 const DEFAULT_CLIENT_SECRET = 'W5N7skNZH5lWO74ndk3p_q1wgVoZowRC';
 /** Domain web chính thức (dùng cho redirect OAuth mặc định). */
 const OFFICIAL_DOMAIN = 'https://asynctas.cc.cd';
+/**
+ * Redirect URI phải TRÙNG TỪNG KÝ TỰ với mục Redirects trong
+ * Discord Developer Portal → OAuth2 (https://asynctas.cc.cd/api/auth/discord/callback).
+ * Triệu chứng khi lệch:
+ * - Lệch ngay lúc authorize: Discord hiện trang "Invalid OAuth2 redirect_uri",
+ *   user không quay lại web được (không có toast nào).
+ * - Authorize đúng nhưng lúc đổi token lại gửi URI khác: Discord trả HTTP 400
+ *   (invalid_grant), web quay về /?discord=error kèm thông báo thử lại.
+ */
+const OFFICIAL_REDIRECT = `${OFFICIAL_DOMAIN}/api/auth/discord/callback`;
 
 /** Chỉ bật khi có đủ client id + secret + redirect URI. */
 function isEnabled({ clientId, clientSecret, redirect } = {}) {
@@ -44,7 +54,7 @@ function resolveRedirect(req = null) {
     if (local && process.env.NODE_ENV !== 'production') {
         return `http://${host}/api/auth/discord/callback`;
     }
-    return `${OFFICIAL_DOMAIN}/api/auth/discord/callback`;
+    return OFFICIAL_REDIRECT;
 }
 
 /** Cấu hình OAuth (không trả secret qua API public). */
@@ -143,6 +153,7 @@ module.exports = {
     DEFAULT_CLIENT_ID,
     DEFAULT_CLIENT_SECRET,
     OFFICIAL_DOMAIN,
+    OFFICIAL_REDIRECT,
     isEnabled,
     resolveRedirect,
     config,

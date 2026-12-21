@@ -27,6 +27,7 @@ test('mặc định: dùng client id/secret của chủ dự án + domain chính
     assert.equal(cfg.clientId, oauth.DEFAULT_CLIENT_ID);
     assert.equal(cfg.clientSecret, oauth.DEFAULT_CLIENT_SECRET);
     assert.equal(cfg.redirect, 'https://asynctas.cc.cd/api/auth/discord/callback');
+    assert.equal(cfg.redirect, oauth.OFFICIAL_REDIRECT);
     assert.equal(cfg.enabled, true);
 });
 
@@ -34,13 +35,39 @@ test('redirect: env ưu tiên, localhost dev dựng từ host hiện tại', () 
     clearEnv();
     const req = { get: () => 'localhost:3000' };
     assert.equal(oauth.resolveRedirect(req), 'http://localhost:3000/api/auth/discord/callback');
-    assert.equal(oauth.resolveRedirect(), 'https://asynctas.cc.cd/api/auth/discord/callback');
+    assert.equal(oauth.resolveRedirect(), oauth.OFFICIAL_REDIRECT);
+    assert.equal(oauth.OFFICIAL_REDIRECT, 'https://asynctas.cc.cd/api/auth/discord/callback');
     process.env.DISCORD_OAUTH_REDIRECT = 'https://x.test/cb';
     try {
         assert.equal(oauth.resolveRedirect(req), 'https://x.test/cb');
     } finally {
         delete process.env.DISCORD_OAUTH_REDIRECT;
     }
+});
+
+test('authorize + đổi token dùng CÙNG redirect_uri (khớp Developer Portal)', async () => {
+    clearEnv();
+    const req = { get: () => 'asynctas.cc.cd' };
+    const authorize = new URL(oauth.authorizeUrl('state-abc', req));
+    assert.equal(authorize.searchParams.get('redirect_uri'), oauth.OFFICIAL_REDIRECT);
+
+    // Host lạ (không phải localhost) vẫn dùng domain chính thức để khớp Portal.
+    const other = { get: () => 'preview.example.net' };
+    assert.equal(new URL(oauth.authorizeUrl('state-abc', other)).searchParams.get('redirect_uri'), oauth.OFFICIAL_REDIRECT);
+
+    const originalFetch = global.fetch;
+    let sent = null;
+    global.fetch = async (url, opts) => {
+        sent = new URLSearchParams(String(opts.body));
+        return { ok: true, json: async () => ({ access_token: 'token-test' }) };
+    };
+    try {
+        assert.equal(await oauth.exchangeCode('code-test', req), 'token-test');
+    } finally {
+        global.fetch = originalFetch;
+    }
+    assert.equal(sent.get('redirect_uri'), oauth.OFFICIAL_REDIRECT);
+    assert.equal(sent.get('code'), 'code-test');
 });
 
 test('isEnabled: thiếu client id hoặc secret thì tắt (UI ẩn nút)', () => {

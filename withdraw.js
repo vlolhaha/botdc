@@ -23,7 +23,7 @@ const REQUESTS_KEY = 'withdraw_requests';
 const DENOMINATIONS_KEY = 'withdraw_denominations';
 const MAX_SLOTS_KEY = 'withdraw_max_slots';
 const MIN_VND = 20000;
-const DEFAULT_DENOMINATIONS = [50000];
+const DEFAULT_DENOMINATIONS = [20000];
 const DEFAULT_MAX_SLOTS = 10;
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
@@ -96,7 +96,7 @@ async function setDenominations(values) {
         .filter(v => Number.isFinite(v) && v >= MIN_VND)
         .map(v => Math.floor(v));
     const unique = [...new Set(list)].sort((a, b) => a - b).slice(0, 50);
-    if (!unique.length) throw new Error(`Cần ít nhất 1 mệnh giá >= ${MIN_VND}.`);
+    if (!unique.length) throw new Error(`Cần ít nhất 1 mệnh giá >= ${MIN_VND.toLocaleString('vi-VN')}đ.`);
     await db.setKv(DENOMINATIONS_KEY, JSON.stringify(unique));
     return unique;
 }

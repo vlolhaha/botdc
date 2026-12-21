@@ -522,13 +522,14 @@ router.get('/api/messages/search', requireAuth, ah(async (req, res) => {
     if (q.length < 2) return res.json({ users: [] });
     const rows = await db.searchWebUsers(q, 10);
     const me = String(req.webUser.id);
-    res.json({
-        users: (rows || []).filter(u => String(u.id) !== me).map(u => ({
-            userId: String(u.id),
-            username: u.username,
-            discordId: u.discord_id || null,
-        })),
-    });
+    // Kèm badge (metadata) để mở chat từ tìm kiếm là có ngay nền huy hiệu.
+    const users = await Promise.all((rows || []).filter(u => String(u.id) !== me).map(async u => ({
+        userId: String(u.id),
+        username: u.username,
+        discordId: u.discord_id || null,
+        badge: await badges.badgeFor(u).catch(() => null),
+    })));
+    res.json({ users });
 }));
 
 router.get('/api/messages', requireAuth, ah(async (req, res) => {
@@ -1330,6 +1331,51 @@ router.post('/api/admin/reviews/:id/decision', appealAdmin, ah(async (req, res) 
         return res.status(404).json({ error: e.message });
     }
     res.json({ ok: true });
+}));
+
+/**
+ * Danh sách khiếu nại đang mở (pending/appealed) cho admin/appeal manager.
+ * Kèm huy hiệu người mua/người bán - chỉ metadata, không kèm số tiền.
+ */
+router.get('/api/admin/complaints', appealAdmin, ah(async (req, res) => {
+    const [pending, appealed] = await Promise.all([
+        safe(() => db.listComplaints({ status: 'pending' }), []),
+        safe(() => db.listComplaints({ status: 'appealed' }), []),
+    ]);
+    const rows = [...pending, ...appealed]
+        .sort((a, b) => String(b.created_at).localeCompare(String(a.created_at)))
+        .slice(0, 100);
+    // Gom user 1 lần; badge có cache 60s nên không N+1 theo từng khiếu nại.
+    const ids = [...new Set(rows
+        .flatMap(c => [String(c.buyer_id || ''), String(c.seller_id || '')])
+        .filter(Boolean))];
+    const users = ids.length ? await safe(() => db.getWebUsersByIds(ids), []) : [];
+    const byId = new Map((users || []).map(u => [String(u.id), u]));
+    const badgeMap = new Map();
+    await Promise.all([...byId.values()].map(async u => {
+        badgeMap.set(String(u.id), await badges.badgeFor(u).catch(() => null));
+    }));
+    const nameOf = id => {
+        const u = byId.get(String(id));
+        return (u && (u.username || u.discord_id)) || String(id || '').slice(0, 8);
+    };
+    res.json({
+        complaints: rows.map(c => ({
+            id: c.id,
+            orderId: c.order_id,
+            shopId: c.shop_id,
+            buyerId: String(c.buyer_id || ''),
+            buyerName: nameOf(c.buyer_id),
+            buyerBadge: badgeMap.get(String(c.buyer_id)) || null,
+            sellerId: String(c.seller_id || ''),
+            sellerName: nameOf(c.seller_id),
+            sellerBadge: badgeMap.get(String(c.seller_id)) || null,
+            reason: c.reason || '',
+            note: c.note || '',
+            status: c.status || 'pending',
+            createdAt: c.created_at || '',
+        })),
+    });
 }));
 
 router.post('/api/admin/complaints/:id/decision', appealAdmin, ah(async (req, res) => {

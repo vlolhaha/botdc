@@ -135,12 +135,14 @@ test('admin xác nhận paid: không hoàn coin, không xử lý lại được'
 
 // ==================== MỆNH GIÁ ====================
 
-test('mệnh giá: lưu danh sách hợp lệ, lọc < 50.000đ và bỏ trùng', async () => {
+test('mệnh giá: mặc định 20.000đ, lọc < 20.000đ và bỏ trùng', async () => {
+    await db.setKv(withdraw.DENOMINATIONS_KEY, '');
+    assert.deepEqual(await withdraw.getDenominations(), [20000]);
     await resetWithdraw();
-    const saved = await withdraw.setDenominations([100000, 50000, 50000, 10000]);
-    assert.deepEqual(saved, [50000, 100000]);
-    assert.deepEqual(await withdraw.getDenominations(), [50000, 100000]);
-    await assert.rejects(() => withdraw.setDenominations([10000, 15000]), /ít nhất 1 mệnh giá/);
+    const saved = await withdraw.setDenominations([100000, 50000, 20000, 10000]);
+    assert.deepEqual(saved, [20000, 50000, 100000]);
+    assert.deepEqual(await withdraw.getDenominations(), [20000, 50000, 100000]);
+    await assert.rejects(() => withdraw.setDenominations([10000, 15000]), /ít nhất 1 mệnh giá >= 20\.000đ/);
 });
 
 test('chặn admin rút tiền: cả admin env và admin /op', async () => {

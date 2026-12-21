@@ -35,6 +35,30 @@ test('safeColor: chỉ nhận mã màu hex hợp lệ', () => {
     assert.equal(badges.safeColor(null), '');
 });
 
+test('badgeClass: mọi loại/tier trong allowlist đều map đúng tiền tố', () => {
+    for (const type of badges.TYPES) {
+        assert.match(badges.badgeClass({ type }), new RegExp(`^user-badge-${type}`));
+    }
+    for (const tier of badges.TOPUP_TIERS) {
+        assert.equal(badges.badgeClass({ type: 'topup', tier }), `user-badge-topup user-badge-tier-${tier}`);
+    }
+});
+
+test('chatClasses: mọi class sinh ra đều có CSS thật trong styles.css', () => {
+    const css = fs.readFileSync(path.join(__dirname, '..', 'public', 'styles.css'), 'utf8');
+    const cases = [
+        ...badges.TYPES.map(type => ({ type })),
+        ...badges.TOPUP_TIERS.map(tier => ({ type: 'topup', tier })),
+    ];
+    for (const badge of cases) {
+        const classes = badges.chatClasses(badge);
+        assert.ok(classes.length > 0, `không có class cho ${JSON.stringify(badge)}`);
+        for (const cls of classes) {
+            assert.ok(css.includes(`.${cls}`), `thiếu CSS .${cls} cho ${JSON.stringify(badge)}`);
+        }
+    }
+});
+
 test('styles.css có nền chat cho từng loại + tôn trọng reduced-motion', () => {
     const css = fs.readFileSync(path.join(__dirname, '..', 'public', 'styles.css'), 'utf8');
     for (const cls of ['chat-bg-admin', 'chat-bg-topup', 'chat-bg-coin', 'chat-bg-link',

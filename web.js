@@ -1114,18 +1114,19 @@ async function uniqueWebUsername(base) {
 
 /** Có đủ env OAuth không - client dùng để ẩn/hiện nút. */
 router.get('/api/auth/options', ah(async (req, res) => {
-    res.json({ discord: discordOAuth.config().enabled });
+    res.json({ discord: discordOAuth.config(req).enabled });
 }));
 
 router.get('/api/auth/discord', ah(async (req, res) => {
-    const config = discordOAuth.config();
+    // Luôn truyền req: redirect_uri lúc authorize phải trùng lúc đổi token.
+    const config = discordOAuth.config(req);
     if (!config.enabled) return res.status(503).json({ error: 'Chưa cấu hình đăng nhập Discord.' });
     const state = await discordOAuth.createState();
-    res.redirect(discordOAuth.authorizeUrl(state));
+    res.redirect(discordOAuth.authorizeUrl(state, req));
 }));
 
 router.get('/api/auth/discord/callback', ah(async (req, res) => {
-    const config = discordOAuth.config();
+    const config = discordOAuth.config(req);
     if (!config.enabled) return res.status(503).json({ error: 'Chưa cấu hình đăng nhập Discord.' });
     const code = String(req.query.code || '');
     const state = String(req.query.state || '');
@@ -1133,7 +1134,7 @@ router.get('/api/auth/discord/callback', ah(async (req, res) => {
         return res.redirect('/?discord=error');
     }
     try {
-        const accessToken = await discordOAuth.exchangeCode(code);
+        const accessToken = await discordOAuth.exchangeCode(code, req);
         const profile = await discordOAuth.fetchUser(accessToken);
         let user = await db.getWebUserByDiscordId(profile.id);
         if (!user) {

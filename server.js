@@ -1275,7 +1275,7 @@ client.once('clientReady', async () => {
         new SlashCommandBuilder().setName('withdraw').setDescription('Rút coin lấy thẻ Garena (gửi qua email)')
             .addStringOption(o => o.setName('hanhdong').setDescription('Tạo yêu cầu hoặc xem lịch sử').setRequired(true)
                 .addChoices({ name: 'Tạo yêu cầu', value: 'tao' }, { name: 'Lịch sử', value: 'lichsu' }))
-            .addStringOption(o => o.setName('menhgia').setDescription('Mệnh giá VND (vd 50000)').setRequired(false))
+            .addStringOption(o => o.setName('menhgia').setDescription('Mệnh giá VND (vd 20000)').setRequired(false))
             .addStringOption(o => o.setName('email').setDescription('Email nhận thẻ').setRequired(false)),
         new SlashCommandBuilder().setName('donate').setDescription('Yêu cầu donate trong cộng đồng')
             .addStringOption(o => o.setName('hanhdong').setDescription('Tạo / xem / huỷ / donate').setRequired(true)

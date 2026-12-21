@@ -66,6 +66,7 @@
     </div>
 
     <a id="discord-login-btn" class="btn btn-soft btn-block hidden" href="/api/auth/discord"><span class="ico" data-icon="discord"></span><span data-i18n="auth.discordLogin">Đăng nhập bằng Discord</span></a>
+    <div id="discord-auth-error" class="result-box error hidden" role="alert"></div>
 
     <form id="register-form" class="auth-form hidden">
       <label><span data-i18n="auth.username">Tên đăng nhập</span><input id="reg-username" autocomplete="username" data-i18n-placeholder="auth.registerUsernamePlaceholder" placeholder="3-24 ký tự, có ít nhất 1 chữ" required /></label>
@@ -2263,7 +2264,7 @@ ERRORS: {"error":"..."} với HTTP 4xx/5xx</pre>
               <div class="card-head"><h3><span class="ico" data-icon="transfer"></span><span data-i18n="admin.withdrawSettings">Cấu hình rút tiền</span></h3></div>
               <label><span data-i18n="admin.withdrawSlots">Slot tối đa (số user đang xử lý, 0 = không giới hạn)</span><input id="admin-withdraw-slots" type="number" min="0" value="10" /></label>
               <button id="admin-withdraw-slots-save" class="btn btn-soft btn-sm"><span class="ico" data-icon="check"></span><span data-i18n="admin.save">Lưu</span></button>
-              <label><span data-i18n="admin.withdrawDenomAdd">Thêm mệnh giá (VND)</span><input id="admin-withdraw-denom-input" type="number" min="20000" step="10000" placeholder="50000" /></label>
+              <label><span data-i18n="admin.withdrawDenomAdd">Thêm mệnh giá (VND)</span><input id="admin-withdraw-denom-input" type="number" min="20000" step="10000" placeholder="20000" /></label>
               <button id="admin-withdraw-denom-add" class="btn btn-soft btn-sm"><span class="ico" data-icon="plus"></span><span data-i18n="admin.withdrawDenomBtn">Thêm mệnh giá</span></button>
               <div class="card-subhead"><b data-i18n="admin.withdrawDenoms">Mệnh giá đang bật</b></div>
               <div id="admin-withdraw-denoms" class="mini-list"></div>

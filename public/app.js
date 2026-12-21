@@ -23,7 +23,7 @@ const state = {
   userShop: { q: '', filter: 'recommended', page: 1, detail: null, reviewIntent: null },
   shopPolling: false,
   shopResumeChecked: false,
-  chat: { contacts: [], with: null, withAdmin: false, messages: [], poll: null, unread: 0, open: false },
+  chat: { contacts: [], contactsLoaded: false, contactsLoad: null, with: null, withAdmin: false, messages: [], poll: null, unread: 0, open: false },
   adminReviews: [],
   deviceCosts: { VM: 60, VSVIP: 150, VS11H: 400, UG: 490, UG2: 300 },
   googleReward: 2000,
@@ -2223,11 +2223,12 @@ function renderUserShopDetail() {
           <span>${renderStars(shop.rating)} <small>${num(shop.rating)}</small></span>
           <span>${esc(t('userShop.reviewCount', { count: num(shop.reviewCount || (d.reviews || []).length) }))}</span>
           <span>${esc(t('userShop.sales', { count: num(shop.sales) }))}</span>
+          <span class="shop-seller">${icon('seller', 13)} ${esc(seller.display || seller.username || '')}${userBadgeHtml({ badge: seller.badge })}</span>
         </div>
       </div>
       <button class="btn btn-soft" id="shop-message-seller">${icon('chat', 16)}<span>${esc(t('userShop.messageSeller'))}</span></button>
     </div>`;
-  $('#shop-message-seller').addEventListener('click', () => openChatWith(sellerId, seller.display || seller.username || shop.name));
+  $('#shop-message-seller').addEventListener('click', () => openChatWith(sellerId, seller.display || seller.username || shop.name, seller.badge));
 
   const products = d.products || [];
   const productRoot = $('#user-shop-products');
@@ -2481,13 +2482,14 @@ function renderOrders() {
         </div>
         <div class="order-meta">
           <span>${icon('store', 13)} ${esc(o.shopName || '—')}</span>
+          ${o.sellerName ? `<span>${icon('seller', 13)} ${esc(o.sellerName)}${userBadgeHtml({ badge: o.sellerBadge })}</span>` : ''}
           <span class="pill">${esc(statusLabel(status))}</span>
           <span class="muted">${esc(o.createdAt ? new Date(o.createdAt).toLocaleString(getLanguage() === 'en' ? 'en-US' : 'vi-VN') : '—')}</span>
         </div>
         <div class="order-actions">
           ${/pending/i.test(status) ? `<button class="btn btn-soft btn-sm" data-order-action="complete" data-id="${esc(o.id)}">${icon('check', 14)}<span>${esc(t('orders.complete'))}</span></button>` : ''}
           ${/complete|pending/i.test(status) ? `<button class="btn btn-soft btn-sm" data-order-action="review" data-id="${esc(o.id)}">${icon('star', 14)}<span>${esc(t('orders.review'))}</span></button>` : ''}
-          ${o.sellerId ? `<button class="btn btn-ghost btn-sm" type="button" data-message-seller="${esc(o.sellerId)}" data-message-seller-name="${esc(o.shopName || '')}">${icon('chat', 14)}<span>${esc(t('userShop.messageSeller'))}</span></button>` : ''}
+          ${o.sellerId ? `<button class="btn btn-ghost btn-sm" type="button" data-message-seller="${esc(o.sellerId)}" data-message-seller-name="${esc(o.shopName || '')}" data-message-seller-order="${esc(o.id)}">${icon('chat', 14)}<span>${esc(t('userShop.messageSeller'))}</span></button>` : ''}
           <button class="btn btn-ghost btn-sm" data-order-action="view" data-id="${esc(o.id)}">${icon('eye', 14)}<span>${esc(t('orders.view'))}</span></button>
           ${/pending/i.test(status) ? `<button class="btn btn-soft btn-sm" data-order-action="complain" data-id="${esc(o.id)}">${icon('complaint', 14)}<span>${esc(t('orders.complain'))}</span></button>` : ''}
           ${/pending/i.test(status) && !o.viewed ? `<button class="btn btn-danger btn-sm" data-order-action="return" data-id="${esc(o.id)}">${icon('refund', 14)}<span>${esc(t('orders.return'))}</span></button>` : ''}
@@ -2496,8 +2498,10 @@ function renderOrders() {
       </div>`;
   }).join('');
   $$('[data-order-action]', root).forEach(btn => btn.addEventListener('click', () => handleOrderAction(btn.dataset.orderAction, btn.dataset.id)));
-  $$('[data-message-seller]', root).forEach(btn => btn.addEventListener('click', () =>
-    openChatWith(btn.dataset.messageSeller, btn.dataset.messageSellerName || t('userShop.messageSeller'))));
+  $$('[data-message-seller]', root).forEach(btn => btn.addEventListener('click', () => {
+    const order = state.orders.find(x => String(x.id) === String(btn.dataset.messageSellerOrder));
+    openChatWith(btn.dataset.messageSeller, btn.dataset.messageSellerName || t('userShop.messageSeller'), order && order.sellerBadge);
+  }));
 }
 
 async function handleOrderAction(action, id) {
@@ -2838,7 +2842,8 @@ function renderSellerOrdersPanel() {
   $$('[data-message-order]', root).forEach(btn => btn.addEventListener('click', () => {
     const buyerId = String(btn.dataset.chatUser || '');
     if (!buyerId) { toast(t('chat.noContacts'), 'error'); return; }
-    openChatWith(buyerId, btn.dataset.chatName || t('seller.buyer'));
+    const order = list.find(x => String(x.id) === String(btn.dataset.messageOrder));
+    openChatWith(buyerId, btn.dataset.chatName || t('seller.buyer'), order && order.buyerBadge);
   }));
 }
 
@@ -5552,7 +5557,7 @@ async function loadAdminTopupOrders() {
     const orders = data.orders || [];
     root.innerHTML = orders.length ? orders.map(o => `
       <div class="mini-row">
-        <span>${esc(o.telco || '')} ${num(o.amount / 1000)}k · ${esc(o.username || o.userKey || '')} <span class="pill">${esc(topupStatusLabel(o.status))}</span>${o.coins ? ` +${num(o.coins)}` : ''}</span>
+        <span>${esc(o.telco || '')} ${num(o.amount / 1000)}k · ${esc(o.username || o.userKey || '')}${userBadgeHtml({ badge: o.badge })} <span class="pill">${esc(topupStatusLabel(o.status))}</span>${o.coins ? ` +${num(o.coins)}` : ''}</span>
         ${o.status === 'success' ? '' : `<span class="form-row">
           <input type="number" min="1" style="width:96px" value="${Number(o.coins) || 0}" data-topup-coins="${esc(o.id)}" />
           <button class="btn btn-soft btn-sm" data-topup-credit="${esc(o.id)}">${icon('check', 13)}<span>${esc(t('admin.topupCredit'))}</span></button>
@@ -5665,7 +5670,7 @@ async function loadAdminMarket() {
       const sellers = data.sellers || [];
       sellersRoot.innerHTML = sellers.length ? sellers.map(s => `
         <div class="mini-row">
-          <span>${icon('seller', 14)} ${esc(s.display || s.username || s.userId || s.id)} <span class="pill">${esc(statusLabel(s.status))}</span></span>
+          <span>${icon('seller', 14)} ${esc(s.display || s.username || s.userId || s.id)}${userBadgeHtml({ badge: s.badge })} <span class="pill">${esc(statusLabel(s.status))}</span></span>
           <span>
           ${s.status === 'pending' ? `<button class="btn btn-soft btn-sm" data-approve-seller="${esc(s.id || s.userId || s.discordId)}">${icon('check', 13)}<span>${esc(t('admin.approve'))}</span></button>` : ''}
           ${s.status === 'pending' ? `<button class="btn btn-danger btn-sm" data-reject-seller="${esc(s.id || s.userId || s.discordId)}">${icon('close', 13)}<span>${esc(t('admin.reject'))}</span></button>` : ''}
@@ -5695,7 +5700,7 @@ async function loadAdminMarket() {
     const reviewsRoot = $('#admin-reviews');
     reviewsRoot.innerHTML = state.adminReviews.length ? state.adminReviews.map(r => `
       <div class="mini-row">
-        <span>${icon('star', 13)} ${esc(r.buyer || r.content || r.id)}${r.buyerIsAdmin ? adminCrown() : ''}</span>
+        <span>${icon('star', 13)} ${esc(r.buyer || r.content || r.id)}${r.buyerIsAdmin ? adminCrown() : ''}${userBadgeHtml({ badge: r.buyerBadge })}</span>
         <span><button class="btn btn-soft btn-sm" data-admin-review="${esc(r.id)}" data-approve="1">${icon('check', 13)}</button>
         <button class="btn btn-danger btn-sm" data-admin-review="${esc(r.id)}" data-approve="0">${icon('close', 13)}</button></span>
       </div>`).join('') : `<div class="empty">${esc(t('admin.noPending'))}</div>`;
@@ -6682,6 +6687,7 @@ async function loadChatContacts(silent = false) {
   try {
     const data = await api('/api/messages/contacts');
     state.chat.contacts = data.contacts || [];
+    state.chat.contactsLoaded = true;
     const sum = state.chat.contacts.reduce((n, c) => n + Number(c.unread || 0), 0);
     const count = state.chat.contacts.length ? sum : (state.user && state.user.unreadMessages) || 0;
     if (chatUnreadSeeded && count > lastChatUnread) {
@@ -6720,7 +6726,7 @@ function renderChatContacts() {
     </button>`).join('');
   $$('[data-chat-user]', root).forEach(btn => btn.addEventListener('click', () => {
     const c = list.find(x => x.userId === btn.dataset.chatUser);
-    openChatWith(c.userId, c.display || c.userId);
+    openChatWith(c.userId, c.display || c.userId, c.badge);
   }));
 }
 
@@ -6767,13 +6773,23 @@ function syncChatWith(rerender = true) {
   return true;
 }
 
-function openChatWith(userId, display) {
+async function openChatWith(userId, display, badge = null) {
   if (!userId) { toast(t('chat.noContacts'), 'error'); return; }
   state.chat.with = userId;
   state.chat.display = display || userId;
+  // Mở từ đơn hàng/shop ngay sau khi vào trang: danh bạ có thể chưa tải xong.
+  // Chờ 1 lần (dùng chung promise) để không mất huy hiệu; caller đã có badge
+  // thì vẫn ưu tiên badge đó vì danh bạ chỉ chứa người đã từng chat.
+  if (!state.chat.contactsLoaded) {
+    if (!state.chat.contactsLoad) {
+      state.chat.contactsLoad = loadChatContacts(true).finally(() => { state.chat.contactsLoad = null; });
+    }
+    await state.chat.contactsLoad;
+  }
   const contact = state.chat.contacts.find(c => String(c.userId) === String(userId));
   state.chat.withAdmin = !!(contact && contact.isAdmin);
-  state.chat.withBadge = (contact && contact.badge)
+  state.chat.withBadge = badge
+    || (contact && contact.badge)
     || ((chatSearchResults.find(u => String(u.userId) === String(userId)) || {}).badge)
     || null;
   updateChatWithLabel();

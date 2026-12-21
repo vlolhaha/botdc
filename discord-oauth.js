@@ -3,7 +3,8 @@
  *
  * Env: DISCORD_CLIENT_ID, DISCORD_CLIENT_SECRET, DISCORD_OAUTH_REDIRECT.
  * Thiếu env -> tính năng tắt (web ẩn nút, không lỗi).
- * State lưu KV 10 phút, dùng 1 lần để chống CSRF.
+ * State lưu KV 10 phút, dùng 1 lần để chống CSRF; web.js còn gắn state với
+ * trình duyệt bằng cookie HttpOnly `oauth_state` để chặn login CSRF.
  * Không log secret/code/token.
  */
 const crypto = require('crypto');

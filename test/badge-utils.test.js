@@ -59,6 +59,15 @@ test('chatClasses: mọi class sinh ra đều có CSS thật trong styles.css', 
     }
 });
 
+test('badgeClass: class tier topup sinh ra đều có CSS thật trong styles.css', () => {
+    const css = fs.readFileSync(path.join(__dirname, '..', 'public', 'styles.css'), 'utf8');
+    for (const tier of badges.TOPUP_TIERS) {
+        const cls = badges.badgeClass({ type: 'topup', tier }).split(' ').find(c => c.startsWith('user-badge-tier-'));
+        assert.equal(cls, `user-badge-tier-${tier}`);
+        assert.ok(css.includes(`.${cls}`), `thiếu CSS .${cls}`);
+    }
+});
+
 test('styles.css có nền chat cho từng loại + tôn trọng reduced-motion', () => {
     const css = fs.readFileSync(path.join(__dirname, '..', 'public', 'styles.css'), 'utf8');
     for (const cls of ['chat-bg-admin', 'chat-bg-topup', 'chat-bg-coin', 'chat-bg-link',

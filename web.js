@@ -182,6 +182,25 @@ function balanceKey(user) {
 }
 
 /**
+ * Gom balance key (Discord ID hoặc web_<id>) -> web user, 1 truy vấn mỗi loại.
+ * Dùng cho danh sách cần tên/huy hiệu để tránh N+1.
+ */
+async function webUsersForBalanceKeys(keys) {
+    const list = [...new Set((keys || []).map(k => String(k || '')).filter(Boolean))];
+    const map = new Map();
+    if (!list.length) return map;
+    const discordIds = list.filter(k => !k.startsWith('web_'));
+    const webIds = list.filter(k => k.startsWith('web_')).map(k => k.slice(4));
+    const [byDiscord, byId] = await Promise.all([
+        discordIds.length ? db.getWebUsersByDiscordIds(discordIds).catch(() => []) : [],
+        webIds.length ? db.getWebUsersByIds(webIds).catch(() => []) : [],
+    ]);
+    for (const u of byDiscord || []) map.set(String(u.discord_id), u);
+    for (const u of byId || []) map.set(`web_${u.id}`, u);
+    return map;
+}
+
+/**
  * Chuyển toàn bộ ví (coin + ACOIN) khi đổi key sở hữu, ví dụ hủy liên kết Discord.
  * Cộng vào key mới trước rồi mới trừ key cũ; nếu bước sau lỗi thì hoàn lại key mới.
  */
@@ -1117,11 +1136,31 @@ router.get('/api/auth/options', ah(async (req, res) => {
     res.json({ discord: discordOAuth.config(req).enabled });
 }));
 
+/**
+ * State OAuth phải gắn với đúng trình duyệt bắt đầu luồng đăng nhập, không chỉ
+ * nằm trong KV (kẻ tấn công có state hợp lệ của mình vẫn ép được nạn nhân).
+ * Cookie HttpOnly + SameSite=Lax: Discord redirect bằng GET nên vẫn gửi lại,
+ * JS trên trang không đọc được. Path hẹp đúng route OAuth.
+ */
+const OAUTH_STATE_COOKIE = 'oauth_state';
+const OAUTH_STATE_TTL_MS = 10 * 60 * 1000;
+
+function oauthStateCookieOptions(req) {
+    return {
+        httpOnly: true,
+        sameSite: 'lax',
+        path: '/api/auth/discord',
+        maxAge: OAUTH_STATE_TTL_MS,
+        secure: process.env.COOKIE_SECURE === '1' || !!(req && req.secure),
+    };
+}
+
 router.get('/api/auth/discord', ah(async (req, res) => {
     // Luôn truyền req: redirect_uri lúc authorize phải trùng lúc đổi token.
     const config = discordOAuth.config(req);
     if (!config.enabled) return res.status(503).json({ error: 'Chưa cấu hình đăng nhập Discord.' });
     const state = await discordOAuth.createState();
+    res.cookie(OAUTH_STATE_COOKIE, state, oauthStateCookieOptions(req));
     res.redirect(discordOAuth.authorizeUrl(state, req));
 }));
 
@@ -1130,7 +1169,11 @@ router.get('/api/auth/discord/callback', ah(async (req, res) => {
     if (!config.enabled) return res.status(503).json({ error: 'Chưa cấu hình đăng nhập Discord.' });
     const code = String(req.query.code || '');
     const state = String(req.query.state || '');
-    if (!code || !state || !(await discordOAuth.consumeState(state))) {
+    const cookieState = String(parseCookies(req.headers.cookie)[OAUTH_STATE_COOKIE] || '');
+    // State dùng 1 lần: xoá cookie ngay, kể cả khi lệch.
+    res.clearCookie(OAUTH_STATE_COOKIE, { path: '/api/auth/discord' });
+    // Query state phải trùng cookie của chính trình duyệt này -> chặn login CSRF.
+    if (!code || !state || !cookieState || state !== cookieState || !(await discordOAuth.consumeState(state))) {
         return res.redirect('/?discord=error');
     }
     try {
@@ -1592,20 +1635,16 @@ router.post('/api/transfers', requireAuth, ah(async (req, res) => {
 
 router.get('/api/transfers', requireAuth, ah(async (req, res) => {
     const list = await db.getTransfersByUser(req.webUser.id, 50);
-    // Gắn huy hiệu người nhận cho key dạng web_<id> (gom 1 truy vấn, không N+1).
-    // Người nhận là Discord ID thì bỏ qua vì phải tra từng dòng.
-    const webIds = [...new Set(list
-        .map(t => String(t.to_balance_key || ''))
-        .filter(k => k.startsWith('web_'))
-        .map(k => k.slice(4)))];
-    const recipients = new Map();
-    if (webIds.length) {
-        const rows = await db.getWebUsersByIds(webIds).catch(() => []);
-        for (const user of rows || []) recipients.set(`web_${user.id}`, user);
-    }
-    const transfers = await Promise.all(list.map(async t => {
-        const target = recipients.get(String(t.to_balance_key || ''));
-        return { ...t, to_badge: target ? await badges.badgeFor(target).catch(() => null) : null };
+    // Gắn huy hiệu người nhận cho CẢ web_<id> lẫn Discord ID: gom key rồi tra
+    // 1 lần mỗi loại (không N+1); badge có cache 60s theo danh tính.
+    const recipients = await webUsersForBalanceKeys(list.map(t => t.to_balance_key));
+    const badgeByKey = new Map();
+    await Promise.all([...recipients].map(async ([key, user]) => {
+        badgeByKey.set(key, await badges.badgeFor(user).catch(() => null));
+    }));
+    const transfers = list.map(t => ({
+        ...t,
+        to_badge: badgeByKey.get(String(t.to_balance_key || '')) || null,
     }));
     res.json({ transfers });
 }));
@@ -3337,8 +3376,10 @@ router.get('/api/admin/users', requireAdmin, ah(async (req, res) => {
     // Batch lookup thay vì N+1 tuần tự: mỗi user đọc song song 3 nguồn.
     // Filter đã chạy ở DB (searchWebUsers) và giới hạn 300 dòng để không quá tải.
     const rows = users.slice(0, 300);
-    // Chỉ gắn huy hiệu admin (rẻ, không quét bảng nạp). Huy hiệu topup/top1 ở
-    // danh sách này sẽ là N+1 truy vấn nên không làm ở đây.
+    // Giới hạn có chủ đích: chỉ gắn huy hiệu admin env (rẻ, không quét bảng nạp).
+    // Danh sách này tới 300 user/trang; badgeFor từng user sẽ quét card2k_orders +
+    // card2k_deposits (N+1 rất nặng) nên topup/top1 KHÔNG tính ở đây. Huy hiệu đầy
+    // đủ vẫn có ở BXH, shop, review, chat, khiếu nại, topup orders, seller list.
     const envAdmins = new Set(badges.envAdminIds().map(String));
     const out = await Promise.all(rows.map(async u => {
         const rowKey = balanceKey(u);
@@ -4136,7 +4177,11 @@ router.delete('/api/admin/plugins/:id', requireAdmin, ah(async (req, res) => {
 }));
 
 // ==================== CARD2K — ĐỔI THẺ CÀO (REST v3) ====================
-function publicTopupOrder(row) {
+/**
+ * extra = { username, badge } do route tự resolve (batch) khi danh sách cần
+ * danh tính; userKey luôn có để client hiển thị khi chưa tra được tên.
+ */
+function publicTopupOrder(row, extra = {}) {
     return {
         id: String(row.id),
         requestId: row.request_id,
@@ -4149,6 +4194,9 @@ function publicTopupOrder(row) {
         coins: Number(row.coins) || 0,
         declaredValue: Number(row.declared_value) || 0,
         receivedAmount: Number(row.received_amount) || 0,
+        userKey: String(row.user_key || ''),
+        username: String(extra.username || row.username || ''),
+        badge: extra.badge || null,
         createdAt: row.created_at,
         updatedAt: row.updated_at,
     };
@@ -4582,7 +4630,22 @@ const topupAdmin = requireAdminOrRole('topup_manager');
 
 router.get('/api/admin/topup/orders', topupAdmin, ah(async (req, res) => {
     const orders = await db.listCardOrders({}, Number(req.query.limit) || 200);
-    res.json({ orders: orders.map(publicTopupOrder) });
+    // Gom user_key -> user 1 lần (web_<id> + Discord ID); badge có cache 60s.
+    const owners = await webUsersForBalanceKeys(orders.map(o => o.user_key));
+    const badgeByKey = new Map();
+    await Promise.all([...owners].map(async ([key, user]) => {
+        badgeByKey.set(key, await badges.badgeFor(user).catch(() => null));
+    }));
+    res.json({
+        orders: orders.map(o => {
+            const key = String(o.user_key || '');
+            const owner = owners.get(key);
+            return publicTopupOrder(o, {
+                username: owner ? owner.username : '',
+                badge: badgeByKey.get(key) || null,
+            });
+        }),
+    });
 }));
 
 router.post('/api/admin/topup/orders/:id/credit', topupAdmin, ah(async (req, res) => {

@@ -478,7 +478,22 @@ router.post('/api/admin/exchange-rate', requireAdmin, ah(async (req, res) => {
 // ==================== LỊCH SỬ ĐƠN (GIST) ====================
 router.get('/api/orders/history', requireAuth, ah(async (req, res) => {
     const orders = await gistStore.listOrders(req.webUser.id);
-    res.json({ orders: orders.map(o => publicHistoryOrder(o, req.webUser.id)) });
+    // Gom seller_id 1 lần -> tên + huy hiệu (không N+1 theo từng đơn).
+    const sellerIds = [...new Set(orders.map(o => String(o.seller_id || o.sellerId || '')).filter(Boolean))];
+    const sellerRows = sellerIds.length ? await db.getWebUsersByIds(sellerIds).catch(() => []) : [];
+    const sellers = new Map((sellerRows || []).map(u => [String(u.id), u]));
+    const badgeBySeller = new Map();
+    await Promise.all([...sellers].map(async ([id, user]) => {
+        badgeBySeller.set(id, await badges.badgeFor(user).catch(() => null));
+    }));
+    const decorated = orders.map(o => {
+        const out = publicHistoryOrder(o, req.webUser.id);
+        const seller = sellers.get(out.sellerId);
+        out.sellerName = seller ? seller.username : (out.sellerId ? `Người dùng ${out.sellerId.slice(0, 8)}` : '');
+        out.sellerBadge = badgeBySeller.get(out.sellerId) || null;
+        return out;
+    });
+    res.json({ orders: decorated });
 }));
 
 // ==================== CHAT RIÊNG ====================
@@ -975,7 +990,10 @@ router.get('/api/user-shop/:id', ah(async (req, res) => {
     const ratingInfo = sellerRatingInfo(row.owner_id, allShops, reviews);
     const seller = {
         id: row.owner_id,
+        userId: row.owner_id,
         username: owner ? owner.username : await displayName(row.owner_id),
+        // Huy hiệu seller để header shop hiện cạnh tên (metadata, không kèm số tiền).
+        badge: owner ? await badges.badgeFor(owner).catch(() => null) : null,
         sellerStatus: sellerRow ? sellerRow.status : 'none',
         rating: ratingInfo.rating,
         reviewCount: ratingInfo.reviewCount,
@@ -1281,18 +1299,32 @@ const sellerAdmin = requireAdminOrRole('seller_manager');
 router.get('/api/admin/sellers', sellerAdmin, ah(async (req, res) => {
     const sellers = await listSellers();
     const shops = await safe(() => db.listShops(), []);
-    const out = [];
-    for (const s of sellers) {
-        const owner = await safe(() => db.getWebUserById(s.user_id), null);
-        out.push({
+    // Gom chủ shop 1 truy vấn thay vì getWebUserById từng seller (không N+1).
+    const ownerRows = sellers.length
+        ? await db.getWebUsersByIds(sellers.map(s => s.user_id)).catch(() => [])
+        : [];
+    const owners = new Map((ownerRows || []).map(u => [String(u.id), u]));
+    const badgeByUser = new Map();
+    await Promise.all([...owners].map(async ([id, user]) => {
+        badgeByUser.set(id, await badges.badgeFor(user).catch(() => null));
+    }));
+    const shopCount = new Map();
+    for (const shop of shops || []) {
+        const key = String(shop.owner_id);
+        shopCount.set(key, (shopCount.get(key) || 0) + 1);
+    }
+    const out = sellers.map(s => {
+        const owner = owners.get(String(s.user_id)) || null;
+        return {
             id: s.user_id, userId: s.user_id,
             username: owner ? owner.username : s.user_id,
+            badge: owner ? badgeByUser.get(String(owner.id)) || null : null,
             status: s.status || 'pending',
             note: s.note || '',
-            shops: shops.filter(x => String(x.owner_id) === String(s.user_id)).length,
+            shops: shopCount.get(String(s.user_id)) || 0,
             createdAt: s.created_at,
-        });
-    }
+        };
+    });
     res.json({ sellers: out });
 }));
 

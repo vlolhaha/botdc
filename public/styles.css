@@ -3151,6 +3151,14 @@ body.admin-mode .sidebar-brand-texts { display: flex; flex-direction: column; ga
 .user-badge svg { width: 12px; height: 12px; }
 .user-badge-crown { display: inline-flex; margin-left: -2px; }
 .user-badge-admin { box-shadow: 0 0 8px rgba(255, 193, 7, 0.35); }
+/* Tier nạp: badgeClass() sinh user-badge-tier-* cho badge topup - giữ class và
+   style theo bậc (màu chính vẫn do server đặt qua --badge-color inline). */
+.user-badge-tier-bronze { box-shadow: 0 0 6px rgba(184, 115, 51, 0.35); }
+.user-badge-tier-silver { box-shadow: 0 0 6px rgba(192, 192, 192, 0.35); }
+.user-badge-tier-gold { box-shadow: 0 0 7px rgba(255, 193, 7, 0.4); }
+.user-badge-tier-jade { box-shadow: 0 0 7px rgba(46, 204, 113, 0.4); }
+.user-badge-tier-ruby { box-shadow: 0 0 8px rgba(224, 17, 95, 0.45); }
+.user-badge-tier-diamond { box-shadow: 0 0 9px rgba(127, 231, 255, 0.5); }
 
 /* Nền khung chat theo loại badge của người đang chat. */
 #chat-conversation-view { position: relative; }

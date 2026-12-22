@@ -26,6 +26,7 @@ const hostIp = require('./host-ip');
 const giftcodeLimits = require('./giftcode-limits');
 const accountBans = require('./account-bans');
 const kingdev = require('./kingdev');
+const cloudShare = require('./cloud-share');
 const bypassApi = require('./bypass');
 const { chooseAnnouncementTarget } = require('./announcement-channel');
 const ads = require('./ads');
@@ -1289,7 +1290,8 @@ client.once('clientReady', async () => {
                 .addChoices(
                     { name: 'Singapore', value: 'SG' }, { name: 'Hong Kong', value: 'HK' },
                     { name: 'Japan', value: 'JP' }, { name: 'Germany', value: 'DE' }, { name: 'US', value: 'US' }
-                )),
+                ))
+            .addBooleanOption(o => o.setName('lay_link_share').setDescription('Lấy link share 12h sau khi mua (chỉ VM/VS)').setRequired(false)),
         new SlashCommandBuilder().setName('asynctas').setDescription(`Mua nhanh UGPhone (${priceNow.UG} xu)`.slice(0, 100))
             .addStringOption(o => o.setName('provider').setDescription('Chọn dịch vụ').setRequired(true)
                 .addChoices(
@@ -1505,7 +1507,8 @@ client.once('clientReady', async () => {
 
 async function handleBuycloudModal(interaction) {
     const userId = interaction.user.id;
-    const [, cloudIdRaw, serverRaw] = interaction.customId.split(':');
+    // customId: buycloud:<cloudId>:<server|->[:<share 1/0>] (phần share là tuỳ chọn để link cũ vẫn chạy).
+    const [, cloudIdRaw, serverRaw, shareRaw] = interaction.customId.split(':');
     const inputData = interaction.fields.getTextInputValue('input_data').trim();
     await interaction.deferReply({ flags: MessageFlags.Ephemeral });
     try {
@@ -1556,7 +1559,22 @@ async function handleBuycloudModal(interaction) {
         // Lỗi provider: chỉ báo message chung như các luồng mua.
         if (!result.ok) return await interaction.editReply({ content: `❌ ${services.STOCK_ERROR_MESSAGE}` });
         const newBalance = await db.updateCoins(userId, -cost);
-        await interaction.editReply({ content: `✅ **Mua ${CLOUD_NAMES[provider] || provider} thành công!** Đã trừ ${cost} xu (còn ${newBalance} xu).\n${result.message}` });
+        let content = `✅ **Mua ${CLOUD_NAMES[provider] || provider} thành công!** Đã trừ ${cost} xu (còn ${newBalance} xu).\n${result.message}`;
+        // Tuỳ chọn lấy link share: lỗi share chỉ cảnh báo, giao dịch mua vẫn thành công.
+        if (cloudShare.parseShareFlag(shareRaw)) {
+            const share = await cloudShare.shareAfterPurchase({
+                provider,
+                account: inputData,
+                shareHours: 12,
+                share: (payload) => autobuy.share(payload),
+            });
+            if (share.ok && share.link) {
+                content += `\n🔗 Link share ${share.shareHours || 12}h: ${share.link}`;
+            } else if (!share.skipped) {
+                content += `\n⚠️ ${cloudShare.shareWarning(share)}`;
+            }
+        }
+        await interaction.editReply({ content: content.slice(0, 1900) });
     } catch (error) {
         console.error('[buycloud] lỗi:', error, error.cause);
         await interaction.editReply({ content: `❌ Lỗi kết nối: ${error.message}${error.cause ? ' - ' + (error.cause.code || error.cause.message) : ''}` });
@@ -3206,6 +3224,7 @@ async function handleInteractionInner(interaction) {
         }
         const cost = autobuy.cloudBuyCost(economy.snapshot().deviceCosts);
         const usesLocalStorage = provider === 'UG';
+        const wantShare = !usesLocalStorage && interaction.options.getBoolean('lay_link_share') === true;
         const input = new TextInputBuilder()
             .setCustomId('input_data')
             .setLabel(usesLocalStorage ? `Local Storage UGPhone (${cost} xu)` : `Tài khoản|Mật khẩu (${cost} xu)`)
@@ -3214,7 +3233,7 @@ async function handleInteractionInner(interaction) {
             .setRequired(true)
             .setMaxLength(4000);
         const modal = new ModalBuilder()
-            .setCustomId(`buycloud:${cloudId}:${usesLocalStorage ? (server || '-') : '-'}`)
+            .setCustomId(`buycloud:${cloudId}:${usesLocalStorage ? (server || '-') : '-'}:${wantShare ? '1' : '0'}`)
             .setTitle(`Mua ${CLOUD_NAMES[provider]}${usesLocalStorage && server ? ' - ' + server : ''} · ${cost} xu`)
             .addComponents(new ActionRowBuilder().addComponents(input));
         return interaction.showModal(modal);

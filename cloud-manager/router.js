@@ -20,6 +20,7 @@ const crypto = require('crypto');
 const fetch = require('node-fetch');
 const UG = require('./ugphone');
 const Trial = require('./trial');
+const { ENDPOINTS, LEGACY_ACTION_PATH } = require('./endpoints');
 const kingdev = require('../kingdev');
 const services = require('../services');
 
@@ -586,25 +587,37 @@ router.post('/cloud-manager/api/share/session', async (req, res) => {
   }
 });
 
-router.post('/cloud-manager/api/action', async (req, res) => {
+/**
+ * Đổi trạng thái máy. `forced` do route quyết định; alias cũ
+ * `/cloud-manager/api/action` đọc `body.action` như trước.
+ */
+async function deviceAction(req, res, forced = '') {
   const body = req.body || {};
   try {
     const cookie = parseCookie(body.cookie);
     const serviceId = String(body.service_id || '').trim();
-    if (!serviceId) return res.json({ ok: false, error: 'Thiếu service_id' });
+    if (!serviceId) {
+      // Giữ 200 + ok:false như alias cũ để frontend cũ không đổi hành vi.
+      return res.json({ ok: false, error: 'Thiếu service_id' });
+    }
     // Chỉ nhận action đã biết: không chuyển chuỗi tuỳ ý xuống UGPhone.
-    const action = body.action === 'replace' ? 'replace' : 'device_apply';
+    const action = forced || (body.action === 'replace' ? 'replace' : 'device_apply');
     // device_apply/replace đều đổi trạng thái máy: khoá theo tài khoản như /session.
     const result = await withSessionLock(cookieKey(cookie), () => (
       action === 'replace'
         ? UG.replaceDevice(cookie, serviceId, body.reason)
         : UG.actionDevice(cookie, serviceId, action)
     ));
-    return res.json({ ok: true, result });
+    return res.json({ ok: true, action, result });
   } catch (error) {
     return res.json({ ok: false, error: error.message });
   }
-});
+}
+
+// Route riêng cho từng việc (mới) + alias gộp cũ (giữ tương thích).
+router.post(ENDPOINTS.deviceApply.path, (req, res) => deviceAction(req, res, 'device_apply'));
+router.post(ENDPOINTS.deviceReplace.path, (req, res) => deviceAction(req, res, 'replace'));
+router.post(LEGACY_ACTION_PATH, (req, res) => deviceAction(req, res));
 
 /* ============================== fullscreen page ============================== */
 
@@ -676,6 +689,7 @@ module.exports = router;
 module.exports._test = {
   apiTrial,
   apiTrialStatus,
+  deviceAction,
   pendingTrials,
   trialCooldowns,
   trialHistory,

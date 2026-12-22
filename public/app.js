@@ -3435,6 +3435,8 @@ function syncCloudMode() {
   const { provider } = cloudSelection();
   const isUg = provider === 'UG';
   $('#cloud-server-wrap')?.classList.toggle('hidden', !isUg);
+  // Chỉ VM/VS mới có link share AutoBuy; UGPhone dùng Local Storage.
+  $('#cloud-share-wrap')?.classList.toggle('hidden', isUg);
   const input = $('#cloud-input');
   if (!input) return;
   input.setAttribute('data-i18n-placeholder', isUg ? 'device.localStoragePlaceholder' : 'device.dataPlaceholder');
@@ -3452,19 +3454,77 @@ $$('#cloud-provider-tabs .cloud-provider-tab').forEach(tab => tab.addEventListen
 }));
 syncCloudMode();
 
+/**
+ * Lưu link share AutoBuy vào Cloud Manager (localStorage dùng chung với
+ * public/cloud-manager.js). Không có CloudManagerUtils thì tự ghi link tối thiểu.
+ */
+function saveShareToCloudManager({ provider, account, url, shareHours }) {
+  if (!url) return false;
+  try {
+    const key = 'vsphone.links.v1';
+    const list = JSON.parse(localStorage.getItem(key) || '[]');
+    const rows = Array.isArray(list) ? list : [];
+    const entry = (window.CloudManagerUtils && CloudManagerUtils.shareLinkEntry)
+      ? CloudManagerUtils.shareLinkEntry({ provider, account, url, shareHours })
+      : { id: 'sh_' + Math.random().toString(36).slice(2, 10), name: `${provider} share`, url, provider, account, shareHours, createdAt: Date.now() };
+    if (!entry) return false;
+    const next = (window.CloudManagerUtils && CloudManagerUtils.appendShareLink)
+      ? CloudManagerUtils.appendShareLink(rows, entry)
+      : (rows.some(row => row && row.url === url) ? rows : rows.concat(entry));
+    localStorage.setItem(key, JSON.stringify(next));
+    return true;
+  } catch (err) { return false; }
+}
+
+/** Gọi lại /api/device/share khi mua máy thành công nhưng share lỗi. */
+async function retryDeviceShare({ provider, account, shareHours }, box) {
+  const button = box.querySelector('[data-retry-share]');
+  if (button) button.disabled = true;
+  try {
+    const data = await api('/api/device/share', {
+      method: 'POST',
+      body: JSON.stringify({ provider, account, shareHours }),
+    });
+    const saved = saveShareToCloudManager({ provider, account, url: data.link, shareHours: data.shareHours });
+    box.className = 'result-box';
+    box.innerHTML = `<div>Link share: <a href="${esc(data.link)}" target="_blank" rel="noopener">${esc(data.link)}</a></div>
+      <div>${esc(saved ? 'Đã lưu vào Cloud Manager.' : 'Không lưu được vào Cloud Manager (localStorage đầy?). Link vẫn dùng được.')}</div>`;
+  } catch (err) {
+    box.className = 'result-box error';
+    box.innerHTML = `<div>${esc(err.message)}</div>
+      <button class="btn btn-soft btn-sm" type="button" data-retry-share>Thử lại</button>`;
+    box.querySelector('[data-retry-share]')?.addEventListener('click', () => retryDeviceShare({ provider, account, shareHours }, box));
+  }
+}
+
 $('#cloud-buy-btn').addEventListener('click', async e => {
   const btn = e.currentTarget;
   btn.disabled = true;
   const box = $('#cloud-result');
   const { provider, backend } = cloudSelection();
   if (blockIfOutOfStock(provider, box)) { btn.disabled = false; return; }
+  const inputData = $('#cloud-input').value;
+  const share = provider !== 'UG' && !!$('#cloud-share')?.checked;
+  const shareHours = 12;
   try {
     const data = await api('/api/device/buycloud', {
       method: 'POST',
-      body: JSON.stringify({ provider, backend, server: $('#cloud-server')?.value || '', inputData: $('#cloud-input').value }),
+      body: JSON.stringify({ provider, backend, server: $('#cloud-server')?.value || '', inputData, share, shareHours }),
     });
     box.className = 'result-box';
-    setText(box, t('device.success', { provider: data.provider, message: `${data.message} (-${num(data.cost)} xu)` }));
+    let html = `<div>${esc(t('device.success', { provider: data.provider, message: `${data.message} (-${num(data.cost)} xu)` }))}</div>`;
+    if (data.share && !data.share.skipped) {
+      if (data.share.ok && data.share.link) {
+        const saved = saveShareToCloudManager({ provider: data.share.provider, account: inputData, url: data.share.link, shareHours: data.share.shareHours });
+        html += `<div>Link share: <a href="${esc(data.share.link)}" target="_blank" rel="noopener">${esc(data.share.link)}</a></div>
+          <div>${esc(saved ? 'Đã lưu vào Cloud Manager.' : 'Không lưu được vào Cloud Manager (localStorage đầy?). Link vẫn dùng được.')}</div>`;
+      } else {
+        html += `<div class="warn-line">Máy đã mua thành công nhưng chưa lấy được link share: ${esc(data.share.message || 'lỗi không rõ')}</div>
+          <button class="btn btn-soft btn-sm" type="button" data-retry-share>Thử lại</button>`;
+      }
+    }
+    box.innerHTML = html;
+    box.querySelector('[data-retry-share]')?.addEventListener('click', () => retryDeviceShare({ provider, account: inputData, shareHours }, box));
     await refreshUser();
   } catch (err) { box.className = 'result-box error'; setText(box, err.message); }
   finally { box.classList.remove('hidden'); btn.disabled = false; }

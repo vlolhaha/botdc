@@ -580,6 +580,10 @@
             <label><span id="cloud-input-label" data-i18n="device.data">Dữ liệu (tài khoản|mật khẩu hoặc Local Storage)</span>
               <textarea id="cloud-input" rows="3" data-i18n-placeholder="device.dataPlaceholder" placeholder="mail|matkhau hoặc dán Local Storage"></textarea>
             </label>
+            <label id="cloud-share-wrap" class="check-row" title="Sau khi mua máy, gọi AutoBuy lấy link share 12 giờ và lưu vào Cloud Manager">
+              <input id="cloud-share" type="checkbox" checked />
+              <span>Lấy link share (12h) và lưu vào Cloud Manager</span>
+            </label>
             <button id="cloud-buy-btn" class="btn btn-primary btn-block"><span data-i18n="device.buyCloud">Mua Cloud</span> · <span data-device-cost="BUYCLOUD">10</span> xu</button>
             <div id="cloud-result" class="result-box hidden"></div>
           </div>
@@ -659,9 +663,54 @@
           <svg class="ico" aria-hidden="true"><use href="/cloud-manager/icons.svg#i-cloud"></use></svg>
           <span class="count-badge" id="vsphoneCount">0</span>
         </button>
+            <button class="btn btn-soft" id="cmBuyAccountBtn" type="button">
+              <svg class="ico" aria-hidden="true"><use href="/cloud-manager/icons.svg#i-bolt"></use></svg>
+              <span>Mua account</span>
+            </button>
+            <button class="btn btn-primary" id="cmBuyDeviceBtn" type="button">
+              <svg class="ico" aria-hidden="true"><use href="/cloud-manager/icons.svg#i-smartphone"></use></svg>
+              <span>Mua máy</span>
+            </button>
           </div>
         </div>
 
+  <div class="cm-shell">
+    <aside class="cm-sidebar glass" id="cmSidebar" aria-label="Tài khoản đã lưu">
+      <div class="cm-sidebar-head">
+        <span class="eyebrow">ĐÃ LƯU</span>
+        <button class="icon-btn tiny" id="cmAddCookieBtn" type="button" title="Thêm cookie UGPhone" aria-label="Thêm cookie UGPhone">
+          <svg class="ico" aria-hidden="true"><use href="/cloud-manager/icons.svg#i-plus"></use></svg>
+        </button>
+      </div>
+      <div class="cm-entry-tabs" id="cmEntryTabs" role="tablist" aria-label="Lọc entry">
+        <button class="active" type="button" data-entry-filter="all" role="tab" aria-selected="true">Tất cả</button>
+        <button type="button" data-entry-filter="ug" role="tab" aria-selected="false">UGPhone</button>
+        <button type="button" data-entry-filter="link" role="tab" aria-selected="false">Link</button>
+      </div>
+      <div class="cm-entry-list" id="cmEntryList"></div>
+      <div class="cm-sidebar-foot">
+        <button class="btn btn-soft btn-block" id="cmAddLinkBtn" type="button">
+          <svg class="ico" aria-hidden="true"><use href="/cloud-manager/icons.svg#i-cloud"></use></svg>
+          <span>Thêm link</span>
+        </button>
+      </div>
+    </aside>
+
+    <div class="cm-main">
+      <nav class="cm-main-tabs" id="cmMainTabs" aria-label="Cloud Manager">
+        <button class="cm-main-tab active" type="button" data-cm-tab="devices" aria-current="page">
+          <svg class="ico" aria-hidden="true"><use href="/cloud-manager/icons.svg#i-cloud"></use></svg>
+          <span>Máy ảo</span><b id="cmDevicesCount">0</b>
+        </button>
+        <button class="cm-main-tab" type="button" data-cm-tab="accounts">
+          <svg class="ico" aria-hidden="true"><use href="/cloud-manager/icons.svg#i-cookie"></use></svg>
+          <span>Tài khoản</span><b id="cmAccountsCount">0</b>
+        </button>
+        <span class="cm-tab-spacer"></span>
+        <span class="cm-count-note"><b id="cloudPhoneCount">0</b> máy</span>
+      </nav>
+
+      <section class="cm-panel" data-cm-panel="devices">
 <section class="workspace-head">
       <div class="workspace-title">
         <span class="eyebrow"><svg class="ico" aria-hidden="true"><use href="/cloud-manager/icons.svg#i-cloud"></use></svg> CLOUD MANAGER</span>
@@ -687,13 +736,6 @@
         </div>
       </div>
     </section>
-
-    <nav class="cm-main-tabs" aria-label="Cloud Phone">
-      <button class="cm-main-tab active" type="button" aria-current="page">
-        <svg class="ico" aria-hidden="true"><use href="/cloud-manager/icons.svg#i-cloud"></use></svg>
-        <span>Cloud Phone</span><b id="cloudPhoneCount">0</b>
-      </button>
-    </nav>
 
     <section class="toolbar glass" aria-label="Bộ lọc">
       <div class="search-box">
@@ -775,9 +817,98 @@
     </div>
 
     <footer class="footer">
-      <span>Cookie chỉ lưu trong <b>localStorage</b> của trình duyệt này.</span>
+      <span>Cookie/link chỉ lưu trong <b>localStorage</b> của trình duyệt này.</span>
       <span id="footerStats">0 máy · 0 online</span>
     </footer>
+      </section>
+
+      <section class="cm-panel hidden" data-cm-panel="accounts">
+        <div class="glass cm-accounts-card">
+          <div class="cm-accounts-head">
+            <div>
+              <h3>Tài khoản &amp; link đã lưu</h3>
+              <p class="muted">Một danh sách thống nhất: cookie UGPhone, link VSPhone và link share AutoBuy.</p>
+            </div>
+            <div class="cm-accounts-actions">
+              <button class="btn btn-soft btn-sm" id="cmAccountsAddCookie" type="button">Thêm UGPhone</button>
+              <button class="btn btn-soft btn-sm" id="cmAccountsAddLink" type="button">Thêm link</button>
+            </div>
+          </div>
+          <div class="cm-entry-list wide" id="cmAccountList"></div>
+        </div>
+      </section>
+    </div>
+  </div>
+
+<!-- ============ MUA ACCOUNT / MÁY ============ -->
+<div class="modal hidden" id="cmBuyModal" role="dialog" aria-modal="true" aria-labelledby="cmBuyTitle">
+  <div class="modal-card cm-buy-card">
+    <div class="modal-head">
+      <div class="modal-title">
+        <span class="modal-icon"><svg class="ico" aria-hidden="true"><use href="/cloud-manager/icons.svg#i-bolt"></use></svg></span>
+        <div><h3 id="cmBuyTitle">Mua account / máy</h3><p>Dùng chung API của dashboard: /api/device/meows, /api/device/autobuy, /api/device/buycloud.</p></div>
+      </div>
+      <button class="icon-btn" type="button" data-close="cmBuyModal" aria-label="Đóng">
+        <svg class="ico" aria-hidden="true"><use href="/cloud-manager/icons.svg#i-x"></use></svg>
+      </button>
+    </div>
+
+    <div class="tabs" role="tablist">
+      <button class="tab active" type="button" data-cm-buy-tab="account" role="tab" aria-selected="true">Mua account</button>
+      <button class="tab" type="button" data-cm-buy-tab="device" role="tab" aria-selected="false">Mua máy</button>
+    </div>
+
+    <div class="pane" id="cmBuyAccountPane">
+      <label class="field">
+        <span>Nguồn account</span>
+        <select id="cmBuyProvider">
+          <option value="meows:UG">UGPhone (Meows)</option>
+          <option value="meows:UG2">UGPhone 2 (Meows)</option>
+          <option value="meows:VSVIP">VSPhone VIP (Meows)</option>
+          <option value="autobuy:vs">VSPhone account (AutoBuy)</option>
+          <option value="autobuy:vm">VMOS account (AutoBuy)</option>
+        </select>
+      </label>
+      <div class="modal-actions">
+        <button class="btn btn-primary" id="cmBuyAccountSubmit" type="button">Mua account</button>
+      </div>
+      <div class="result-box hidden" id="cmBuyAccountResult"></div>
+    </div>
+
+    <div class="pane hidden" id="cmBuyDevicePane">
+      <label class="field">
+        <span>Provider</span>
+        <select id="cmBuyCloudProvider">
+          <option value="VM|hanami">VMOS · Hanami</option>
+          <option value="VS|hanami">VSPhone · Hanami</option>
+          <option value="UG|kingdev">UGPhone · KingDev</option>
+        </select>
+      </label>
+      <label class="field hidden" id="cmBuyCloudServerWrap">
+        <span>Khu vực (UGPhone)</span>
+        <select id="cmBuyCloudServer">
+          <option value="SG">Singapore</option>
+          <option value="HK">Hong Kong</option>
+          <option value="JP">Japan</option>
+          <option value="DE">Germany</option>
+          <option value="US">US</option>
+        </select>
+      </label>
+      <label class="field">
+        <span>Dữ liệu (tài khoản|mật khẩu hoặc Local Storage)</span>
+        <textarea id="cmBuyCloudInput" rows="3" placeholder="mail|matkhau hoặc dán Local Storage"></textarea>
+      </label>
+      <label class="check-row" id="cmBuyCloudShareWrap">
+        <input id="cmBuyCloudShare" type="checkbox" checked />
+        <span>Lấy link share (12h) và lưu vào Cloud Manager</span>
+      </label>
+      <div class="modal-actions">
+        <button class="btn btn-primary" id="cmBuyCloudSubmit" type="button">Mua máy</button>
+      </div>
+      <div class="result-box hidden" id="cmBuyCloudResult"></div>
+    </div>
+  </div>
+</div>
 
 <div class="modal hidden" id="shareLinksModal" role="dialog" aria-modal="true" aria-labelledby="shareLinksTitle">
   <div class="modal-card">

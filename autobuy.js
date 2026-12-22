@@ -32,6 +32,22 @@ const PROVIDER_META = Object.freeze({
 /** Endpoint pool /reg_* theo provider. */
 const POOL_PATHS = Object.freeze({ vm: '/reg_vm', vs: '/reg_vs', umo: '/reg_umo', bb: '/reg_bb' });
 
+// Chỉ VM/VS có thể lấy link share từ AutoBuy (UMO/BB không hỗ trợ).
+const SHARE_PROVIDERS = Object.freeze(['vm', 'vs']);
+const SHARE_HOURS_DEFAULT = 12;
+const SHARE_HOURS_MAX = 168;
+
+function isShareableProvider(provider) {
+    return SHARE_PROVIDERS.includes(normalizeProvider(provider));
+}
+
+/** shareHours hợp lệ: số nguyên 1..168, mặc định 12. */
+function normalizeShareHours(value, fallback = SHARE_HOURS_DEFAULT) {
+    const n = Number(value);
+    if (!Number.isFinite(n)) return fallback;
+    return Math.min(SHARE_HOURS_MAX, Math.max(1, Math.round(n)));
+}
+
 /** Chuẩn hoá provider: vm/vs/umo, nhận thêm tên hiển thị cũ (VMOS, VSPhone, UMOCloud...). */
 function normalizeProvider(value) {
     const raw = String(value == null ? '' : value).trim().toLowerCase();
@@ -135,6 +151,8 @@ function parseError(status, data, text) {
     }
     if (code === 401) return 'AutoBuy: API key không hợp lệ.';
     if (code === 503) return `AutoBuy: pool chưa có account đủ điều kiện${detail ? ` (${detail})` : ''}.${hint}`;
+    if (code === 502) return `AutoBuy: cổng provider trả lỗi 502 (bad gateway)${detail ? ` (${detail})` : ''}. Thử lại sau.`;
+    if (code === 504) return `AutoBuy: provider phản hồi quá lâu (504 timeout)${detail ? ` (${detail})` : ''}. Thử lại sau.`;
     if (code === 500) return `AutoBuy: lỗi provider${detail ? ` (${detail})` : ''}.${hint}`;
     if (code === 400) return `AutoBuy: yêu cầu không hợp lệ${detail ? ` (${detail})` : ''}.`;
     if (code === 404) return `AutoBuy: không tìm thấy tài nguyên${detail ? ` (${detail})` : ''}.`;
@@ -207,6 +225,55 @@ async function claim({ provider, account, claimProxies = '' } = {}) {
     }
 }
 
+/**
+ * Lấy link share cho 1 account đã mua: POST /share { provider, account, shareHours }.
+ * Chỉ VM/VS hỗ trợ. Response upstream `{ provider, service, ...data }`; link có thể
+ * nằm ở field tuỳ ý nên dùng findUrl. Trạng thái HTTP upstream luôn được giữ trong
+ * `status` để caller (web/bot) báo đúng 400/401/500/502/504.
+ */
+async function share({ provider, account, shareHours = SHARE_HOURS_DEFAULT } = {}) {
+    const p = normalizeProvider(provider);
+    if (!isShareableProvider(p)) {
+        return { ok: false, status: 400, message: 'AutoBuy: chỉ VM/VS mới lấy được link share.' };
+    }
+    const acc = String(account || '').trim();
+    if (!acc) return { ok: false, status: 400, message: 'Thiếu tài khoản để lấy link share.' };
+    const hours = normalizeShareHours(shareHours);
+    try {
+        const res = await request('/share', {
+            method: 'POST',
+            body: { provider: p, account: acc, shareHours: hours },
+        });
+        if (!res.ok || (res.data && res.data.ok === false)) {
+            return {
+                ok: false,
+                status: res.status,
+                provider: p,
+                data: res.data || null,
+                message: parseError(res.status, res.data, res.text),
+            };
+        }
+        const data = res.data || {};
+        const service = data.service || PROVIDER_META[p].label;
+        const link = findUrl(data);
+        return {
+            ok: true,
+            status: res.status,
+            provider: p,
+            service,
+            shareHours: hours,
+            data,
+            link,
+            message: link
+                ? `${service}: đã tạo link share ${hours}h - ${link}`
+                : `${service}: đã tạo share nhưng response không có link.`,
+            raw: res.text,
+        };
+    } catch (e) {
+        return { ok: false, provider: p, message: `AutoBuy không kết nối được: ${e.message}` };
+    }
+}
+
 /** Lấy 1 account đủ điều kiện khỏi pool qua GET /reg_* theo provider. */
 async function takeAccount(provider) {
     const p = normalizeProvider(provider);
@@ -241,12 +308,17 @@ module.exports = {
     CLOUD_BUY_COST,
     PROVIDER_META,
     POOL_PATHS,
+    SHARE_PROVIDERS,
+    SHARE_HOURS_DEFAULT,
+    isShareableProvider,
+    normalizeShareHours,
     normalizeProvider,
     providerCost,
     cloudBuyCost,
     parseError,
     parseAccountText,
     claim,
+    share,
     takeAccount,
     health,
 };

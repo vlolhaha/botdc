@@ -5,6 +5,7 @@
   const $$ = (sel, root = document) => Array.from(root.querySelectorAll(sel));
   const LS_COOKIES = 'ugphone.cookies.v1';
   const LS_VSPHONE = 'vsphone.links.v1';
+  const LS_ACCOUNTS = 'cloud.accounts.v1';
   const LS_PREFS = 'asynctas.ug.prefs.v1';
   const TRIAL_COOLDOWN = 10 * 60 * 1000;
   const PENDING_COOLDOWN = 30 * 60 * 1000;
@@ -22,6 +23,8 @@
 
   let cookies = loadCookies();
   let vsLinks = loadVsLinks();
+  let accounts = loadAccounts();
+  let entryFilter = 'all';
   let vsEditId = null;
   let prefs = loadPrefs();
   let appConfig = { meows: false };
@@ -111,6 +114,11 @@
           id: item.id || uid(),
           name: String(item.name || 'VSPhone'),
           url: String(item.url),
+          // Link share AutoBuy: giữ provider/account để gộp entry thống nhất.
+          provider: String(item.provider || ''),
+          account: String(item.account || ''),
+          shareHours: Number(item.shareHours) || 0,
+          source: String(item.source || ''),
           createdAt: Number(item.createdAt) || Date.now(),
         }));
     } catch {
@@ -120,6 +128,42 @@
 
   function saveVsLinks() {
     try { localStorage.setItem(LS_VSPHONE, JSON.stringify(vsLinks)); } catch { /* quota */ }
+  }
+
+  function loadAccounts() {
+    try {
+      const raw = JSON.parse(localStorage.getItem(LS_ACCOUNTS) || '[]');
+      if (!Array.isArray(raw)) return [];
+      return raw
+        .filter((item) => item && typeof item === 'object' && item.account)
+        .map((item) => ({
+          id: item.id || uid(),
+          name: String(item.name || 'Account'),
+          provider: String(item.provider || ''),
+          account: String(item.account),
+          password: String(item.password || ''),
+          copyText: String(item.copyText || ''),
+          createdAt: Number(item.createdAt) || Date.now(),
+        }));
+    } catch {
+      return [];
+    }
+  }
+
+  function saveAccounts() {
+    try { localStorage.setItem(LS_ACCOUNTS, JSON.stringify(accounts)); } catch { /* quota */ }
+  }
+
+  /** MỘT danh sách thống nhất: cookie UGPhone + link VSPhone/share + account đã mua. */
+  function allEntries() {
+    return CloudManagerUtils.mergeEntries(cookies, vsLinks, accounts);
+  }
+
+  function filteredEntries() {
+    const list = allEntries();
+    if (entryFilter === 'ug') return list.filter((entry) => entry.kind === 'ug');
+    if (entryFilter === 'link') return list.filter((entry) => entry.kind !== 'ug');
+    return list;
   }
 
   function vsKey(id) {
@@ -647,12 +691,13 @@
     const live = liveVsKeys.has(k);
     let host = link.url;
     try { host = new URL(link.url).host; } catch { /* keep raw */ }
+    const label = link.provider ? `${link.provider} share` : 'VSPhone';
     return `<article class="device-card" data-key="${esc(k)}" data-vs-id="${esc(link.id)}"
-      data-provider="vsphone" data-search="${esc(`${link.name} ${link.url}`.toLowerCase())}" data-online="1">
+      data-provider="vsphone" data-search="${esc(`${link.name} ${link.url} ${link.provider || ''} ${link.account || ''}`.toLowerCase())}" data-online="1">
       <div class="card-screen" data-screen>
-        <div class="screen-empty">${icon('i-smartphone', 22)}<span>VSPhone · bấm để stream</span></div>
+        <div class="screen-empty">${icon('i-smartphone', 22)}<span>${esc(label)} · bấm để stream</span></div>
         <div class="screen-top">
-          <span class="status-chip"><i class="dot"></i>VSPhone</span>
+          <span class="status-chip"><i class="dot"></i>${esc(label)}</span>
         </div>
         <div class="screen-bottom">
           <div class="device-name">${esc(link.name)}</div>
@@ -666,9 +711,9 @@
       <div class="card-foot">
         <div class="card-list-info">
           <b>${esc(link.name)}</b>
-          <span>VSPhone share</span>
+          <span>${esc(label)}${link.shareHours ? ` · ${link.shareHours}h` : ''}</span>
         </div>
-        <div class="cookie-chip"><span class="dot"></span><span>VSPhone</span></div>
+        <div class="cookie-chip"><span class="dot"></span><span>${esc(link.provider || 'VSPhone')}</span></div>
         <div class="foot-actions">
           <button class="foot-btn" type="button" data-live title="Bật/tắt stream">
             ${icon(live ? 'i-stop' : 'i-play', 13)}<span>${live ? 'Tắt' : 'Stream'}</span>
@@ -825,6 +870,296 @@
         $('#vsphoneUrl').focus();
       });
     });
+    renderEntryLists();
+  }
+
+  /* ============================== unified entries ============================== */
+
+  function entryBadge(entry) {
+    if (entry.kind === 'ug') return 'UG';
+    if (entry.kind === 'account') return entry.provider || 'ACC';
+    if (entry.kind === 'share') return entry.provider || 'SHARE';
+    return 'LINK';
+  }
+
+  function entrySubtitle(entry) {
+    if (entry.kind === 'ug') {
+      return `${entry.deviceCount ? `${entry.deviceCount} máy` : 'Cookie UGPhone'}${entry.pendingAt ? ' · chờ máy' : ''}`;
+    }
+    if (entry.kind === 'account') return entry.account + (entry.password ? ' · có mật khẩu' : '');
+    let host = entry.url;
+    try { host = new URL(entry.url).host; } catch { /* keep raw */ }
+    return `${entry.provider ? `${entry.provider} · ` : ''}${host}`;
+  }
+
+  function entryRowHtml(entry) {
+    return `<div class="cm-entry-row" data-entry-id="${esc(entry.id)}" data-entry-kind="${esc(entry.kind)}">
+      <span class="cm-entry-badge ${esc(entry.kind)}">${esc(entryBadge(entry))}</span>
+      <div class="cm-entry-info"><b>${esc(entry.name)}</b><small title="${esc(entrySubtitle(entry))}">${esc(entrySubtitle(entry))}</small></div>
+      <div class="cm-entry-actions">
+        ${entry.kind !== 'link' ? `<button class="icon-btn tiny" type="button" data-entry-edit="${esc(entry.id)}" title="Sửa / sao chép" aria-label="Sửa">${icon('i-edit', 13)}</button>` : ''}
+        ${entry.url ? `<button class="icon-btn tiny" type="button" data-entry-open="${esc(entry.id)}" title="Mở tab mới" aria-label="Mở tab mới">${icon('i-external', 13)}</button>` : ''}
+        <button class="icon-btn tiny danger" type="button" data-entry-del="${esc(entry.id)}" title="Xoá" aria-label="Xoá">${icon('i-trash', 13)}</button>
+      </div>
+    </div>`;
+  }
+
+  function entryById(id) {
+    return allEntries().find((entry) => entry.id === id) || null;
+  }
+
+  function bindEntryActions(container) {
+    if (!container) return;
+    container.querySelectorAll('[data-entry-edit]').forEach((button) => {
+      button.addEventListener('click', (event) => { event.stopPropagation(); const entry = entryById(button.dataset.entryEdit); if (entry) editEntry(entry); });
+    });
+    container.querySelectorAll('[data-entry-open]').forEach((button) => {
+      button.addEventListener('click', (event) => { event.stopPropagation(); const entry = entryById(button.dataset.entryOpen); if (entry) window.open(entry.url, '_blank', 'noopener'); });
+    });
+    container.querySelectorAll('[data-entry-del]').forEach((button) => {
+      button.addEventListener('click', (event) => { event.stopPropagation(); const entry = entryById(button.dataset.entryDel); if (entry) removeEntry(entry); });
+    });
+    container.querySelectorAll('.cm-entry-row').forEach((row) => {
+      row.addEventListener('click', () => {
+        const entry = entryById(row.dataset.entryId);
+        if (!entry) return;
+        if (entry.kind === 'ug') {
+          activeCookieFilter = activeCookieFilter === entry.id ? null : entry.id;
+          renderCookieList();
+          applyFilters();
+        } else if (entry.kind === 'account') {
+          editEntry(entry);
+        } else if (entry.url) {
+          setCmTab('devices');
+          const card = grid.querySelector(`[data-vs-id="${entry.id.replace(/"/g, '')}"]`);
+          if (!card) { toast('Link chưa có trong lưới - bấm Mua máy/Tải lại để đồng bộ.', 'warn'); return; }
+          card.scrollIntoView({ behavior: 'smooth', block: 'center' });
+          card.classList.add('selected');
+          setTimeout(() => card.classList.remove('selected'), 1600);
+        }
+      });
+    });
+  }
+
+  function renderEntryContainer(container, list) {
+    if (!container) return;
+    if (!list.length) {
+      container.innerHTML = '<div class="cookie-empty">Chưa lưu tài khoản/link nào.</div>';
+      return;
+    }
+    container.innerHTML = list.map(entryRowHtml).join('');
+    bindEntryActions(container);
+  }
+
+  function renderEntryLists() {
+    const list = filteredEntries();
+    renderEntryContainer($('#cmEntryList'), list);
+    renderEntryContainer($('#cmAccountList'), allEntries());
+    const total = allEntries().length;
+    const devices = [...sessions.values()].flatMap((session) => session.devices || []).length + vsLinks.length;
+    for (const [id, value] of [['#cmAccountsCount', total], ['#cmDevicesCount', devices], ['#savedCount', total]]) {
+      const el = $(id);
+      if (el) el.textContent = String(value);
+    }
+  }
+
+  async function removeEntry(entry) {
+    const ok = await confirmAction({
+      title: 'Xoá khỏi Cloud Manager',
+      text: `Xoá "${entry.name}" khỏi trình duyệt này?`,
+      ok: 'Xoá',
+    });
+    if (!ok) return;
+    if (entry.kind === 'ug') {
+      for (const k of [...frames.keys()]) {
+        if (cardMeta.get(k)?.cookieId === entry.id) stopPlayer(k);
+      }
+      cookies = cookies.filter((item) => item.id !== entry.id);
+      sessions.delete(entry.id);
+      if (activeCookieFilter === entry.id) activeCookieFilter = null;
+      saveCookies();
+      renderCookieList();
+      renderTrialList();
+      renderAlerts();
+      await loadAll({ force: true });
+    } else if (entry.kind === 'account') {
+      accounts = accounts.filter((item) => item.id !== entry.id);
+      saveAccounts();
+    } else {
+      stopVsPlayer(vsKey(entry.id));
+      vsLinks = vsLinks.filter((item) => item.id !== entry.id);
+      saveVsLinks();
+      renderVsList();
+      rebuildGrid();
+    }
+    renderEntryLists();
+    toast('Đã xoá khỏi Cloud Manager.', 'ok');
+  }
+
+  function editEntry(entry) {
+    if (entry.kind === 'ug') {
+      const cookie = cookies.find((item) => item.id === entry.id);
+      if (cookie) openCookieModal({ tab: 'add', cookie });
+      return;
+    }
+    if (entry.kind === 'account') {
+      const text = entry.copyText || [entry.account, entry.password].filter(Boolean).join('|');
+      if (typeof copyText === 'function') {
+        Promise.resolve(copyText(text)).then(() => toast('Đã sao chép account.', 'ok'))
+          .catch(() => toast('Không sao chép được. Mở lại danh sách để copy thủ công.', 'warn'));
+      } else {
+        toast(`Account: ${text}`, 'info');
+      }
+      return;
+    }
+    const link = vsLinks.find((item) => item.id === entry.id);
+    if (!link) return;
+    vsEditId = link.id;
+    $('#vsphoneName').value = link.name;
+    $('#vsphoneUrl').value = link.url;
+    $('#vsphoneError').textContent = '';
+    renderVsList();
+    openModal('vsphoneModal');
+  }
+
+  function setEntryFilter(filter) {
+    entryFilter = ['all', 'ug', 'link'].includes(filter) ? filter : 'all';
+    $$('#cmEntryTabs [data-entry-filter]').forEach((button) => {
+      const active = button.dataset.entryFilter === entryFilter;
+      button.classList.toggle('active', active);
+      button.setAttribute('aria-selected', active ? 'true' : 'false');
+    });
+    renderEntryLists();
+  }
+
+  function setCmTab(name) {
+    const next = name === 'accounts' ? 'accounts' : 'devices';
+    $$('#cmMainTabs [data-cm-tab]').forEach((button) => {
+      const active = button.dataset.cmTab === next;
+      button.classList.toggle('active', active);
+      button.setAttribute('aria-current', active ? 'page' : 'false');
+    });
+    $$('[data-cm-panel]').forEach((panel) => panel.classList.toggle('hidden', panel.dataset.cmPanel !== next));
+    if (next === 'accounts') renderEntryLists();
+  }
+
+  /* ============================== mua account / máy ============================== */
+
+  function setBuyTab(tab) {
+    const next = tab === 'device' ? 'device' : 'account';
+    $$('#cmBuyModal [data-cm-buy-tab]').forEach((button) => {
+      const active = button.dataset.cmBuyTab === next;
+      button.classList.toggle('active', active);
+      button.setAttribute('aria-selected', active ? 'true' : 'false');
+    });
+    $('#cmBuyAccountPane').classList.toggle('hidden', next !== 'account');
+    $('#cmBuyDevicePane').classList.toggle('hidden', next !== 'device');
+  }
+
+  function openBuyModal(tab = 'account') {
+    setBuyTab(tab);
+    openModal('cmBuyModal');
+  }
+
+  /** UGPhone: cần server + Local Storage, không có link share. */
+  function syncCmBuyCloudMode() {
+    const provider = String($('#cmBuyCloudProvider')?.value || '').split('|')[0];
+    const isUg = provider === 'UG';
+    $('#cmBuyCloudServerWrap')?.classList.toggle('hidden', !isUg);
+    $('#cmBuyCloudShareWrap')?.classList.toggle('hidden', isUg);
+  }
+
+  function resultBox(el, html, kind = '') {
+    if (!el) return;
+    el.className = `result-box${kind ? ` ${kind}` : ''}`;
+    el.innerHTML = html;
+    el.classList.remove('hidden');
+  }
+
+  async function buyAccountFromManager() {
+    const button = $('#cmBuyAccountSubmit');
+    const box = $('#cmBuyAccountResult');
+    const [source, provider] = String($('#cmBuyProvider').value || '').split(':');
+    if (!provider) return;
+    button.disabled = true;
+    try {
+      const data = source === 'autobuy'
+        ? await api('/api/device/autobuy', { provider })
+        : await api('/api/device/meows', { provider });
+      const entry = CloudManagerUtils.accountEntry({
+        provider: data.provider || provider,
+        account: data.account,
+        password: data.password,
+        copyText: data.copyText,
+      });
+      if (entry) { accounts.push(entry); saveAccounts(); renderEntryLists(); }
+      resultBox(box, `<div><b>${esc(data.provider || provider)}</b> · còn ${esc(num(data.newBalance))} xu</div>
+        ${data.account ? `<div>Tài khoản: <code>${esc(data.account)}</code></div>` : ''}
+        ${data.password ? `<div>Mật khẩu: <code>${esc(data.password)}</code></div>` : ''}
+        ${data.copyText ? `<div class="accounts-box">${esc(data.copyText)}</div>` : ''}
+        <div>${esc(entry ? 'Đã lưu vào danh sách tài khoản.' : 'Không lưu được vào danh sách (thiếu dữ liệu).')}</div>`);
+      await refreshCloudConfig();
+    } catch (error) {
+      resultBox(box, esc(error.message), 'error');
+    } finally {
+      button.disabled = false;
+    }
+  }
+
+  async function buyDeviceFromManager() {
+    const button = $('#cmBuyCloudSubmit');
+    const box = $('#cmBuyCloudResult');
+    const [provider, backend] = String($('#cmBuyCloudProvider').value || '').split('|');
+    const inputData = $('#cmBuyCloudInput').value;
+    if (!provider) return;
+    if (!inputData.trim()) { resultBox(box, 'Nhập dữ liệu mua trước.', 'error'); return; }
+    const share = provider !== 'UG' && !!$('#cmBuyCloudShare')?.checked;
+    button.disabled = true;
+    try {
+      const data = await api('/api/device/buycloud', {
+        provider,
+        backend,
+        server: $('#cmBuyCloudServer')?.value || '',
+        inputData,
+        share,
+        shareHours: 12,
+      });
+      let html = `<div>${esc(data.message || 'Mua thành công.')} (-${esc(num(data.cost))} xu, còn ${esc(num(data.newBalance))})</div>`;
+      if (data.share && !data.share.skipped) {
+        if (data.share.ok && data.share.link) {
+          const entry = CloudManagerUtils.shareLinkEntry({
+            provider: data.share.provider || provider,
+            account: inputData,
+            url: data.share.link,
+            shareHours: data.share.shareHours || 12,
+          });
+          vsLinks = CloudManagerUtils.appendShareLink(vsLinks, entry);
+          saveVsLinks();
+          renderVsList();
+          rebuildGrid();
+          html += `<div>Link share: <a href="${esc(data.share.link)}" target="_blank" rel="noopener">${esc(data.share.link)}</a></div><div>Đã lưu vào Cloud Manager.</div>`;
+        } else {
+          html += `<div class="warn-line">Máy đã mua thành công nhưng chưa lấy được link share: ${esc(data.share.message || 'lỗi không rõ')}</div>`;
+        }
+      }
+      resultBox(box, html);
+      renderEntryLists();
+    } catch (error) {
+      resultBox(box, esc(error.message), 'error');
+    } finally {
+      button.disabled = false;
+    }
+  }
+
+  /** Làm mới số dư/cấu hình liên quan sau khi mua (nếu app.js đã nạp). */
+  async function refreshCloudConfig() {
+    try {
+      const response = await fetch('/api/me', { credentials: 'same-origin' });
+      if (!response.ok) return;
+      const data = await response.json();
+      const balance = document.querySelector('#top-balance');
+      if (balance && data.coins != null) balance.textContent = num(data.coins);
+    } catch { /* không bắt buộc */ }
   }
 
   function syncCards() {
@@ -1168,83 +1503,26 @@
 
   /* ============================== cookie modal ============================== */
 
+  /**
+   * Danh sách ĐÃ LƯU thống nhất (cookie UGPhone + link VSPhone/share + account).
+   * Dùng chung cho modal "Đã lưu" và sidebar Cloud Manager.
+   */
   function renderCookieList() {
     const list = $('#cookieList');
-    const count = cookies.length;
-    $('#cookieCount').textContent = String(count);
-    $('#savedCount').textContent = String(count);
+    const entries = allEntries();
+    $('#cookieCount').textContent = String(cookies.length);
+    const saved = $('#savedCount');
+    if (saved) saved.textContent = String(entries.length);
 
-    if (!count) {
-      list.innerHTML = '<div class="cookie-empty">Chưa lưu cookie nào. Thêm cookie để tải lưới máy.</div>';
+    if (!entries.length) {
+      list.innerHTML = '<div class="cookie-empty">Chưa lưu tài khoản nào. Thêm cookie UGPhone hoặc link VSPhone.</div>';
+      renderEntryLists();
       return;
     }
 
-    list.innerHTML = cookies.map((cookie) => {
-      const object = cookieObject(cookie);
-      const token = object['UGPHONE-Token'] || object['access-token'] || '';
-      const session = sessions.get(cookie.id);
-      const devices = session?.devices || [];
-      const online = devices.filter(isOnline).length;
-      const initial = String(cookie.name || '?').trim().charAt(0).toUpperCase() || '?';
-      return `<div class="cookie-row ${activeCookieFilter === cookie.id ? 'active' : ''}" data-id="${esc(cookie.id)}" title="Lọc lưới theo cookie này">
-        <span class="cookie-avatar">${esc(initial)}</span>
-        <div class="cookie-info">
-          <b>${esc(cookie.name)}</b>
-          <small>${token ? esc(String(token).slice(0, 12)) + '…' : 'cookie'} · ${devices.length} máy</small>
-        </div>
-        <div class="cookie-status"><b>${online}/${devices.length}</b>online</div>
-        <div class="cookie-actions">
-          <button class="icon-btn tiny" type="button" data-edit="${esc(cookie.id)}" title="Sửa cookie" aria-label="Sửa cookie">${icon('i-edit', 14)}</button>
-          <button class="icon-btn tiny danger" type="button" data-del="${esc(cookie.id)}" title="Xóa cookie" aria-label="Xóa cookie">${icon('i-trash', 14)}</button>
-        </div>
-      </div>`;
-    }).join('');
-
-    list.querySelectorAll('.cookie-row[data-id]').forEach((row) => {
-      row.addEventListener('click', (event) => {
-        if (event.target.closest('[data-edit]') || event.target.closest('[data-del]')) return;
-        activeCookieFilter = activeCookieFilter === row.dataset.id ? null : row.dataset.id;
-        renderCookieList();
-        applyFilters();
-        closeModal('cookieModal');
-        const cookie = cookies.find((item) => item.id === activeCookieFilter);
-        if (cookie) toast(`Đang lọc: ${cookie.name}`, 'info');
-      });
-    });
-
-    list.querySelectorAll('[data-edit]').forEach((button) => {
-      button.addEventListener('click', (event) => {
-        event.stopPropagation();
-        const cookie = cookies.find((item) => item.id === button.dataset.edit);
-        if (cookie) openCookieModal({ tab: 'add', cookie });
-      });
-    });
-
-    list.querySelectorAll('[data-del]').forEach((button) => {
-      button.addEventListener('click', async (event) => {
-        event.stopPropagation();
-        const cookie = cookies.find((item) => item.id === button.dataset.del);
-        if (!cookie) return;
-        const ok = await confirmAction({
-          title: 'Xóa cookie',
-          text: `Xóa "${cookie.name}" khỏi trình duyệt này? Máy sẽ biến mất khỏi lưới.`,
-          ok: 'Xóa cookie',
-        });
-        if (!ok) return;
-        for (const k of [...frames.keys()]) {
-          if (cardMeta.get(k)?.cookieId === cookie.id) stopPlayer(k);
-        }
-        cookies = cookies.filter((item) => item.id !== cookie.id);
-        sessions.delete(cookie.id);
-        if (activeCookieFilter === cookie.id) activeCookieFilter = null;
-        saveCookies();
-        renderCookieList();
-        renderTrialList();
-        renderAlerts();
-        await loadAll({ force: true });
-        toast('Đã xóa cookie.', 'ok');
-      });
-    });
+    list.innerHTML = entries.map(entryRowHtml).join('');
+    bindEntryActions(list);
+    renderEntryLists();
   }
 
   function switchCookieTab(tab) {
@@ -1866,10 +2144,10 @@
     });
     if (!ok) return;
     try {
-      const response = await api('/cloud-manager/api/action', {
+      // Route riêng cho đổi máy; /cloud-manager/api/action cũ vẫn là alias.
+      const response = await api('/cloud-manager/api/device/replace', {
         cookie: meta.cookie,
         service_id: meta.sid,
-        action: 'replace',
       });
       if (response.ok === false) throw new Error(response.error || 'Không đổi được máy.');
       toast('Đã gửi yêu cầu đổi máy. Đang tải lại…', 'ok');
@@ -1985,6 +2263,34 @@
 
   $('#cookieBtn').addEventListener('click', () => {
     openCookieModal({ tab: cookies.length ? 'list' : 'add' });
+  });
+  $('#cmAddCookieBtn')?.addEventListener('click', () => openCookieModal({ tab: 'add' }));
+  $('#cmAccountsAddCookie')?.addEventListener('click', () => openCookieModal({ tab: 'add' }));
+  const openLinkModal = () => {
+    vsEditId = null;
+    $('#vsphoneName').value = '';
+    $('#vsphoneUrl').value = '';
+    $('#vsphoneError').textContent = '';
+    renderVsList();
+    openModal('vsphoneModal');
+  };
+  $('#cmAddLinkBtn')?.addEventListener('click', openLinkModal);
+  $('#cmAccountsAddLink')?.addEventListener('click', openLinkModal);
+  $('#cmBuyAccountBtn')?.addEventListener('click', () => openBuyModal('account'));
+  $('#cmBuyDeviceBtn')?.addEventListener('click', () => openBuyModal('device'));
+  $('#cmBuyAccountSubmit')?.addEventListener('click', buyAccountFromManager);
+  $('#cmBuyCloudSubmit')?.addEventListener('click', buyDeviceFromManager);
+  $('#cmBuyCloudProvider')?.addEventListener('change', syncCmBuyCloudMode);
+  $('#cmMainTabs')?.addEventListener('click', (event) => {
+    const button = event.target.closest('[data-cm-tab]');
+    if (button) setCmTab(button.dataset.cmTab);
+  });
+  $('#cmEntryTabs')?.addEventListener('click', (event) => {
+    const button = event.target.closest('[data-entry-filter]');
+    if (button) setEntryFilter(button.dataset.entryFilter);
+  });
+  $$('#cmBuyModal [data-cm-buy-tab]').forEach((button) => {
+    button.addEventListener('click', () => setBuyTab(button.dataset.cmBuyTab));
   });
   grid.addEventListener('click', (event) => {
     if (event.target.closest?.('#deviceAddCard')) openCookieModal({ tab: 'add' });
@@ -2217,6 +2523,9 @@
     renderCookieList();
     renderTrialList();
     renderVsList();
+    renderEntryLists();
+    syncCmBuyCloudMode();
+    setCmTab('devices');
 
     if (cookies.length) renderSkeletons(cookies.length);
     else rebuildGrid();

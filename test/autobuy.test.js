@@ -89,6 +89,83 @@ test('claim: gửi đúng /claim, provider chuẩn hoá, claimProxies và header
     }
 });
 
+test('share: POST /share đúng body/header, chỉ VM/VS, trả link từ response', async () => {
+    const calls = [];
+    const original = global.fetch;
+    global.fetch = async (url, init) => {
+        calls.push({ url: String(url), init });
+        return new Response(JSON.stringify({
+            provider: 'vs', service: 'VSPhone', shareUrl: 'https://cloud.vsphone.com/screen/share/abc123',
+        }), { status: 200 });
+    };
+    try {
+        assert.equal(autobuy.isShareableProvider('VSPhone'), true);
+        assert.equal(autobuy.isShareableProvider('vm'), true);
+        assert.equal(autobuy.isShareableProvider('umo'), false);
+        assert.equal(autobuy.normalizeShareHours('12'), 12);
+        assert.equal(autobuy.normalizeShareHours(0), 1);
+        assert.equal(autobuy.normalizeShareHours(999), 168);
+        assert.equal(autobuy.normalizeShareHours('abc'), 12);
+
+        const result = await autobuy.share({ provider: 'vs', account: 'a@b.c|pass', shareHours: 12 });
+        assert.equal(result.ok, true);
+        assert.equal(result.status, 200);
+        assert.equal(result.provider, 'vs');
+        assert.equal(result.service, 'VSPhone');
+        assert.equal(result.link, 'https://cloud.vsphone.com/screen/share/abc123');
+        assert.equal(calls.length, 1);
+        assert.equal(calls[0].url, `${autobuy.DEFAULT_URL}/share`);
+        assert.equal(calls[0].init.method, 'POST');
+        assert.equal(calls[0].init.headers['x-api-key'], 'sk-asynctas');
+        assert.equal(calls[0].init.headers['Content-Type'], 'application/json');
+        assert.deepEqual(JSON.parse(calls[0].init.body), { provider: 'vs', account: 'a@b.c|pass', shareHours: 12 });
+    } finally {
+        global.fetch = original;
+    }
+});
+
+test('share: chặn provider ngoài whitelist và account rỗng, không gọi mạng', async () => {
+    const calls = [];
+    const original = global.fetch;
+    global.fetch = async (...args) => { calls.push(args); throw new Error('không được gọi mạng'); };
+    try {
+        for (const provider of ['umo', 'bb', 'ug', '']) {
+            const result = await autobuy.share({ provider, account: 'a@b.c|pass' });
+            assert.equal(result.ok, false);
+            assert.equal(result.status, 400);
+            assert.match(result.message, /VM\/VS/);
+        }
+        const empty = await autobuy.share({ provider: 'vm', account: '   ' });
+        assert.equal(empty.ok, false);
+        assert.match(empty.message, /Thiếu tài khoản/);
+        assert.equal(calls.length, 0);
+    } finally {
+        global.fetch = original;
+    }
+});
+
+test('share: giữ status upstream 400/401/500/502/504 và báo lỗi tiếng Việt', async () => {
+    const original = global.fetch;
+    const cases = [
+        [400, '{"error":"provider và account bắt buộc"}', /yêu cầu không hợp lệ/],
+        [401, '{"error":"invalid api key"}', /API key không hợp lệ/],
+        [500, '{"error":"claim failed"}', /lỗi provider/],
+        [502, '{"error":"bad gateway"}', /502/],
+        [504, '{"error":"timeout"}', /504/],
+    ];
+    try {
+        for (const [status, body, pattern] of cases) {
+            global.fetch = async () => new Response(body, { status });
+            const result = await autobuy.share({ provider: 'vm', account: 'a@b.c|pass' });
+            assert.equal(result.ok, false);
+            assert.equal(result.status, status, `phải giữ status ${status}`);
+            assert.match(result.message, pattern);
+        }
+    } finally {
+        global.fetch = original;
+    }
+});
+
 test('takeAccount: gọi đúng /reg_umo và parse account', async () => {
     const calls = [];
     const original = global.fetch;

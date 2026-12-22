@@ -44,6 +44,7 @@ const bypass = require('./bypass');
 const tempmail = require('./tempmail');
 const hostIp = require('./host-ip');
 const ads = require('./ads');
+const cloudShare = require('./cloud-share');
 const cloudStock = require('./public/cloud-stock');
 const notepad = require('./notepad');
 const profileLimits = require('./profile-limits');
@@ -755,7 +756,7 @@ const CAPTCHA_PROOF_PATHS = [
     /^\/api\/transfers$/,
     /^\/api\/topup\/(cards|bank\/request)$/,
     /^\/api\/shop\/buy$/,
-    /^\/api\/device\/(buycloud|reg|meows|vmos-free|vsphone\/getss)$/,
+    /^\/api\/device\/(buycloud|reg|meows|vmos-free|vsphone\/(getss|account))$/,
 ];
 
 function captchaProofEnforced() {
@@ -2758,6 +2759,8 @@ router.post('/api/device/buycloud', requireAuth, ah(async (req, res) => {
                 newBalance,
                 requestId: result.requestId,
                 confirmed: result.confirmed,
+                // UGPhone không có link share AutoBuy: giữ shape nhất quán.
+                share: null,
             });
         }
 
@@ -2775,7 +2778,63 @@ router.post('/api/device/buycloud', requireAuth, ah(async (req, res) => {
             price: cost,
             accounts: result.message,
         });
-        res.json({ ok: true, message: result.message, provider: name, backend: 'hanami', server, cost, newBalance });
+        // Tuỳ chọn "lấy link share" (mặc định BẬT ở form): lỗi share chỉ là
+        // cảnh báo, KHÔNG làm hỏng giao dịch mua máy đã thành công.
+        let shareInfo = null;
+        if (cloudShare.parseShareFlag(req.body.share)) {
+            shareInfo = await cloudShare.shareAfterPurchase({
+                provider,
+                account: inputData,
+                shareHours: req.body.shareHours,
+                share: (payload) => autobuy.share(payload),
+            });
+        }
+        res.json({
+            ok: true,
+            message: result.message,
+            provider: name,
+            backend: 'hanami',
+            server,
+            cost,
+            newBalance,
+            share: shareInfo,
+        });
+    } finally {
+        busyUsers.delete(key);
+    }
+}));
+
+/**
+ * Lấy lại link share AutoBuy cho account đã mua (nút "Thử lại" sau khi mua máy
+ * thành công nhưng share lỗi). Không trừ xu: đây không phải giao dịch mua.
+ */
+router.post('/api/device/share', requireAuth, ah(async (req, res) => {
+    const provider = cloudShare.normalizeShareProvider(req.body.provider);
+    if (!provider) return res.status(400).json({ error: 'Chỉ VM/VS mới lấy được link share.' });
+    const account = cloudShare.buildShareAccount(req.body.account || req.body.inputData);
+    if (!account) return res.status(400).json({ error: 'Dữ liệu không đúng dạng tài khoản|mật khẩu để lấy link share.' });
+
+    const key = balanceKey(req.webUser);
+    if (!rateLimit(`deviceshare:${key}`, 10, 60 * 1000)) {
+        return res.status(429).json({ error: 'Quá nhiều lần lấy link share, thử lại sau.' });
+    }
+    if (busyUsers.has(key)) return res.status(409).json({ error: 'Bạn đang có thao tác khác, thử lại sau.' });
+    busyUsers.add(key);
+    try {
+        const result = await autobuy.share({ provider: provider.toLowerCase(), account, shareHours: req.body.shareHours });
+        if (!result.ok) {
+            // Giữ status upstream (400/401/500/502/504) để client phân loại lỗi.
+            return res.status(400).json({ error: result.message, upstreamStatus: result.status ?? null, provider: result.provider || provider });
+        }
+        hook('web:device:share', { userKey: key, provider, shareHours: result.shareHours, hasLink: !!result.link });
+        res.json({
+            ok: true,
+            provider: result.provider,
+            service: result.service,
+            shareHours: result.shareHours,
+            link: result.link,
+            message: result.message,
+        });
     } finally {
         busyUsers.delete(key);
     }
@@ -2882,13 +2941,49 @@ router.post('/api/device/autobuy', requireAuth, ah(async (req, res) => {
     }
 }));
 
+/**
+ * Mua 1 account VSPhone từ pool AutoBuy (/reg_vs), chỉ trừ xu khi có account.
+ * Tách khỏi /api/device/meows vì đây là hành động AutoBuy, không phải Meows;
+ * route cũ `/api/device/meows` với provider VS vẫn được giữ làm alias.
+ */
+async function buyVsphoneAccount(req, res) {
+    const cost = economy.snapshot().deviceCosts.VSA || 150;
+    const key = balanceKey(req.webUser);
+    if (busyUsers.has(key)) return res.status(409).json({ error: 'Bạn đang có thao tác khác, thử lại sau.' });
+    const balance = await db.getCoins(key);
+    if (balance < cost) return res.status(400).json({ error: `Bạn không đủ coin (cần ${cost}). Số dư: ${balance}.` });
+    const stockError = cloudStockBlock('vs');
+    if (stockError) return res.status(400).json({ error: stockError });
+
+    busyUsers.add(key);
+    try {
+        const result = await autobuy.takeAccount('vs');
+        if (!result.ok) return res.status(400).json({ error: result.message });
+        const newBalance = await db.updateCoins(key, -cost);
+        await recordDevicePurchase(req.webUser, {
+            itemId: 'device-vsphone', itemName: 'VSPhone account', price: cost, accounts: result.copyText,
+        });
+        hook('web:device:vsphone', { userKey: key, cost, newBalance, source: 'autobuy' });
+        return res.json({
+            ok: true, provider: 'VSPhone', kind: 'autobuy', cost, newBalance,
+            account: result.account,
+            password: result.password || null,
+            copyText: result.copyText,
+            message: result.message,
+        });
+    } finally {
+        busyUsers.delete(key);
+    }
+}
+
+router.post('/api/device/vsphone/account', requireAuth, ah(buyVsphoneAccount));
+
 // Mua device qua Meows (giá mặc định đọc từ economy: UGPhone, VSPhone 6h/8-11h, UmoCloud)
 router.post('/api/device/meows', requireAuth, ah(async (req, res) => {
     const provider = String(req.body.provider || '').toUpperCase();
-    // VSPhone account 100 xu; các dịch vụ khác theo bảng giá.
-    const cost = provider === 'VS'
-        ? (economy.snapshot().deviceCosts.VSA || 150)
-        : economy.snapshot().deviceCosts[provider];
+    // VSPhone account là luồng AutoBuy đã tách route riêng: giữ alias cũ.
+    if (provider === 'VS') return buyVsphoneAccount(req, res);
+    const cost = economy.snapshot().deviceCosts[provider];
     if (!cost) return res.status(400).json({ error: 'Dịch vụ không hợp lệ.' });
 
     const key = balanceKey(req.webUser);
@@ -2902,23 +2997,6 @@ router.post('/api/device/meows', requireAuth, ah(async (req, res) => {
 
     busyUsers.add(key);
     try {
-        // VSPhone account: lấy từ pool AutoBuy (/reg_vs), chỉ trừ xu khi có account.
-        if (provider === 'VS') {
-            const result = await autobuy.takeAccount('vs');
-            if (!result.ok) return res.status(400).json({ error: result.message });
-            const newBalance = await db.updateCoins(key, -cost);
-            await recordDevicePurchase(req.webUser, {
-                itemId: 'device-vsphone', itemName: 'VSPhone account', price: cost, accounts: result.copyText,
-            });
-            hook('web:device:vsphone', { userKey: key, cost, newBalance, source: 'autobuy' });
-            return res.json({
-                ok: true, provider: 'VSPhone', kind: 'autobuy', cost, newBalance,
-                account: result.account,
-                password: result.password || null,
-                copyText: result.copyText,
-                message: result.message,
-            });
-        }
         const result = await services.withStockMessage(() => services.buyMeows(provider));
         const newBalance = await db.updateCoins(key, -cost);
         await recordDevicePurchase(req.webUser, {

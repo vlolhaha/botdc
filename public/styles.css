@@ -3340,3 +3340,130 @@ body.admin-mode .sidebar-brand-texts { display: flex; flex-direction: column; ga
 #lb-list .lb-row, #lb-invite-list .lb-row, #lb-gmail-list .lb-row, #lb-topup-root .lb-row, #invite-mini-leaderboard .lb-row {
   padding: 7px 9px;
 }
+
+/* Buy Cloud: checkbox "lấy link share" + cảnh báo share (không chặn giao dịch). */
+.check-row {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 9px 11px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 12px;
+  cursor: pointer;
+  font-size: 13px;
+}
+.check-row input[type="checkbox"] {
+  width: 16px;
+  height: 16px;
+  flex: 0 0 auto;
+  accent-color: #7dffc4;
+}
+.warn-line { color: #ffe9b0; }
+
+/* Cloud Manager shell v2: sidebar entry list + tabs + buy modal.
+   Bố cục lấy cảm hứng từ dashboard cloud dạng tối (không copy asset/code). */
+#view-cloud-manager .cm-shell {
+  display: grid;
+  grid-template-columns: 280px minmax(0, 1fr);
+  gap: 16px;
+  align-items: start;
+}
+#view-cloud-manager .cm-sidebar {
+  position: sticky;
+  top: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 14px;
+  border-radius: 22px;
+  max-height: calc(100vh - 120px);
+}
+#view-cloud-manager .cm-sidebar-head { display: flex; align-items: center; justify-content: space-between; }
+#view-cloud-manager .cm-sidebar-head .eyebrow { font-size: 10.5px; letter-spacing: .12em; color: var(--muted); font-weight: 800; }
+#view-cloud-manager .cm-entry-tabs { display: flex; gap: 6px; flex-wrap: wrap; }
+#view-cloud-manager .cm-entry-tabs button {
+  border: 1px solid var(--panel-border, rgba(255, 255, 255, .16));
+  background: transparent;
+  color: var(--muted);
+  border-radius: 999px;
+  padding: 5px 10px;
+  font-size: 11.5px;
+  font-weight: 700;
+  cursor: pointer;
+}
+#view-cloud-manager .cm-entry-tabs button.active {
+  background: rgba(125, 255, 196, .14);
+  color: var(--text);
+  border-color: rgba(125, 255, 196, .4);
+}
+#view-cloud-manager .cm-entry-list { display: flex; flex-direction: column; gap: 6px; overflow: auto; min-height: 80px; }
+#view-cloud-manager .cm-entry-list.wide { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 8px; }
+#view-cloud-manager .cm-entry-row {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 8px 9px;
+  border-radius: 13px;
+  border: 1px solid transparent;
+  background: rgba(255, 255, 255, .04);
+  cursor: pointer;
+}
+#view-cloud-manager .cm-entry-row:hover { background: rgba(255, 255, 255, .09); border-color: var(--panel-border, rgba(255, 255, 255, .16)); }
+#view-cloud-manager .cm-entry-badge {
+  flex: 0 0 auto;
+  min-width: 36px;
+  text-align: center;
+  padding: 3px 6px;
+  border-radius: 8px;
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: .04em;
+  background: rgba(111, 214, 255, .16);
+  color: #bfeaff;
+}
+#view-cloud-manager .cm-entry-badge.ug { background: rgba(255, 215, 106, .15); color: #ffe9b0; }
+#view-cloud-manager .cm-entry-badge.account { background: rgba(125, 255, 196, .14); color: #d9fff0; }
+#view-cloud-manager .cm-entry-badge.share { background: rgba(255, 122, 149, .14); color: #ffbcc8; }
+#view-cloud-manager .cm-entry-info { min-width: 0; flex: 1; display: flex; flex-direction: column; }
+#view-cloud-manager .cm-entry-info b { font-size: 12.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#view-cloud-manager .cm-entry-info small { color: var(--muted); font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#view-cloud-manager .cm-entry-actions { display: flex; gap: 2px; opacity: .75; }
+#view-cloud-manager .cm-entry-row:hover .cm-entry-actions { opacity: 1; }
+#view-cloud-manager .cm-sidebar-foot { margin-top: auto; }
+#view-cloud-manager .cm-main { min-width: 0; display: flex; flex-direction: column; gap: 14px; }
+#view-cloud-manager .cm-main-tabs {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px;
+  border-radius: 16px;
+  background: rgba(255, 255, 255, .05);
+  border: 1px solid var(--panel-border, rgba(255, 255, 255, .16));
+}
+#view-cloud-manager .cm-main-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 8px 12px;
+  border: 0;
+  border-radius: 11px;
+  background: transparent;
+  color: var(--muted);
+  font-weight: 700;
+  font-size: 12.5px;
+  cursor: pointer;
+}
+#view-cloud-manager .cm-main-tab b { font-size: 11px; padding: 1px 6px; border-radius: 999px; background: rgba(255, 255, 255, .1); }
+#view-cloud-manager .cm-main-tab.active { background: linear-gradient(135deg, rgba(162, 255, 217, .95), rgba(111, 214, 255, .95)); color: #032018; }
+#view-cloud-manager .cm-main-tab.active b { background: rgba(3, 32, 24, .18); }
+#view-cloud-manager .cm-tab-spacer { flex: 1; }
+#view-cloud-manager .cm-count-note { padding-right: 10px; color: var(--muted); font-size: 12px; }
+#view-cloud-manager .cm-panel { display: flex; flex-direction: column; gap: 14px; }
+#view-cloud-manager .cm-accounts-card { padding: 18px; border-radius: 22px; display: flex; flex-direction: column; gap: 14px; }
+#view-cloud-manager .cm-accounts-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+#view-cloud-manager .cm-accounts-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+#view-cloud-manager .cm-buy-card .pane { display: flex; flex-direction: column; gap: 12px; }
+@media (max-width: 980px) {
+  #view-cloud-manager .cm-shell { grid-template-columns: 1fr; }
+  #view-cloud-manager .cm-sidebar { position: static; max-height: none; }
+}

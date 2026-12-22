@@ -2438,6 +2438,11 @@ async function getCloudStatus({
     }
 }
 
+/** Kết quả Cloud Status gần nhất đã tính (KHÔNG gọi API/mạng). Dùng để chặn mua khi hết máy. */
+function peekCloudStatus() {
+    return cloudStatusCache ? cloudStatusCache.value : null;
+}
+
 /** Job nền: đọc tồn trial VMOS từ API chính chủ rồi lưu gist (secret). Gist vẫn ghi 5p/lần. */
 async function runCloudStatusProbeJob({
     minIntervalMs = 4 * 60 * 1000,
@@ -2845,6 +2850,7 @@ module.exports = {
     getVsphoneCloudOfficialState,
     vsphoneStateFromGist,
     getCloudStatus,
+    peekCloudStatus,
     probeVmosCloudStatus,
     runCloudStatusProbeJob,
     startVmosCloudStatusScheduler,

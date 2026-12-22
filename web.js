@@ -25,6 +25,7 @@ const giftcodes = require('./giftcodes');
 const notifications = require('./notifications');
 const logBuffer = require('./log-buffer');
 const twofa = require('./twofa');
+const pin2fa = require('./pin-2fa');
 const invites = require('./invites');
 const acapcha = require('./acapcha');
 const adminRoles = require('./admin-roles');
@@ -43,6 +44,9 @@ const bypass = require('./bypass');
 const tempmail = require('./tempmail');
 const hostIp = require('./host-ip');
 const ads = require('./ads');
+const cloudStock = require('./public/cloud-stock');
+const notepad = require('./notepad');
+const profileLimits = require('./profile-limits');
 const { getTodayString, nextVnMidnightIso, generateUniqueLinkToken, sha256, randomId, hashPassword, verifyPassword } = require('./utils');
 
 const router = express.Router();
@@ -179,6 +183,17 @@ async function hasAnyAdminRole(webUser) {
 
 function balanceKey(user) {
     return user.discord_id ? String(user.discord_id) : `web_${user.id}`;
+}
+
+/**
+ * Chặn mua khi Cloud Status mới nhất báo provider hết máy.
+ * Trả thông điệp lỗi (đúng câu quy ước) hoặc '' khi được mua.
+ * Chỉ đọc cache - không gọi provider/API mạng trong request mua.
+ */
+function cloudStockBlock(provider) {
+    let status = null;
+    try { status = services.peekCloudStatus(); } catch (e) { /* lỗi status không chặn mua */ }
+    return cloudStock.isOutOfStock(status, provider) ? cloudStock.outOfStockMessage(provider) : '';
 }
 
 /**
@@ -358,11 +373,16 @@ async function publicUser(user) {
     let background = DEFAULT_BACKGROUND_URL;
     let youtubeUrl = DEFAULT_YOUTUBE_URL;
     let discordUrl = DEFAULT_DISCORD_URL;
+    let displayName = user.username;
+    let displayNameChanges = profileLimits.displayNameChangeState(0);
     try {
         theme = (await db.getKv(`theme:${user.id}`)) === 'classic' ? 'classic' : 'bubble';
         background = (await db.getKv('admin_background_url')) || DEFAULT_BACKGROUND_URL;
         youtubeUrl = (await db.getKv('youtube_url')) || DEFAULT_YOUTUBE_URL;
         discordUrl = (await db.getKv('discord_url')) || DEFAULT_DISCORD_URL;
+        displayName = (await db.getKv(`display_name:${user.id}`)) || user.username;
+        const usedToday = Number(await db.getKv(`display_name_changes:${getTodayString()}:${user.id}`)) || 0;
+        displayNameChanges = profileLimits.displayNameChangeState(usedToday);
     } catch (e) { /* bỏ qua */ }
     let inviteInfo = null;
     try { inviteInfo = await invites.infoFor(user); }
@@ -370,6 +390,8 @@ async function publicUser(user) {
     return {
         id: user.id,
         username: user.username,
+        displayName,
+        displayNameChanges,
         discordId: user.discord_id || null,
         linked: !!user.discord_id,
         isAdmin: admin,
@@ -556,6 +578,20 @@ async function cleanupExpiredKv() {
     }
 }
 setInterval(() => { cleanupExpiredKv().catch(() => {}); }, 30 * 60 * 1000).unref?.();
+
+// Notepad cần body tới 5MB trong khi parser chung chỉ 2MB. Parser riêng phải
+// đứng TRƯỚC parser chung (express.json tự bỏ qua khi body đã được parse).
+// Limit 8MB vì JSON còn thêm tiêu đề/escape; giới hạn 5MB thật được kiểm trong notepad.js.
+const notepadJson = express.json({ limit: '8mb' });
+router.use('/api/notepad', (req, res, next) => {
+  notepadJson(req, res, err => {
+    if (!err) return next();
+    if (err.type === 'entity.too.large') {
+      return res.status(413).json({ error: 'Ghi chú tối đa 5MB, hãy chia nhỏ nội dung.' });
+    }
+    return res.status(400).json({ error: 'Dữ liệu ghi chú không hợp lệ.' });
+  });
+});
 
 // Giữ raw body để verify chữ ký webhook nạp coin (HMAC trên chuỗi thô).
 router.use(express.json({
@@ -841,10 +877,10 @@ function twofaStatusPayload(user) {
 }
 
 /**
- * Kiểm tra mã 2FA sau khi đã xác thực đúng mật khẩu/token.
+ * Kiểm tra mã TOTP sau khi đã xác thực đúng mật khẩu/token.
  * Trả false và tự gửi response nếu từ chối; trả true nếu được tiếp tục.
  */
-async function enforceTwoFactor(res, user, rawCode) {
+async function enforceTotp(res, user, rawCode) {
     if (!twofaStatusPayload(user).enabled) return true;
     const status = twofaStatusPayload(user);
     if (status.lockedUntil) {
@@ -889,6 +925,25 @@ async function enforceTwoFactor(res, user, rawCode) {
     }
     if (Number(user.twofa_failed_attempts) || user.twofa_lock_until) {
         await db.updateWebUser(user.id, { twofa_failed_attempts: 0, twofa_lock_until: null });
+    }
+    return true;
+}
+
+/**
+ * Kiểm tra MỌI lớp 2FA đang bật: TOTP trước (giữ nguyên hành vi cũ), rồi PIN.
+ * Trả false và tự gửi response nếu từ chối; true nếu được tiếp tục.
+ */
+async function enforceTwoFactor(res, user, rawCode, rawPin) {
+    if (!(await enforceTotp(res, user, rawCode))) return false;
+    if (!(await pin2fa.hasPin(user.id))) return true;
+    const pin = String(rawPin == null ? '' : rawPin);
+    if (!pin) {
+        res.status(403).json({ error: 'Nhập PIN 2FA.', requiresTwoFactor: true, requiresPin: true });
+        return false;
+    }
+    if (!(await pin2fa.verifyPin(user.id, pin))) {
+        res.status(403).json({ error: 'PIN 2FA không đúng.', requiresTwoFactor: true, requiresPin: true });
+        return false;
     }
     return true;
 }
@@ -1020,13 +1075,14 @@ router.post('/api/auth/login', ah(async (req, res) => {
     if (!user || !verifyPassword(password, user.password_hash)) {
         return res.status(401).json({ error: 'Sai tên đăng nhập hoặc mật khẩu.' });
     }
-    if (!(await enforceTwoFactor(res, user, req.body.code))) return;
+    if (!(await enforceTwoFactor(res, user, req.body.code, req.body.pin))) return;
     if (!usernameHasLetter(user.username)) {
         return res.status(403).json({
             error: 'Tên đăng nhập của bạn chỉ có số. Hãy đổi tên trước khi tiếp tục.',
             requiresUsernameChange: true,
             currentUsername: user.username,
             twofaEnabled: !!user.twofa_enabled,
+            pinEnabled: await pin2fa.hasPin(user.id),
         });
     }
     if (!(await bindDevice(req, res, user.id, adminBypass))) return;
@@ -1055,7 +1111,7 @@ router.post('/api/auth/claim-username', ah(async (req, res) => {
     if (!verifyPassword(password, user.password_hash) && !(tokenUser && tokenUser.id === user.id)) {
         return res.status(401).json({ error: 'Thông tin xác thực không đúng.' });
     }
-    if (!(await enforceTwoFactor(res, user, req.body.code))) return;
+    if (!(await enforceTwoFactor(res, user, req.body.code, req.body.pin))) return;
     if (!/^[a-zA-Z0-9_]{3,24}$/.test(newUsername) || !usernameHasLetter(newUsername)) {
         return res.status(400).json({ error: 'Tên mới 3-24 ký tự, có ít nhất 1 chữ cái.' });
     }
@@ -1089,13 +1145,14 @@ router.post('/api/auth/discord-token', ah(async (req, res) => {
     }
     const user = await db.getWebUserByLinkToken(token);
     if (!user) return res.status(401).json({ error: 'Token không hợp lệ hoặc đã hết hạn.' });
-    if (!(await enforceTwoFactor(res, user, req.body.code))) return;
+    if (!(await enforceTwoFactor(res, user, req.body.code, req.body.pin))) return;
     if (!usernameHasLetter(user.username)) {
         return res.status(403).json({
             error: 'Tên đăng nhập của bạn chỉ có số. Hãy đổi tên trước khi tiếp tục.',
             requiresUsernameChange: true,
             currentUsername: user.username,
             twofaEnabled: !!user.twofa_enabled,
+            pinEnabled: await pin2fa.hasPin(user.id),
             token,
         });
     }
@@ -1218,7 +1275,7 @@ router.post('/api/auth/forgot', ah(async (req, res) => {
         return res.status(502).json({ error: `Không gửi được mã qua Discord: ${e.message}` });
     }
     hook('web:auth:forgot', { userId: user.id });
-    res.json({ ok: true, message: 'Đã gửi mã qua tin nhắn Discord.' });
+    res.json({ ok: true, message: 'Đã gửi mã qua tin nhắn Discord.', pinRequired: await pin2fa.hasPin(user.id) });
 }));
 
 router.post('/api/auth/forgot/resend', ah(async (req, res) => {
@@ -1253,6 +1310,15 @@ router.post('/api/auth/forgot/verify', ah(async (req, res) => {
     if (newPassword.length < 6) return res.status(400).json({ error: 'Mật khẩu mới tối thiểu 6 ký tự.' });
     const user = await db.getWebUserByUsername(username);
     if (!user) return res.status(404).json({ error: 'Không tìm thấy tài khoản.' });
+
+    // PIN 2FA (nếu bật) phải khớp trước khi cho đặt lại mật khẩu.
+    if (await pin2fa.hasPin(user.id)) {
+        const pin = String(req.body.pin || '');
+        if (!pin) return res.status(400).json({ error: 'Tài khoản có PIN 2FA, hãy nhập PIN.', requiresPin: true });
+        if (!(await pin2fa.verifyPin(user.id, pin))) {
+            return res.status(400).json({ error: 'PIN 2FA không đúng.', requiresPin: true });
+        }
+    }
 
     let result;
     try {
@@ -1456,7 +1522,7 @@ router.post('/api/profile/unlink-discord', requireAuth, ah(async (req, res) => {
 // ==================== 2FA ====================
 router.get('/api/2fa/status', requireAuth, ah(async (req, res) => {
     res.set('Cache-Control', 'no-store');
-    res.json(twofaStatusPayload(req.webUser));
+    res.json({ ...twofaStatusPayload(req.webUser), pinEnabled: await pin2fa.hasPin(req.webUser.id) });
 }));
 
 /** Tạo secret nhưng chưa bật; user phải nhập 1 mã đúng để xác nhận. */
@@ -1516,7 +1582,7 @@ router.post('/api/2fa/enable', requireAuth, ah(async (req, res) => {
 
 router.post('/api/2fa/disable', requireAuth, ah(async (req, res) => {
     if (!req.webUser.twofa_enabled) return res.json({ ok: true, ...twofaStatusPayload(req.webUser) });
-    if (!(await enforceTwoFactor(res, req.webUser, req.body && req.body.code))) return;
+    if (!(await enforceTotp(res, req.webUser, req.body && req.body.code))) return;
     await db.updateWebUser(req.webUser.id, {
         twofa_enabled: false,
         twofa_secret: null,
@@ -1527,19 +1593,111 @@ router.post('/api/2fa/disable', requireAuth, ah(async (req, res) => {
     res.json({ ok: true, ...twofaStatusPayload({ ...req.webUser, twofa_enabled: false, twofa_secret: null }) });
 }));
 
+// ==================== PIN 2FA (lớp phụ, độc lập với TOTP) ====================
+router.get('/api/2fa/pin/status', requireAuth, ah(async (req, res) => {
+    res.set('Cache-Control', 'no-store');
+    res.json({ enabled: await pin2fa.hasPin(req.webUser.id), minLength: pin2fa.PIN_MIN, maxLength: pin2fa.PIN_MAX });
+}));
+
+/** Đặt/bật PIN: cần mật khẩu web hiện tại; lưu hash trong KV, không lưu PIN thô. */
+router.post('/api/2fa/pin', requireAuth, ah(async (req, res) => {
+    if (!rateLimit(`2fa-pin:${req.webUser.id}`, 10, 15 * 60 * 1000)) {
+        return res.status(429).json({ error: 'Thao tác PIN quá nhiều lần, vui lòng đợi 15 phút.' });
+    }
+    if (!verifyPassword(String(req.body.password || ''), req.webUser.password_hash)) {
+        return res.status(400).json({ error: 'Mật khẩu không đúng.' });
+    }
+    let pin;
+    try { pin = pin2fa.validatePin(req.body.pin); }
+    catch (e) { return res.status(e.status || 400).json({ error: e.message }); }
+    await pin2fa.setPin(req.webUser.id, pin);
+    hook('web:2fa:pin-enabled', { id: req.webUser.id });
+    res.json({ ok: true, enabled: true });
+}));
+
+/** Tắt PIN: cần mật khẩu web (và mã TOTP nếu TOTP đang bật). */
+router.delete('/api/2fa/pin', requireAuth, ah(async (req, res) => {
+    if (!rateLimit(`2fa-pin:${req.webUser.id}`, 10, 15 * 60 * 1000)) {
+        return res.status(429).json({ error: 'Thao tác PIN quá nhiều lần, vui lòng đợi 15 phút.' });
+    }
+    if (!verifyPassword(String(req.body.password || ''), req.webUser.password_hash)) {
+        return res.status(400).json({ error: 'Mật khẩu không đúng.' });
+    }
+    if (!(await enforceTotp(res, req.webUser, req.body.code))) return;
+    await pin2fa.disablePin(req.webUser.id);
+    hook('web:2fa:pin-disabled', { id: req.webUser.id });
+    res.json({ ok: true, enabled: false });
+}));
+
 router.post('/api/profile/username', requireAuth, ah(async (req, res) => {
     const newUsername = String(req.body.username || '').trim();
-    const password = String(req.body.password || '');
-    if (!verifyPassword(password, req.webUser.password_hash)) return res.status(400).json({ error: 'Mật khẩu không đúng.' });
-    if (!/^[a-zA-Z0-9_]{3,24}$/.test(newUsername) || !usernameHasLetter(newUsername)) {
-        return res.status(400).json({ error: 'Tên mới 3-24 ký tự, có ít nhất 1 chữ cái.' });
+    // Bot gọi nội bộ qua invokeApi (đã xác thực Discord); HTTP thật vẫn cần mật khẩu.
+    if (req.internal !== true) {
+        const password = String(req.body.password || '');
+        if (!verifyPassword(password, req.webUser.password_hash)) return res.status(400).json({ error: 'Mật khẩu không đúng.' });
+    }
+    // Validate y như đăng ký.
+    if (!/^[a-zA-Z0-9_]{3,24}$/.test(newUsername)) {
+        return res.status(400).json({ error: 'Tên đăng nhập 3-24 ký tự, chỉ gồm chữ, số và dấu gạch dưới.' });
+    }
+    if (!usernameHasLetter(newUsername)) return res.status(400).json({ error: 'Tên đăng nhập phải có ít nhất 1 chữ cái.' });
+    if (newUsername.toLowerCase() === String(req.webUser.username || '').toLowerCase()) {
+        return res.status(400).json({ error: 'Tên mới trùng tên đăng nhập hiện tại.' });
     }
     const exists = await db.getWebUserByUsername(newUsername);
     if (exists && exists.id !== req.webUser.id) return res.status(409).json({ error: 'Tên này đã được dùng.' });
-    await db.updateWebUser(req.webUser.id, { username: newUsername, username_lower: newUsername.toLowerCase() });
+
+    // Đổi tên đăng nhập tốn 10.000 coin: trừ có điều kiện trước, hoàn nếu update lỗi.
+    const key = balanceKey(req.webUser);
+    const cost = profileLimits.USERNAME_CHANGE_COST;
+    const debit = await db.tryDebitCoins(key, cost);
+    if (!debit.ok) {
+        return res.status(400).json({ error: `Không đủ coin để đổi tên đăng nhập (cần ${cost}). Số dư: ${debit.balance}.` });
+    }
+    try {
+        await db.updateWebUser(req.webUser.id, { username: newUsername, username_lower: newUsername.toLowerCase() });
+    } catch (e) {
+        await db.updateCoins(key, cost).catch(() => {});
+        throw e;
+    }
+    req.webUser.username = newUsername;
+    req.webUser.username_lower = newUsername.toLowerCase();
     await refreshSessionUser(req);
-    hook('web:profile:username', { id: req.webUser.id, username: newUsername });
-    res.json({ ok: true, username: newUsername });
+    hook('web:profile:username', { id: req.webUser.id, username: newUsername, cost, newBalance: debit.balance });
+    res.json({ ok: true, username: newUsername, cost, newBalance: debit.balance });
+}));
+
+// Đổi tên hiển thị: miễn phí nhưng tối đa 2 lần/ngày (đếm theo ngày VN trong KV).
+const displayNameLocks = new Set();
+router.post('/api/profile/display-name', requireAuth, ah(async (req, res) => {
+    const userId = req.webUser.id;
+    if (displayNameLocks.has(userId)) return res.status(409).json({ error: 'Đang xử lý, thử lại sau.' });
+    displayNameLocks.add(userId);
+    try {
+        let displayName;
+        try { displayName = profileLimits.validateDisplayName(req.body.displayName); }
+        catch (e) { return res.status(e.status || 400).json({ error: e.message }); }
+
+        const current = (await db.getKv(`display_name:${userId}`)) || req.webUser.username;
+        if (displayName === current) return res.status(400).json({ error: 'Tên hiển thị mới trùng tên hiện tại.' });
+
+        const counterKey = `display_name_changes:${getTodayString()}:${userId}`;
+        const used = Number(await db.getKv(counterKey)) || 0;
+        const limit = profileLimits.displayNameChangeState(used);
+        if (!limit.allowed) {
+            return res.status(429).json({
+                error: `Bạn đã đổi tên hiển thị ${limit.limit} lần hôm nay, hãy quay lại sau 0h giờ VN.`,
+                ...limit,
+            });
+        }
+        await db.setKv(`display_name:${userId}`, displayName);
+        await db.setKv(counterKey, String(limit.used + 1));
+        const next = profileLimits.displayNameChangeState(limit.used + 1);
+        hook('web:profile:display-name', { id: userId, displayName, used: next.used });
+        res.json({ ok: true, displayName, ...next });
+    } finally {
+        displayNameLocks.delete(userId);
+    }
 }));
 
 router.post('/api/profile/theme', requireAuth, ah(async (req, res) => {
@@ -1848,6 +2006,67 @@ router.post('/api/bypass', requireAuth, ah(async (req, res) => {
         ok: true, provider: entry.id, text: result.text,
         url: result.url || null, cost: result.cost, newBalance: result.newBalance,
     });
+}));
+
+// ==================== NOTEPAD (Ghi chú lưu Gist) ====================
+/** Link thường (mở view trong dashboard) + link raw text của ghi chú. */
+function notepadLinks(req, id) {
+    const host = req.get('host') || process.env.RENDER_DOMAIN || 'localhost';
+    const base = `${String(req.protocol || 'https')}://${String(host).replace(/^https?:\/\//, '').replace(/\/$/, '')}`;
+    const safeId = encodeURIComponent(String(id));
+    return { viewUrl: `${base}/?note=${safeId}#notepad`, rawUrl: `${base}/api/notepad/${safeId}/raw` };
+}
+
+function sendNotepadError(res, error) {
+    if (error && error.status) return res.status(error.status).json({ error: error.message });
+    throw error;
+}
+
+router.get('/api/notepad', requireAuth, ah(async (req, res) => {
+    const notes = await notepad.listNotes(req.webUser.id);
+    res.json({ notes: notes.map(row => ({ ...notepad.publicNote(row), ...notepadLinks(req, row.id) })) });
+}));
+
+router.post('/api/notepad', requireAuth, ah(async (req, res) => {
+    try {
+        const meta = await notepad.createNote(req.webUser.id, req.body || {});
+        hook('web:notepad:created', { id: meta.id, userId: req.webUser.id, size: meta.size });
+        res.status(201).json({ note: { ...notepad.publicNote(meta), ...notepadLinks(req, meta.id) } });
+    } catch (e) { return sendNotepadError(res, e); }
+}));
+
+// Raw text: trình duyệt hiện nội dung thuần, không render HTML của user.
+router.get('/api/notepad/:id/raw', requireAuth, ah(async (req, res) => {
+    try {
+        const note = await notepad.getNote(req.webUser.id, req.params.id);
+        res.set('Content-Type', 'text/plain; charset=utf-8');
+        res.set('X-Content-Type-Options', 'nosniff');
+        res.set('Cache-Control', 'no-store');
+        res.send(note.content);
+    } catch (e) { return sendNotepadError(res, e); }
+}));
+
+router.get('/api/notepad/:id', requireAuth, ah(async (req, res) => {
+    try {
+        const note = await notepad.getNote(req.webUser.id, req.params.id);
+        res.json({ note: { ...note, ...notepadLinks(req, note.id) } });
+    } catch (e) { return sendNotepadError(res, e); }
+}));
+
+router.put('/api/notepad/:id', requireAuth, ah(async (req, res) => {
+    try {
+        const meta = await notepad.updateNote(req.webUser.id, req.params.id, req.body || {});
+        hook('web:notepad:updated', { id: meta.id, userId: req.webUser.id, size: meta.size });
+        res.json({ note: { ...notepad.publicNote(meta), ...notepadLinks(req, meta.id) } });
+    } catch (e) { return sendNotepadError(res, e); }
+}));
+
+router.delete('/api/notepad/:id', requireAuth, ah(async (req, res) => {
+    try {
+        const removed = await notepad.deleteNote(req.webUser.id, req.params.id);
+        hook('web:notepad:deleted', { id: removed.id, userId: req.webUser.id });
+        res.json({ ok: true, id: removed.id });
+    } catch (e) { return sendNotepadError(res, e); }
 }));
 
 // ==================== DONATE (trong mục Chuyển tiền) ====================
@@ -2493,6 +2712,8 @@ router.post('/api/device/buycloud', requireAuth, ah(async (req, res) => {
     if (server === '') return res.status(400).json({ error: 'UGPhone cần chọn server.' });
     if (!inputData) return res.status(400).json({ error: 'Nhập dữ liệu (tài khoản|mật khẩu hoặc Local Storage).' });
     if (provider !== 'UG' && !inputData.includes('|')) return res.status(400).json({ error: 'Định dạng: tài khoản|mật khẩu' });
+    const stockError = cloudStockBlock(provider);
+    if (stockError) return res.status(400).json({ error: stockError });
 
     const key = balanceKey(req.webUser);
     // Giá mua cloud dùng chung (mặc định 10 xu), chỉ trừ khi thành công.
@@ -2570,6 +2791,9 @@ router.post('/api/device/reg', requireAuth, ah(async (req, res) => {
     const cost = economy.snapshot().deviceCosts.VM;
     const balance = await db.getCoins(key);
     if (balance < cost) return res.status(400).json({ error: `Bạn không đủ coin (cần ${cost}). Số dư: ${balance}.` });
+    // VMOS đang hết máy (Cloud Status) thì không gọi provider.
+    const stockError = cloudStockBlock('vm');
+    if (stockError) return res.status(400).json({ error: stockError });
 
     busyUsers.add(key);
     try {
@@ -2624,6 +2848,9 @@ router.post('/api/device/autobuy', requireAuth, ah(async (req, res) => {
     const cost = autobuy.providerCost(provider, economy.snapshot().deviceCosts);
     const balance = await db.getCoins(key);
     if (balance < cost) return res.status(400).json({ error: `Bạn không đủ coin (cần ${cost}). Số dư: ${balance}.` });
+    // Provider hết máy theo Cloud Status: không gọi provider.
+    const stockError = cloudStockBlock(provider);
+    if (stockError) return res.status(400).json({ error: stockError });
 
     busyUsers.add(key);
     try {
@@ -2669,6 +2896,9 @@ router.post('/api/device/meows', requireAuth, ah(async (req, res) => {
 
     const balance = await db.getCoins(key);
     if (balance < cost) return res.status(400).json({ error: `Bạn không đủ coin (cần ${cost}). Số dư: ${balance}.` });
+    // Provider hết máy theo Cloud Status: không gọi provider.
+    const stockError = cloudStockBlock(provider);
+    if (stockError) return res.status(400).json({ error: stockError });
 
     busyUsers.add(key);
     try {
@@ -2939,6 +3169,9 @@ router.post('/api/daily/claim', requireAuth, ah(async (req, res) => {
 router.post('/api/device/vmos-free', requireAuth, ah(async (req, res) => {
     const key = balanceKey(req.webUser);
     if (busyUsers.has(key)) return res.status(409).json({ error: 'Bạn đang có thao tác khác, thử lại sau.' });
+    // VMOS đang hết máy (Cloud Status) thì không gọi provider.
+    const stockError = cloudStockBlock('vm');
+    if (stockError) return res.status(400).json({ error: stockError });
     const today = getTodayString();
     busyUsers.add(key);
     try {

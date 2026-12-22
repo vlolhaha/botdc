@@ -1147,13 +1147,56 @@ client.once('clientReady', async () => {
     } catch (e) {
         console.error('[gmail] reconcile lúc khởi động:', e.message);
     }
-    // Admin gửi thông báo từ web -> bot đăng lên mọi kênh text có quyền (không cần webhook).
+    // Admin gửi thông báo từ web -> bot đăng lên kênh thông báo (không cần webhook).
     notifications.setDiscordSender(async (message) => {
         // CHỈ gửi 1 kênh thông báo: env -> kênh tên "thông báo" -> webhook -> lỗi.
+        const webhookUrl = String(process.env.ANNOUNCEMENT_WEBHOOK_URL || '').trim();
+        const sendWebhook = async () => {
+            const res = await fetch(`${webhookUrl}?wait=true`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ content: message, allowed_mentions: { parse: [] } }),
+            });
+            if (!res.ok) throw new Error(`Webhook thông báo lỗi HTTP ${res.status}.`);
+            return { sent: 1, channel: 'webhook' };
+        };
+        const isUsableTextChannel = ch => ch && ch.isTextBased()
+            && ![ChannelType.DM, ChannelType.GroupDM, ChannelType.GuildForum].includes(ch.type);
+        const canSend = ch => {
+            const perms = ch && ch.permissionsFor(client.user);
+            return !!(perms && perms.has([PermissionsBitField.Flags.ViewChannel, PermissionsBitField.Flags.SendMessages]));
+        };
+
+        // Ưu tiên ID trong env: fetch thẳng theo ID, KHÔNG phụ thuộc cache kênh
+        // (cache có thể trống ngay sau khi bot vào guild hoặc kênh mới tạo).
+        const wantedId = String(process.env.ANNOUNCEMENT_CHANNEL_ID || '').trim();
+        if (wantedId) {
+            let channel = null;
+            let fetchError = null;
+            try {
+                channel = await client.channels.fetch(wantedId);
+            } catch (e) {
+                fetchError = e;
+            }
+            const problem = !channel
+                ? `Không tìm thấy kênh thông báo ${wantedId}: bot chưa vào server chứa kênh, ID sai hoặc kênh đã bị xoá${fetchError ? ` (${String(fetchError.message || fetchError).slice(0, 120)})` : ''}.`
+                : !isUsableTextChannel(channel)
+                    ? `Kênh thông báo ${wantedId} không phải kênh text.`
+                    : !canSend(channel)
+                        ? `Bot không có quyền Xem kênh/Gửi tin nhắn trong kênh ${wantedId} (kiểm tra quyền kênh hoặc bot đã vào server chưa).`
+                        : '';
+            if (!problem) {
+                const sent = await channel.send({ content: message, allowedMentions: { parse: [] } });
+                return { sent: 1, channelId: channel.id, channelName: channel.name, messageId: sent.id };
+            }
+            if (webhookUrl) return { ...(await sendWebhook()), warning: problem };
+            throw new Error(problem);
+        }
+
+        // Không đặt ID: dò kênh tên "thông báo"/"announcement" như trước.
         const channels = new Map();
         const collect = ch => {
-            if (!ch || !ch.isTextBased()) return;
-            if ([ChannelType.DM, ChannelType.GroupDM, ChannelType.GuildForum].includes(ch.type)) return;
+            if (!isUsableTextChannel(ch)) return;
             channels.set(ch.id, ch);
         };
         for (const ch of client.channels.cache.values()) collect(ch);
@@ -1163,29 +1206,17 @@ client.once('clientReady', async () => {
                 for (const ch of fetched.values()) collect(ch);
             } catch (e) { /* bỏ qua guild không fetch được */ }
         }
-        const canSend = ch => {
-            const perms = ch.permissionsFor(client.user);
-            return perms && perms.has([PermissionsBitField.Flags.ViewChannel, PermissionsBitField.Flags.SendMessages]);
-        };
         const decision = chooseAnnouncementTarget({
             channels: [...channels.values()],
-            channelId: process.env.ANNOUNCEMENT_CHANNEL_ID || '',
-            webhookUrl: process.env.ANNOUNCEMENT_WEBHOOK_URL || '',
+            channelId: '',
+            webhookUrl,
             canSend,
         });
         if (decision.channel) {
             const sent = await decision.channel.send({ content: message, allowedMentions: { parse: [] } });
             return { sent: 1, channelId: decision.channel.id, channelName: decision.channel.name, messageId: sent.id };
         }
-        if (decision.webhook) {
-            const res = await fetch(`${decision.webhook}?wait=true`, {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ content: message, allowed_mentions: { parse: [] } }),
-            });
-            if (!res.ok) throw new Error(`Webhook thông báo lỗi HTTP ${res.status}.`);
-            return { sent: 1, channel: 'webhook' };
-        }
+        if (decision.webhook) return await sendWebhook();
         throw new Error(decision.error);
     });
     // Mô tả lệnh đọc cùng cấu hình kinh tế/provider với web (Admin Hub → Kinh tế).
@@ -2725,7 +2756,7 @@ async function handleInteractionInner(interaction) {
         }
     }
 
-    // LỆNH /username — đồng bộ POST /api/profile/username
+    // LỆNH /username — đồng bộ POST /api/profile/username (tốn 10.000 coin)
     if (interaction.commandName === 'username') {
         const name = String(interaction.options.getString('ten_moi') || '').trim();
         if (!/^[a-zA-Z0-9_]{3,24}$/.test(name) || !/[A-Za-z]/.test(name)) {
@@ -2734,13 +2765,13 @@ async function handleInteractionInner(interaction) {
         await interaction.deferReply({ flags: MessageFlags.Ephemeral });
         try {
             const webUser = await ensureWebUserForDiscord(userId, interaction.user);
-            const exists = await db.getWebUserByUsername(name);
-            if (exists && String(exists.id) !== String(webUser.id)) {
-                return interaction.editReply({ content: '❌ Tên này đã được người khác dùng.' });
-            }
-            await db.updateWebUser(webUser.id, { username: name, username_lower: name.toLowerCase() });
-            hook('bot:profile:username', { userId, webUserId: webUser.id, username: name });
-            return interaction.editReply({ content: `✅ Đã đổi tên tài khoản web thành **${name}**.` });
+            const data = await web.invokeApi('post', '/api/profile/username', {
+                webUser,
+                internal: true,
+                body: { username: name },
+            });
+            hook('bot:profile:username', { userId, webUserId: webUser.id, username: data.username, cost: data.cost });
+            return interaction.editReply({ content: `✅ Đã đổi tên tài khoản web thành **${data.username}** (-${data.cost} coin, còn ${data.newBalance}).` });
         } catch (e) {
             return interaction.editReply({ content: `❌ Lỗi đổi tên: ${e.message}`.slice(0, 1900) });
         }

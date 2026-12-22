@@ -896,6 +896,8 @@ function showApp() {
   $('#auth-screen').classList.add('hidden');
   $('#app').classList.remove('hidden');
   renderIcons(document);
+  // Logo provider trong Buy Device/Mua nhanh: hàm có sẵn nhưng trước đây không được gọi.
+  renderProviderLogos(document);
 }
 
 $$('.auth-tab').forEach(tab => tab.addEventListener('click', () => {
@@ -915,24 +917,34 @@ function showAuthTwofaField(which, show) {
   if (show) input?.focus();
 }
 
+function showAuthPinField(which, show) {
+  const field = which === 'login' ? $('#login-pin-field') : $('#token-pin-field');
+  const input = which === 'login' ? $('#login-pin') : $('#token-pin');
+  field?.classList.toggle('hidden', !show);
+  if (show) input?.focus();
+}
+
 $('#login-form').addEventListener('submit', async e => {
   e.preventDefault();
   const password = $('#login-password').value;
   const code = $('#login-code').value.trim();
+  const pin = $('#login-pin').value;
   const captcha = await acapchaPayload();
   if (!captcha) return;
   try {
     const data = await api('/api/auth/login', {
       method: 'POST',
-      body: JSON.stringify({ username: $('#login-username').value, password, code, ...captcha }),
+      body: JSON.stringify({ username: $('#login-username').value, password, code, pin, ...captcha }),
     });
     showAuthTwofaField('login', false);
+    showAuthPinField('login', false);
     await enterApp(data.user);
   } catch (err) {
     if (err.data && err.data.requiresTwoFactor) {
-      showAuthTwofaField('login', true);
+      if (err.data.requiresPin) showAuthPinField('login', true);
+      else showAuthTwofaField('login', true);
       toast(err.message || t('auth.twofaRequired'), 'error');
-    } else if (err.data && err.data.requiresUsernameChange) promptUsernameChange(err.data, { password, code });
+    } else if (err.data && err.data.requiresUsernameChange) promptUsernameChange(err.data, { password, code, pin });
     else toast(err.message, 'error');
     // Captcha đã bị tiêu thụ ở mọi lần gửi -> luôn lấy challenge mới sau thất bại.
     await prepareAcapcha('login');
@@ -943,17 +955,20 @@ $('#token-form').addEventListener('submit', async e => {
   e.preventDefault();
   const token = $('#token-login-token').value.trim();
   const code = $('#token-code').value.trim();
+  const pin = $('#token-pin').value;
   const captcha = await acapchaPayload();
   if (!captcha) return;
   try {
-    const data = await api('/api/auth/discord-token', { method: 'POST', body: JSON.stringify({ token, code, ...captcha }) });
+    const data = await api('/api/auth/discord-token', { method: 'POST', body: JSON.stringify({ token, code, pin, ...captcha }) });
     showAuthTwofaField('token', false);
+    showAuthPinField('token', false);
     await enterApp(data.user);
   } catch (err) {
     if (err.data && err.data.requiresTwoFactor) {
-      showAuthTwofaField('token', true);
+      if (err.data.requiresPin) showAuthPinField('token', true);
+      else showAuthTwofaField('token', true);
       toast(err.message || t('auth.twofaRequired'), 'error');
-    } else if (err.data && err.data.requiresUsernameChange) promptUsernameChange({ ...err.data, token }, { code });
+    } else if (err.data && err.data.requiresUsernameChange) promptUsernameChange({ ...err.data, token }, { code, pin });
     else toast(err.message, 'error');
     await prepareAcapcha('login');
   }
@@ -968,10 +983,14 @@ function promptUsernameChange(info, credentials) {
   const twofaField = info.twofaEnabled
     ? `<label>${esc(t('auth.twofaCode'))}<input data-twofa-code inputmode="numeric" maxlength="6" placeholder="${esc(t('auth.twofaPlaceholder'))}" /></label>`
     : '';
+  const pinField = info.pinEnabled
+    ? `<label>${esc(t('auth.pin'))}<input data-pin autocomplete="off" placeholder="${esc(t('auth.pinPlaceholder'))}" /></label>`
+    : '';
   wrap.innerHTML = `
     <p class="muted">${esc(t('auth.renameDesc', { name: info.currentUsername }))}</p>
     ${passwordField}
     ${twofaField}
+    ${pinField}
     <label>${esc(t('auth.newUsername'))}<input id="rename-username" data-i18n-placeholder="auth.newUsernamePlaceholder" placeholder="${esc(t('auth.newUsernamePlaceholder'))}" /></label>`;
   openModal({
     title: t('auth.renameTitle'),
@@ -995,6 +1014,7 @@ function promptUsernameChange(info, credentials) {
                 password: isToken ? '' : (wrap.querySelector('#rename-password')?.value || ''),
                 token: isToken ? info.token : '',
                 code: info.twofaEnabled ? (wrap.querySelector('[data-twofa-code]')?.value || '') : (credentials.code || ''),
+                pin: info.pinEnabled ? (wrap.querySelector('[data-pin]')?.value || '') : (credentials.pin || ''),
               }),
             });
             closeModal();
@@ -1009,6 +1029,30 @@ function promptUsernameChange(info, credentials) {
     ],
   });
   $('#modal-root').onclick = null;
+}
+
+/** Popup 1 lần sau đăng ký: nhắc liên kết Discord / bật 2FA để khôi phục được mật khẩu. */
+function maybeShowWelcomePopup(user) {
+  if (!user || !user.id) return;
+  const key = `asynctas_welcome_${user.id}`;
+  try {
+    if (localStorage.getItem(key)) return;
+    localStorage.setItem(key, '1');
+  } catch (e) { /* chế độ riêng tư: vẫn hiện 1 lần trong phiên */ }
+  const body = document.createElement('div');
+  body.innerHTML = `<p class="muted">${esc(t('auth.welcomeAdvice'))}</p>`;
+  openModal({
+    title: t('auth.welcomeTitle'),
+    body,
+    actions: [
+      { label: t('auth.welcomeLater'), className: 'btn-ghost', onClick: closeModal },
+      { label: t('auth.welcomeLinkDiscord'), className: 'btn-soft', onClick: () => { closeModal(); switchView('profile'); } },
+      {
+        label: t('auth.welcomeEnable2fa'), className: 'btn-primary',
+        onClick: () => { closeModal(); switchView('profile'); setTimeout(() => $('#twofa-toggle-btn')?.focus(), 50); },
+      },
+    ],
+  });
 }
 
 $('#register-form').addEventListener('submit', async e => {
@@ -1029,6 +1073,7 @@ $('#register-form').addEventListener('submit', async e => {
     });
     toast(t('auth.registerSuccess'));
     await enterApp(data.user);
+    maybeShowWelcomePopup(data.user);
   } catch (err) {
     toast(err.message, 'error');
     await prepareAcapcha('register');
@@ -1056,6 +1101,7 @@ async function sendForgotCode(resend) {
       method: 'POST', body: JSON.stringify({ username }),
     });
     $('#forgot-step2')?.classList.remove('hidden');
+    $('#forgot-pin-field')?.classList.toggle('hidden', !data.pinRequired);
     showForgotResult(data.message || t('auth.forgotSent'));
   } catch (err) { showForgotResult(err.message, true); }
 }
@@ -1070,12 +1116,14 @@ $('#forgot-verify')?.addEventListener('click', async () => {
       body: JSON.stringify({
         username,
         code: String($('#forgot-code')?.value || '').trim(),
+        pin: String($('#forgot-pin')?.value || ''),
         newPassword: String($('#forgot-password')?.value || ''),
       }),
     });
     showForgotResult(t('auth.forgotDone'));
     $('#forgot-box')?.classList.add('hidden');
     if ($('#forgot-code')) $('#forgot-code').value = '';
+    if ($('#forgot-pin')) $('#forgot-pin').value = '';
     if ($('#forgot-password')) $('#forgot-password').value = '';
     if ($('#login-username')) $('#login-username').value = username;
     $('#login-password')?.focus();
@@ -1231,6 +1279,9 @@ function applyUser() {
   const adminAvatar = $('#admin-user-avatar');
   if (adminAvatar) adminAvatar.innerHTML = u.avatar ? `<img src="${esc(u.avatar)}" alt="" />` : short;
   setText('#profile-username', u.username);
+  setText('#profile-display-name', u.displayName || u.username);
+  const nameLimit = u.displayNameChanges || { remaining: 2, limit: 2 };
+  setText('#display-name-left', `${num(nameLimit.remaining)}/${num(nameLimit.limit)}`);
   const profileBadge = $('#profile-badge');
   if (profileBadge) profileBadge.innerHTML = userBadgeHtml(u);
   setText('#profile-balance', t('profile.coinUnit', { amount: num(u.balance) }));
@@ -1389,14 +1440,21 @@ function syncSidebar(view) {
   const NAV_GROUPS = {
     tasks: TASK_VIEWS,
     leaderboard: LEADERBOARD_VIEWS,
-    tools: ['bypass', 'tempmail', 'transfer'],
+    tools: ['bypass', 'tempmail', 'notepad', 'transfer'],
     clouds: ['buydevice', 'cloud-manager', 'cloudstatus'],
     wallet: ['topup', 'withdraw'],
   };
   const openGroups = Object.keys(NAV_GROUPS).filter(group => NAV_GROUPS[group].includes(view));
   Object.keys(NAV_GROUPS).forEach(group => setNavGroupOpen(group, openGroups.includes(group)));
-  $$('#nav .nav-item').forEach(n => n.classList.toggle('active',
-    n.dataset.view === view || (n.dataset.navGroup && openGroups.includes(n.dataset.navGroup))));
+  // Luôn truyền boolean cho classList.toggle: điều kiện cũ trả `undefined`
+  // khi mục không có data-nav-group nên class active bị đảo lung tung.
+  const navUtils = window.NavUtils;
+  $$('#nav .nav-item').forEach(n => {
+    const active = navUtils
+      ? navUtils.isNavItemActive({ view: n.dataset.view, navGroup: n.dataset.navGroup }, view, openGroups)
+      : !!(n.dataset.view === view || (n.dataset.navGroup && openGroups.includes(n.dataset.navGroup)));
+    n.classList.toggle('active', !!active);
+  });
   $$('#nav .nav-subitem').forEach(n => n.classList.toggle('active', n.dataset.view === view));
   if (seller) showSellerPanel('overview');
   if (admin) showAdminPanel('overview');
@@ -1506,6 +1564,7 @@ window.addEventListener('asynctas:languagechange', () => {
   updateLanguageChrome();
   if (state.skipLangRefresh) return;
   renderIcons(document);
+  renderProviderLogos(document);
   if (state.user) {
     applyUser();
     loadView(state.view);
@@ -1521,7 +1580,7 @@ const VIEW_TITLE_KEYS = {
   buydevice: 'nav.buydevice', cloudstatus: 'nav.cloudstatus', 'cloud-manager': 'nav.cloudManager', tasks: 'nav.tasks',
   'dev_api': 'nav.devApi',
   google: 'nav.google',
-  giftcode: 'nav.giftcode', invite: 'nav.invite', topup: 'nav.topup', withdraw: 'nav.withdraw', bypass: 'nav.bypass', tempmail: 'tempmail.title',
+  giftcode: 'nav.giftcode', invite: 'nav.invite', topup: 'nav.topup', withdraw: 'nav.withdraw', bypass: 'nav.bypass', tempmail: 'tempmail.title', notepad: 'nav.notepad',
   leaderboard: 'lb.coins', 'topup-leaderboard': 'nav.topupLeaderboard',
   'invite-leaderboard': 'nav.inviteLeaderboard', 'gmail-leaderboard': 'nav.gmailLeaderboard',
   transfer: 'nav.transfer',
@@ -1749,13 +1808,14 @@ function loadView(view) {
   else if (view === 'tasks') { loadTasks(); loadLinkHistory(); }
   else if (view === 'google') loadGoogle();
   else if (view === 'giftcode') $('#giftcode-input').focus();
-  else if (view === 'profile') loadDevApiTokens();
+  else if (view === 'profile') { loadDevApiTokens(); loadPinStatus(); }
   else if (view === 'dev_api') renderDevApiDocs();
   else if (view === 'invite') loadInvite();
   else if (view === 'topup') loadTopup();
   else if (view === 'withdraw') loadWithdraw();
   else if (view === 'bypass') loadBypass();
   else if (view === 'tempmail') loadTempmail();
+  else if (view === 'notepad') loadNotepad();
   else if (LEADERBOARD_VIEWS.includes(view)) loadLeaderboard(view);
   else if (view === 'transfer') { loadTransfers(); loadDonate(); }
   // Admin được nạp trong syncSidebar -> showAdminPanel (tránh fetch trùng).
@@ -3397,6 +3457,7 @@ $('#cloud-buy-btn').addEventListener('click', async e => {
   btn.disabled = true;
   const box = $('#cloud-result');
   const { provider, backend } = cloudSelection();
+  if (blockIfOutOfStock(provider, box)) { btn.disabled = false; return; }
   try {
     const data = await api('/api/device/buycloud', {
       method: 'POST',
@@ -3411,6 +3472,7 @@ $('#cloud-buy-btn').addEventListener('click', async e => {
 
 $$('[data-reg]').forEach(btn => btn.addEventListener('click', async () => {
   const box = $('#reg-result');
+  if (blockIfOutOfStock(btn.dataset.reg === 'vmos' ? 'vm' : btn.dataset.reg, box)) return;
   btn.disabled = true;
   try {
     const data = await api('/api/device/reg', { method: 'POST', body: JSON.stringify({ service: btn.dataset.reg, backend: btn.dataset.backend || '' }) });
@@ -3438,6 +3500,7 @@ $$('[data-meows]').forEach(btn => btn.addEventListener('click', async () => {
   const fallbackCosts = { UG: 490, VS11H: 400 };
   const cost = Number((state.deviceCosts || {})[provider]) || fallbackCosts[provider] || 150;
   const name = MEOWS_LABELS[provider] || provider;
+  if (blockIfOutOfStock(provider, box)) return;
   if (!window.confirm(t('device.confirmQuick', { name, cost: num(cost) }))) return;
   btn.disabled = true;
   try {
@@ -3489,6 +3552,7 @@ $$('[data-autobuy]').forEach(btn => btn.addEventListener('click', async () => {
   const economyKey = provider === 'vm' ? 'VM' : 'VSA';
   const name = provider === 'vm' ? 'VMOS' : 'VSPhone';
   const cost = Number((state.deviceCosts || {})[economyKey]) || (provider === 'vm' ? 60 : 150);
+  if (blockIfOutOfStock(provider, box)) return;
   if (!window.confirm(t('device.confirmQuick', { name, cost: num(cost) }))) return;
   btn.disabled = true;
   try {
@@ -3793,6 +3857,59 @@ function updateStockCounts(data) {
   });
 }
 
+// Cloud Status mới nhất đã tải - dùng cho chấm xanh/đỏ và chặn mua ở client.
+let latestCloudStatus = null;
+
+/**
+ * Chấm tròn cạnh mỗi nút mua: xanh = provider có máy, đỏ = hết máy.
+ * Mapping dùng chung file cloud-stock.js với server để không lệch nhau.
+ */
+function renderStockDots(data) {
+  latestCloudStatus = data && typeof data === 'object' ? data : null;
+  const stock = window.CloudStock;
+  if (!stock) return;
+  $$('[data-stock-provider]').forEach(el => {
+    const provider = el.dataset.stockProvider;
+    let dot = el.querySelector('.stock-dot');
+    if (!dot) {
+      dot = document.createElement('span');
+      dot.className = 'stock-dot';
+      dot.setAttribute('aria-hidden', 'true');
+      el.appendChild(dot);
+    }
+    const state = stock.dotState(data, provider);
+    dot.classList.toggle('on', state === 'on');
+    dot.classList.toggle('off', state === 'off');
+    const item = stock.stockState(data, provider);
+    dot.title = state === 'on'
+      ? t('status.hasMachine')
+      : state === 'off'
+        ? String((item && item.message) || stock.outOfStockMessage(provider))
+        : t('status.retrying');
+  });
+}
+
+/** Thông điệp chặn mua ('' nếu được mua) - đúng câu quy ước, khớp server. */
+function providerStockBlock(provider) {
+  const stock = window.CloudStock;
+  if (!stock || !latestCloudStatus) return '';
+  return stock.isOutOfStock(latestCloudStatus, provider) ? stock.outOfStockMessage(provider) : '';
+}
+
+/** Hiện lỗi hết máy vào ô kết quả và trả true nếu bị chặn (không gọi API/provider). */
+function blockIfOutOfStock(provider, box) {
+  const message = providerStockBlock(provider);
+  if (!message) return false;
+  if (box) {
+    box.className = 'result-box error';
+    setText(box, message);
+    box.classList.remove('hidden');
+  } else {
+    toast(message, 'error');
+  }
+  return true;
+}
+
 async function loadCloudStatus(force = false) {
   try {
     const data = await api(`/api/status/cloud${force ? '?force=1' : ''}`);
@@ -3804,6 +3921,7 @@ async function loadCloudStatus(force = false) {
     setDeviceStatus('#status-meows-ugphone', data.ugphone);
     renderUgRegions(data.ugphone);
     updateStockCounts(data);
+    renderStockDots(data);
   } catch (err) { toast(err.message, 'error'); }
 }
 
@@ -4643,6 +4761,133 @@ $('#donate-create-btn')?.addEventListener('click', async e => {
 });
 $('#donate-refresh')?.addEventListener('click', () => loadDonate());
 
+// ==================== NOTEPAD (Ghi chú lưu Gist) ====================
+const NOTEPAD_MAX_BYTES = 5 * 1024 * 1024;
+const notepadState = { notes: [], current: null };
+let pendingNotepadId = '';
+
+function notepadByteLength(text) {
+  try { return new TextEncoder().encode(String(text == null ? '' : text)).length; }
+  catch (e) { return String(text == null ? '' : text).length; }
+}
+
+function formatBytes(bytes) {
+  const n = Number(bytes) || 0;
+  if (n < 1024) return `${n} B`;
+  if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;
+  return `${(n / (1024 * 1024)).toFixed(2)} MB`;
+}
+
+function setNotepadResult(message, error = false) {
+  const box = $('#notepad-result');
+  if (!box) return;
+  box.className = `result-box${error ? ' error' : ''}${message ? '' : ' hidden'}`;
+  setText(box, message || '');
+}
+
+function updateNotepadSize() {
+  const content = $('#notepad-content');
+  const pill = $('#notepad-size');
+  if (!content || !pill) return;
+  const size = notepadByteLength(content.value);
+  pill.textContent = `${formatBytes(size)} / 5MB`;
+  pill.classList.toggle('over', size > NOTEPAD_MAX_BYTES);
+}
+
+/** Link thường (mở ghi chú trong dashboard) + link raw text do server trả. */
+function renderNotepadLinks(note) {
+  const box = $('#notepad-links');
+  if (!box) return;
+  const has = !!(note && note.id);
+  box.classList.toggle('hidden', !has);
+  if (!has) return;
+  const base = location.origin;
+  setText('#notepad-view-link', note.viewUrl || `${base}/?note=${encodeURIComponent(note.id)}#notepad`);
+  setText('#notepad-raw-link', note.rawUrl || `${base}/api/notepad/${encodeURIComponent(note.id)}/raw`);
+}
+
+function renderNotepadList() {
+  const root = $('#notepad-list');
+  if (!root) return;
+  const rows = notepadState.notes || [];
+  root.innerHTML = rows.length ? rows.map(note => `
+    <button type="button" class="mini-row notepad-row${notepadState.current && notepadState.current.id === note.id ? ' active' : ''}" data-note-open="${esc(note.id)}">
+      <span><b>${esc(note.title || t('notepad.untitled'))}</b><br /><small class="muted">${esc(formatBytes(note.size))} · ${esc(String(note.updatedAt || '').slice(0, 16).replace('T', ' '))}</small></span>
+      <span>${icon('link', 14)}</span>
+    </button>`).join('') : `<div class="empty">${esc(t('notepad.empty'))}</div>`;
+  $$('[data-note-open]', root).forEach(btn => btn.addEventListener('click', () => loadNotepad(btn.dataset.noteOpen)));
+}
+
+function fillNotepadEditor(note) {
+  notepadState.current = note || null;
+  const title = $('#notepad-title');
+  const content = $('#notepad-content');
+  if (title) title.value = note ? String(note.title || '') : '';
+  if (content) content.value = note ? String(note.content || '') : '';
+  $('#notepad-delete')?.classList.toggle('hidden', !note);
+  setText('#notepad-editor-title', note ? t('notepad.editingTitle') : t('notepad.editorTitle'));
+  updateNotepadSize();
+  renderNotepadLinks(note);
+  renderNotepadList();
+}
+
+async function loadNotepad(noteId = '') {
+  const wanted = String(noteId || pendingNotepadId || '');
+  pendingNotepadId = '';
+  try {
+    const data = await api('/api/notepad');
+    notepadState.notes = Array.isArray(data.notes) ? data.notes : [];
+    renderNotepadList();
+    if (!wanted) return;
+    const note = await api(`/api/notepad/${encodeURIComponent(wanted)}`);
+    if (note && note.note) fillNotepadEditor(note.note);
+  } catch (err) {
+    setNotepadResult(err.message, true);
+  }
+}
+
+$('#notepad-new')?.addEventListener('click', () => { setNotepadResult(''); fillNotepadEditor(null); $('#notepad-title')?.focus(); });
+$('#notepad-content')?.addEventListener('input', updateNotepadSize);
+$('#notepad-save')?.addEventListener('click', async () => {
+  const btn = $('#notepad-save');
+  const title = $('#notepad-title').value;
+  const content = $('#notepad-content').value;
+  const size = notepadByteLength(content);
+  if (size > NOTEPAD_MAX_BYTES) {
+    return setNotepadResult(t('notepad.tooLarge', { size: formatBytes(size) }), true);
+  }
+  btn.disabled = true;
+  setNotepadResult('');
+  try {
+    const current = notepadState.current;
+    const data = current && current.id
+      ? await api(`/api/notepad/${encodeURIComponent(current.id)}`, { method: 'PUT', body: JSON.stringify({ title, content }) })
+      : await api('/api/notepad', { method: 'POST', body: JSON.stringify({ title, content }) });
+    const note = { ...(data.note || {}), content };
+    fillNotepadEditor(note);
+    setNotepadResult(t('notepad.saved'));
+    await loadNotepad();
+    renderNotepadLinks(note);
+  } catch (err) {
+    setNotepadResult(err.message, true);
+  } finally { btn.disabled = false; }
+});
+$('#notepad-delete')?.addEventListener('click', async () => {
+  const current = notepadState.current;
+  if (!current || !current.id) return;
+  if (!window.confirm(t('notepad.confirmDelete', { title: current.title || current.id }))) return;
+  try {
+    await api(`/api/notepad/${encodeURIComponent(current.id)}`, { method: 'DELETE' });
+    fillNotepadEditor(null);
+    setNotepadResult(t('notepad.deleted'));
+    await loadNotepad();
+  } catch (err) { setNotepadResult(err.message, true); }
+});
+$$('[data-copy-notepad]').forEach(btn => btn.addEventListener('click', () => {
+  const which = btn.dataset.copyNotepad === 'raw' ? '#notepad-raw-link' : '#notepad-view-link';
+  copyText($(which)?.textContent || '', btn);
+}));
+
 // ==================== PROFILE ====================
 $('#copy-token-btn').addEventListener('click', e => copyText(state.user?.linkToken || '', e.currentTarget));
 $('#copy-invite-link-btn').addEventListener('click', e => copyText(state.user?.invite?.link || '', e.currentTarget));
@@ -4796,6 +5041,97 @@ $('#pw-btn').addEventListener('click', async e => {
     toast(t('profile.passwordSuccess'));
   } catch (err) { toast(err.message, 'error'); }
   finally { e.currentTarget.disabled = false; }
+});
+
+// ==================== TÊN HIỂN THỊ / TÊN ĐĂNG NHẬP / PIN 2FA ====================
+function showProfileResult(selector, message, error = false) {
+  const box = $(selector);
+  if (!box) return;
+  box.className = `result-box${error ? ' error' : ''}`;
+  setText(box, String(message || ''));
+  box.classList.remove('hidden');
+}
+
+$('#display-name-btn')?.addEventListener('click', async e => {
+  const btn = e.currentTarget;
+  btn.disabled = true;
+  try {
+    const data = await api('/api/profile/display-name', {
+      method: 'POST', body: JSON.stringify({ displayName: $('#display-name-input').value }),
+    });
+    if (state.user) {
+      state.user.displayName = data.displayName;
+      state.user.displayNameChanges = { allowed: data.allowed, used: data.used, remaining: data.remaining, limit: data.limit };
+    }
+    setText('#profile-display-name', data.displayName);
+    setText('#display-name-left', `${num(data.remaining)}/${num(data.limit)}`);
+    $('#display-name-input').value = '';
+    showProfileResult('#display-name-result', t('profile.displayNameChanged', { name: data.displayName, remaining: num(data.remaining) }));
+  } catch (err) {
+    showProfileResult('#display-name-result', err.message, true);
+  } finally { btn.disabled = false; }
+});
+
+$('#username-btn')?.addEventListener('click', async e => {
+  const btn = e.currentTarget;
+  btn.disabled = true;
+  try {
+    const data = await api('/api/profile/username', {
+      method: 'POST',
+      body: JSON.stringify({ username: $('#username-new').value, password: $('#username-password').value }),
+    });
+    if (state.user) state.user.username = data.username;
+    setText('#profile-username', data.username);
+    $('#username-password').value = '';
+    $('#username-new').value = '';
+    showProfileResult('#username-result', t('profile.loginNameChanged', { name: data.username, cost: num(data.cost), balance: num(data.newBalance) }));
+    await refreshUser();
+  } catch (err) {
+    showProfileResult('#username-result', err.message, true);
+  } finally { btn.disabled = false; }
+});
+
+async function loadPinStatus() {
+  if (!state.user) return;
+  try {
+    const data = await api('/api/2fa/pin/status');
+    setText('#pin-status', data.enabled ? t('profile.pinOn') : t('profile.pinOff'));
+    $('#pin-disable-btn')?.classList.toggle('hidden', !data.enabled);
+    $('#pin-totp-wrap')?.classList.toggle('hidden', !(state.user && state.user.twofaEnabled));
+  } catch (e) { /* bỏ qua */ }
+}
+
+$('#pin-save-btn')?.addEventListener('click', async e => {
+  const btn = e.currentTarget;
+  btn.disabled = true;
+  try {
+    await api('/api/2fa/pin', {
+      method: 'POST',
+      body: JSON.stringify({ pin: $('#pin-value').value, password: $('#pin-password').value }),
+    });
+    $('#pin-value').value = '';
+    $('#pin-password').value = '';
+    showProfileResult('#pin-result', t('profile.pinSaved'));
+    await loadPinStatus();
+  } catch (err) {
+    showProfileResult('#pin-result', err.message, true);
+  } finally { btn.disabled = false; }
+});
+
+$('#pin-disable-btn')?.addEventListener('click', async e => {
+  const btn = e.currentTarget;
+  if (!window.confirm(t('profile.pinConfirmDisable'))) return;
+  btn.disabled = true;
+  try {
+    await api('/api/2fa/pin', {
+      method: 'DELETE',
+      body: JSON.stringify({ password: $('#pin-password').value, code: $('#pin-totp-code')?.value || '' }),
+    });
+    showProfileResult('#pin-result', t('profile.pinDisabled'));
+    await loadPinStatus();
+  } catch (err) {
+    showProfileResult('#pin-result', err.message, true);
+  } finally { btn.disabled = false; }
 });
 
 // ==================== ADMIN ====================
@@ -6830,9 +7166,15 @@ function renderChatMessages() {
     const own = isOwnMessage(m);
     const name = m.fromName || (own ? (state.user && state.user.username) || t('chat.you') : state.chat.display || t('chat.unknown'));
     const time = m.createdAt ? new Date(m.createdAt).toLocaleTimeString(getLanguage() === 'en' ? 'en-US' : 'vi-VN', { hour: '2-digit', minute: '2-digit' }) : '';
+    // Nền/hiệu ứng theo badge của CHÍNH người gửi bubble, không chỉ khung chat.
+    const badge = own ? (state.user && state.user.badge) : (m.fromBadge || state.chat.withBadge);
+    const utils = window.BadgeUtils;
+    const badgeClasses = utils ? utils.chatClasses(badge) : [];
+    const badgeColor = (utils && utils.safeColor(badge && badge.color)) || '';
+    const bubbleClass = ['chat-bubble', own ? 'own' : '', ...badgeClasses].filter(Boolean).join(' ');
     return `
-    <div class="chat-bubble${own ? ' own' : ''}">
-      <div class="chat-sender">${esc(name)}${userBadgeHtml({ badge: own ? (state.user && state.user.badge) : state.chat.withBadge })}</div>
+    <div class="${bubbleClass}"${badgeColor ? ` style="--chat-badge-color:${esc(badgeColor)}"` : ''}>
+      <div class="chat-sender">${esc(name)}${userBadgeHtml({ badge: own ? (state.user && state.user.badge) : (m.fromBadge || state.chat.withBadge) })}</div>
       <div>${esc(m.content)}</div>
       <small>${time}</small>
     </div>`;
@@ -7278,7 +7620,10 @@ checkAccountLock();
     const user = data && (data.user || data);
     if (!user || !user.id) { showAuth(); return; }
     await enterApp(user);
-    if (initialView && initialView !== 'dashboard' && VIEW_TITLE_KEYS[initialView]) switchView(initialView);
+    // Link thường của ghi chú: /?note=<id>#notepad
+    const noteParam = new URLSearchParams(location.search).get('note');
+    if (noteParam) { pendingNotepadId = noteParam; switchView('notepad'); }
+    else if (initialView && initialView !== 'dashboard' && VIEW_TITLE_KEYS[initialView]) switchView(initialView);
   } catch (e) {
     showAuth();
   }

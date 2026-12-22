@@ -552,13 +552,18 @@ router.get('/api/messages', requireAuth, ah(async (req, res) => {
     if (!partnerId) return res.json({ messages: [] });
     const messages = await gistStore.listConversation(req.webUser.id, partnerId);
     const names = new Map();
+    const badgeBySender = new Map();
     for (const id of new Set(messages.map(m => String(m.from)))) {
         names.set(id, await displayName(id));
+        // Badge của TỪNG người gửi để bubble nào cũng có nền/hiệu ứng riêng.
+        const owner = await safe(() => db.getWebUserById(id), null);
+        badgeBySender.set(id, owner ? await badges.badgeFor(owner).catch(() => null) : null);
     }
     // KHÔNG đánh dấu đã đọc: unread chỉ giảm khi user gửi reply.
     res.json({ messages: messages.map(m => ({
         id: m.id, from: String(m.from), to: String(m.to), content: m.content, createdAt: m.createdAt,
         fromName: names.get(String(m.from)) || '',
+        fromBadge: badgeBySender.get(String(m.from)) || null,
     })) });
 }));
 
@@ -573,7 +578,7 @@ router.post('/api/messages', requireAuth, ah(async (req, res) => {
         id: randomId(), from: req.webUser.id, to, content, createdAt: new Date().toISOString(),
     });
     hook('web:message:sent', { id: message.id, from: req.webUser.id, to });
-    res.json({ ok: true, message: { ...message, fromName: await displayName(req.webUser.id) } });
+    res.json({ ok: true, message: { ...message, fromName: await displayName(req.webUser.id), fromBadge: await badges.badgeFor(req.webUser).catch(() => null) } });
 }));
 
 // ==================== SELLER ====================

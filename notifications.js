@@ -79,13 +79,14 @@ let noticesCache = { at: 0, rows: [] };
 async function readNoticeRows() {
     const now = Date.now();
     if (noticesCache.at && now - noticesCache.at < NOTICES_CACHE_MS) return noticesCache.rows;
-    let rows = noticesCache.rows;
     try {
         const loaded = await gistStore.readJson(NOTICE_NAMESPACE, []);
-        rows = Array.isArray(loaded) ? loaded : [];
-    } catch (e) { /* giữ cache cũ khi Gist lỗi */ }
-    noticesCache = { at: now, rows };
-    return rows;
+        noticesCache = { at: now, rows: Array.isArray(loaded) ? loaded : [] };
+    } catch (e) {
+        // Gist lỗi: giữ cache cũ. Trước đây chỗ này ghi cache rỗng 60s nên
+        // thông báo còn hạn biến mất tạm thời khỏi menu chuông.
+    }
+    return noticesCache.rows;
 }
 
 /** Lưu 1 thông báo riêng cho user vào Gist (tồn tại 7 ngày mặc định). */
@@ -100,7 +101,9 @@ async function pushUserNotice(userId, message, { ttlMs = NOTICE_TTL_MS } = {}) {
         createdAt: new Date().toISOString(),
         expiresAt: new Date(Date.now() + Math.max(60 * 1000, Number(ttlMs) || NOTICE_TTL_MS)).toISOString(),
     };
-    await gistStore.appendJson(NOTICE_NAMESPACE, entry, 1000);
+    // Không giới hạn theo số lượng: thông báo phải sống đủ 7 ngày, cap 1000
+    // trước đây đẩy thông báo còn hạn ra khỏi Gist. Dòng hết hạn được dọn khi ghi.
+    await gistStore.appendJson(NOTICE_NAMESPACE, entry, 0);
     noticesCache = { at: 0, rows: [] }; // lần đọc sau lấy dữ liệu mới
     return entry;
 }

@@ -169,17 +169,23 @@ async function writeJson(namespace, value) {
     return value;
 }
 
-/** Thêm 1 phần tử vào namespace; maxItems (nếu có) giữ N phần tử cuối. */
+/** Thêm 1 phần tử vào namespace; maxItems (nếu có) giữ N phần tử cuối.
+ *  Dòng đã hết hạn (expiresAt < bây giờ) bị bỏ trước khi thêm để không chiếm chỗ. */
 async function appendJson(namespace, entry, maxItems = 0) {
     const kind = kindFor(namespace);
     return await withLock(kind, async () => {
         const field = config(kind).field;
         const data = normalize(kind, await read(kind));
         const rows = Array.isArray(data[field]) ? data[field] : [];
-        rows.push(entry);
+        const now = Date.now();
+        const alive = rows.filter(row => {
+            const expiresAt = Date.parse(row && row.expiresAt);
+            return !Number.isFinite(expiresAt) || expiresAt > now;
+        });
+        alive.push(entry);
         const parsedCap = parseInt(maxItems, 10);
         const cap = Number.isFinite(parsedCap) && parsedCap > 0 ? parsedCap : 0;
-        data[field] = cap ? rows.slice(-cap) : rows;
+        data[field] = cap ? alive.slice(-cap) : alive;
         await write(kind, data);
         return entry;
     });

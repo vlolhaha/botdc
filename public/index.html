@@ -48,6 +48,7 @@
       <label><span data-i18n="auth.username">Tên đăng nhập</span><input id="login-username" autocomplete="username" data-i18n-placeholder="auth.usernamePlaceholder" placeholder="username" required /></label>
       <label><span data-i18n="auth.password">Mật khẩu</span><input id="login-password" type="password" autocomplete="current-password" placeholder="********" required /></label>
       <label id="login-2fa-field" class="hidden"><span data-i18n="auth.twofaCode">Mã 2FA</span><input id="login-code" inputmode="numeric" autocomplete="one-time-code" maxlength="6" data-i18n-placeholder="auth.twofaPlaceholder" placeholder="6 chữ số" /></label>
+      <label id="login-pin-field" class="hidden"><span data-i18n="auth.pin">PIN 2FA</span><input id="login-pin" autocomplete="off" data-i18n-placeholder="auth.pinPlaceholder" placeholder="PIN 8-64 ký tự" /></label>
       <button class="btn btn-primary btn-block" type="submit" data-i18n="auth.login">Đăng nhập</button>
     </form>
 
@@ -58,6 +59,7 @@
       <button id="forgot-send" class="btn btn-soft btn-block" type="button" data-i18n="auth.forgotSend">Gửi mã qua Discord</button>
       <div id="forgot-step2" class="hidden">
         <label><span data-i18n="auth.forgotCode">Mã 6 chữ số</span><input id="forgot-code" inputmode="numeric" maxlength="6" /></label>
+        <label id="forgot-pin-field" class="hidden"><span data-i18n="auth.pin">PIN 2FA</span><input id="forgot-pin" autocomplete="off" data-i18n-placeholder="auth.pinPlaceholder" placeholder="PIN 8-64 ký tự" /></label>
         <label><span data-i18n="auth.forgotNewPassword">Mật khẩu mới</span><input id="forgot-password" type="password" autocomplete="new-password" /></label>
         <button id="forgot-verify" class="btn btn-primary btn-block" type="button" data-i18n="auth.forgotVerify">Đổi mật khẩu</button>
         <button id="forgot-resend" class="btn btn-ghost btn-block" type="button" data-i18n="auth.forgotResend">Gửi lại mã</button>
@@ -78,6 +80,7 @@
     <form id="token-form" class="auth-form hidden">
       <label><span data-i18n="auth.tokenDiscord">Token Discord</span><input id="token-login-token" data-i18n-placeholder="auth.tokenPlaceholder" placeholder="Dán token 64 ký tự từ lệnh /token" required /></label>
       <label id="token-2fa-field" class="hidden"><span data-i18n="auth.twofaCode">Mã 2FA</span><input id="token-code" inputmode="numeric" autocomplete="one-time-code" maxlength="6" data-i18n-placeholder="auth.twofaPlaceholder" placeholder="6 chữ số" /></label>
+      <label id="token-pin-field" class="hidden"><span data-i18n="auth.pin">PIN 2FA</span><input id="token-pin" autocomplete="off" data-i18n-placeholder="auth.pinPlaceholder" placeholder="PIN 8-64 ký tự" /></label>
       <button class="btn btn-primary btn-block" type="submit" data-i18n="auth.loginWithToken">Đăng nhập bằng token</button>
     </form>
 
@@ -145,6 +148,7 @@
         <div id="nav-sub-tools" class="nav-sub hidden">
           <button class="nav-subitem" type="button" data-view="bypass" data-i18n="nav.bypass">Bypass link</button>
           <button class="nav-subitem" type="button" data-view="tempmail" data-i18n="nav.tempmail">Tempmail</button>
+          <button class="nav-subitem" type="button" data-view="notepad" data-i18n="nav.notepad">Ghi chú</button>
           <button class="nav-subitem" type="button" data-view="transfer" data-i18n="nav.transfer">Chuyển tiền</button>
         </div>
       </div>
@@ -559,9 +563,9 @@
             <div class="form-group">
               <span data-i18n="device.provider">Nhà cung cấp</span>
               <div id="cloud-provider-tabs" class="cloud-provider-tabs" role="tablist" aria-label="Nhà cung cấp">
-                <button type="button" class="cloud-provider-tab active" data-cloud-provider="VM" data-cloud-backend="hanami" role="tab" aria-selected="true" data-provider-logo="vmos">VMOS Hanami · <span data-device-cost="BUYCLOUD">10</span> xu</button>
-                <button type="button" class="cloud-provider-tab" data-cloud-provider="VS" data-cloud-backend="hanami" role="tab" aria-selected="false" data-provider-logo="vsphone">VSPhone Hanami · <span data-device-cost="BUYCLOUD">10</span> xu</button>
-                <button type="button" class="cloud-provider-tab" data-cloud-provider="UG" data-cloud-backend="kingdev" role="tab" aria-selected="false" data-provider-logo="kingdev">UGPhone KingDev · <span data-device-cost="BUYCLOUD">10</span> xu</button>
+                <button type="button" class="cloud-provider-tab active" data-cloud-provider="VM" data-cloud-backend="hanami" role="tab" aria-selected="true" data-provider-logo="vmos" data-stock-provider="vm">VMOS · <span data-device-cost="BUYCLOUD">10</span> xu</button>
+                <button type="button" class="cloud-provider-tab" data-cloud-provider="VS" data-cloud-backend="hanami" role="tab" aria-selected="false" data-provider-logo="vsphone" data-stock-provider="vs">VSPhone · <span data-device-cost="BUYCLOUD">10</span> xu</button>
+                <button type="button" class="cloud-provider-tab" data-cloud-provider="UG" data-cloud-backend="kingdev" role="tab" aria-selected="false" data-provider-logo="kingdev" data-stock-provider="ug">UGPhone KingDev · <span data-device-cost="BUYCLOUD">10</span> xu</button>
               </div>
             </div>
             <label id="cloud-server-wrap" class="hidden"><span data-i18n="device.region">Khu vực (UGPhone)</span>
@@ -582,9 +586,9 @@
           <div class="card">
             <div class="card-head"><h3><span class="ico" data-icon="profile"></span><span data-i18n="device.regTitle">Reg tài khoản</span></h3></div>
             <div class="device-actions">
-              <button class="btn btn-soft" data-reg="vmos" data-backend="ctvm" data-provider-logo="vmos">VMOS Cloud (CTVM) · <span data-device-cost="VM">60</span> xu</button>
-              <button class="btn btn-soft" data-reg="vmos" data-backend="autobuy" data-provider-logo="vmos">VMOS Cloud (AutoBuy) · <span data-device-cost="VM">60</span> xu</button>
-              <button class="btn btn-soft" data-vmos-free data-provider-logo="vmos"><span data-i18n="device.vmosFree">VMOS Free</span> · 0 xu</button>
+              <button class="btn btn-soft" data-reg="vmos" data-backend="ctvm" data-provider-logo="vmos" data-stock-provider="vm">VMOS Cloud (CTVM) · <span data-device-cost="VM">60</span> xu</button>
+              <button class="btn btn-soft" data-reg="vmos" data-backend="autobuy" data-provider-logo="vmos" data-stock-provider="vm">VMOS Cloud (AutoBuy) · <span data-device-cost="VM">60</span> xu</button>
+              <button class="btn btn-soft" data-vmos-free data-provider-logo="vmos" data-stock-provider="vm"><span data-i18n="device.vmosFree">VMOS Free</span> · 0 xu</button>
             </div>
             <div id="reg-result" class="result-box hidden"></div>
             <div id="vmos-free-result" class="result-box hidden"></div>
@@ -592,9 +596,9 @@
           <div class="card">
             <div class="card-head"><h3><span class="ico" data-icon="bolt"></span><span data-i18n="device.quickTitle">Mua nhanh</span></h3></div>
             <div class="device-actions">
-              <button class="btn btn-soft" data-meows="UG" data-provider-logo="ugphone">UGPhone — <span data-device-cost="UG">490</span> xu</button>
-              <button class="btn btn-soft" data-meows="UG2" data-provider-logo="ugphone">UGPhone 2 — <span data-device-cost="UG2">300</span> xu</button>
-              <button class="btn btn-soft" data-autobuy="vs" data-provider-logo="vsphone">VSPhone account (AutoBuy) — <span data-device-cost="VSA">150</span> xu</button>
+              <button class="btn btn-soft" data-meows="UG" data-provider-logo="ugphone" data-stock-provider="ug">UGPhone — <span data-device-cost="UG">490</span> xu</button>
+              <button class="btn btn-soft" data-meows="UG2" data-provider-logo="ugphone" data-stock-provider="ug">UGPhone 2 — <span data-device-cost="UG2">300</span> xu</button>
+              <button class="btn btn-soft" data-autobuy="vs" data-provider-logo="vsphone" data-stock-provider="vs">VSPhone account (AutoBuy) — <span data-device-cost="VSA">150</span> xu</button>
             </div>
             <div id="meows-result" class="result-box hidden"></div>
           </div>
@@ -1227,12 +1231,37 @@
         </div>
       </section>
 
+      <!-- NOTEPAD -->
+      <section id="view-notepad" class="view">
+        <div class="grid two-col">
+          <div class="card">
+            <div class="card-head"><h3><span class="ico" data-icon="orders"></span><span data-i18n="notepad.listTitle">Danh sách ghi chú</span></h3><button id="notepad-new" class="btn btn-ghost btn-sm" data-i18n="notepad.new">Ghi chú mới</button></div>
+            <div id="notepad-list" class="mini-list"></div>
+          </div>
+          <div class="card">
+            <div class="card-head"><h3><span class="ico" data-icon="send"></span><span id="notepad-editor-title" data-i18n="notepad.editorTitle">Soạn ghi chú</span></h3><span id="notepad-size" class="pill">0 / 5MB</span></div>
+            <label><span data-i18n="notepad.title">Tiêu đề</span><input id="notepad-title" maxlength="120" /></label>
+            <label><span data-i18n="notepad.content">Nội dung</span><textarea id="notepad-content" rows="14" spellcheck="false" placeholder="Dán ghi chú vào đây..."></textarea></label>
+            <div class="copy-row">
+              <button id="notepad-save" class="btn btn-primary"><span class="ico" data-icon="check"></span><span data-i18n="notepad.save">Lưu</span></button>
+              <button id="notepad-delete" class="btn btn-danger hidden"><span class="ico" data-icon="close"></span><span data-i18n="notepad.delete">Xoá</span></button>
+            </div>
+            <div id="notepad-result" class="result-box hidden"></div>
+            <div id="notepad-links" class="notepad-links hidden">
+              <div class="mini-row"><span data-i18n="notepad.viewLink">Link thường</span><code id="notepad-view-link"></code><button class="btn btn-soft btn-sm" data-copy-notepad="view">Copy</button></div>
+              <div class="mini-row"><span data-i18n="notepad.rawLink">Raw link</span><code id="notepad-raw-link"></code><button class="btn btn-soft btn-sm" data-copy-notepad="raw">Copy</button></div>
+            </div>
+          </div>
+        </div>
+      </section>
+
       <!-- PROFILE -->
       <section id="view-profile" class="view">
         <div class="grid two-col">
           <div class="card">
             <div class="card-head"><h3><span class="ico" data-icon="profile"></span><span data-i18n="profile.account">Tài khoản</span></h3></div>
             <div class="kv"><span data-i18n="profile.username">Tên đăng nhập</span><b id="profile-username">—</b><span id="profile-badge"></span></div>
+            <div class="kv"><span data-i18n="profile.displayName">Tên hiển thị</span><b id="profile-display-name">—</b></div>
             <div class="kv"><span data-i18n="profile.discord">Discord</span><b id="profile-discord">Chưa liên kết</b></div>
             <div class="kv"><span data-i18n="profile.balance">Số dư</span><b id="profile-balance">0 xu</b></div>
             <div class="kv"><span data-i18n="profile.role">Vai trò</span><b id="profile-role">Thành viên</b></div>
@@ -1284,6 +1313,31 @@
             <label><span data-i18n="auth.currentPassword">Mật khẩu hiện tại</span><input id="pw-current" type="password" /></label>
             <label><span data-i18n="auth.passwordPlaceholder">Mật khẩu mới</span><input id="pw-new" type="password" /></label>
             <button id="pw-btn" class="btn btn-primary btn-block" data-i18n="profile.update">Cập nhật</button>
+          </div>
+          <div class="card">
+            <div class="card-head"><h3><span class="ico" data-icon="profile"></span><span data-i18n="profile.displayNameTitle">Tên hiển thị</span></h3><span id="display-name-left" class="pill">2/2</span></div>
+            <p class="muted" data-i18n="profile.displayNameDesc">Đổi miễn phí tối đa 2 lần/ngày (theo ngày VN).</p>
+            <label><span data-i18n="profile.displayNameNew">Tên hiển thị mới</span><input id="display-name-input" maxlength="24" /></label>
+            <button id="display-name-btn" class="btn btn-primary btn-block" data-i18n="profile.update">Cập nhật</button>
+            <div id="display-name-result" class="result-box hidden"></div>
+          </div>
+          <div class="card">
+            <div class="card-head"><h3><span class="ico" data-icon="profile"></span><span data-i18n="profile.loginNameTitle">Đổi tên đăng nhập</span></h3><span class="pill">10.000 xu</span></div>
+            <p class="muted" data-i18n="profile.loginNameDesc">Mỗi lần đổi tốn 10.000 coin. Tên 3-24 ký tự, có ít nhất 1 chữ cái.</p>
+            <label><span data-i18n="auth.currentPassword">Mật khẩu hiện tại</span><input id="username-password" type="password" /></label>
+            <label><span data-i18n="profile.loginNameNew">Tên đăng nhập mới</span><input id="username-new" maxlength="24" /></label>
+            <button id="username-btn" class="btn btn-primary btn-block" data-i18n="profile.update">Cập nhật</button>
+            <div id="username-result" class="result-box hidden"></div>
+          </div>
+          <div class="card">
+            <div class="card-head"><h3><span class="ico" data-icon="lock"></span><span data-i18n="profile.pinTitle">PIN 2FA</span></h3><span id="pin-status" class="pill" data-i18n="profile.pinOff">Chưa bật</span></div>
+            <p class="muted" data-i18n="profile.pinDesc">PIN 8-64 ký tự, hỏi thêm khi đăng nhập và khi đặt lại mật khẩu. Chỉ lưu dạng hash, không lưu PIN thô.</p>
+            <label><span data-i18n="auth.currentPassword">Mật khẩu hiện tại</span><input id="pin-password" type="password" /></label>
+            <label><span data-i18n="profile.pinValue">PIN (8-64 ký tự)</span><input id="pin-value" autocomplete="off" /></label>
+            <label id="pin-totp-wrap" class="hidden"><span data-i18n="auth.twofaCode">Mã 2FA</span><input id="pin-totp-code" inputmode="numeric" maxlength="6" /></label>
+            <button id="pin-save-btn" class="btn btn-primary btn-block" data-i18n="profile.pinSave">Bật / đổi PIN</button>
+            <button id="pin-disable-btn" class="btn btn-danger btn-block" data-i18n="profile.pinDisable">Tắt PIN</button>
+            <div id="pin-result" class="result-box hidden"></div>
           </div>
           <div class="card">
             <div class="card-head"><h3><span class="ico" data-icon="lock"></span><span data-i18n="profile.twofaTitle">Bảo mật 2FA</span></h3><span id="twofa-status" class="pill" data-i18n="profile.twofaOff">Chưa bật</span></div>
@@ -2364,6 +2418,8 @@ ERRORS: {"error":"..."} với HTTP 4xx/5xx</pre>
 <script src="/icons.js?v=20261217a"></script>
 <script src="/i18n.js?v=20261217a"></script>
 <script src="/badge-utils.js?v=20261220a"></script>
+<script src="/nav-utils.js?v=20261222a"></script>
+<script src="/cloud-stock.js?v=20261222a"></script>
 <script src="/terminal-token.js?v=20261219a"></script>
 <script src="/app.js?v=20261217a"></script>
 <script src="/cloud-manager-utils.js?v=20261220a"></script>

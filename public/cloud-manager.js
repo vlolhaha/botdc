@@ -78,7 +78,9 @@
   }
 
   function saveCookies() {
-    try { localStorage.setItem(LS_COOKIES, JSON.stringify(cookies)); } catch { /* quota */ }
+    if (CloudManagerUtils.saveJson(localStorage, LS_COOKIES, cookies)) return true;
+    toast('Không lưu được cookie (bộ nhớ trình duyệt đầy?).', 'error');
+    return false;
   }
 
   function loadPrefs() {
@@ -127,7 +129,9 @@
   }
 
   function saveVsLinks() {
-    try { localStorage.setItem(LS_VSPHONE, JSON.stringify(vsLinks)); } catch { /* quota */ }
+    if (CloudManagerUtils.saveJson(localStorage, LS_VSPHONE, vsLinks)) return true;
+    toast('Không lưu được link VSPhone (bộ nhớ trình duyệt đầy?).', 'error');
+    return false;
   }
 
   function loadAccounts() {
@@ -151,7 +155,9 @@
   }
 
   function saveAccounts() {
-    try { localStorage.setItem(LS_ACCOUNTS, JSON.stringify(accounts)); } catch { /* quota */ }
+    if (CloudManagerUtils.saveJson(localStorage, LS_ACCOUNTS, accounts)) return true;
+    toast('Không lưu được account (bộ nhớ trình duyệt đầy?).', 'error');
+    return false;
   }
 
   /** MỘT danh sách thống nhất: cookie UGPhone + link VSPhone/share + account đã mua. */
@@ -1158,7 +1164,8 @@
       if (!response.ok) return;
       const data = await response.json();
       const balance = document.querySelector('#top-balance');
-      if (balance && data.coins != null) balance.textContent = num(data.coins);
+      const coins = data && data.user ? data.user.balance : null;
+      if (balance && coins != null) balance.textContent = num(coins);
     } catch { /* không bắt buộc */ }
   }
 
@@ -1312,7 +1319,7 @@
     if (!totalDevices) {
       iconEl.innerHTML = icon('i-smartphone', 36);
       title.textContent = 'Chưa có máy ảo';
-      text.textContent = 'Cookie đã lưu nhưng tài khoản chưa có máy. Chạy auto trial qua Meows để nhận máy mới, hoặc kiểm tra lại cookie.';
+      text.textContent = 'Cookie đã lưu nhưng tài khoản chưa có máy. Chạy auto trial để nhận máy mới, hoặc kiểm tra lại cookie.';
       clear.classList.add('hidden');
       return;
     }
@@ -1572,7 +1579,7 @@
   function renderTrialList() {
     const list = $('#trialList');
     if (!cookies.length) {
-      list.innerHTML = '<div class="cookie-empty">Chưa có cookie UGPhone. Thêm cookie trước khi mua trial qua Meows.</div>';
+      list.innerHTML = '<div class="cookie-empty">Chưa có cookie UGPhone. Thêm cookie trước khi mua trial.</div>';
     } else {
       const now = Date.now();
       list.innerHTML = cookies.map((cookie) => {
@@ -1584,7 +1591,7 @@
         let stateLabel = 'Chưa có máy';
         let detail = devices.length
           ? `${online}/${devices.length} online`
-          : (hasUgCookie(cookie) ? 'Chưa có máy · mua trial qua Meows' : 'Chưa có cookie UGPhone');
+          : (hasUgCookie(cookie) ? 'Chưa có máy · mua trial' : 'Chưa có cookie UGPhone');
 
         if (devices.length) {
           stateClass = 'ok';
@@ -1770,7 +1777,7 @@
   async function runTrialFor(targets = []) {
     if (trialRunning) return;
     if (!appConfig.meows) {
-      toast('Server chưa lưu cookie Meows.', 'error');
+      toast('Server chưa lưu cookie dịch vụ.', 'error');
       openModal('trialModal');
       return;
     }
@@ -1786,7 +1793,7 @@
 
     trialRunning = true;
     renderTrialList();
-    addTrialLog(`Bắt đầu mua trial qua Meows cho ${list.length} tài khoản.`);
+    addTrialLog(`Bắt đầu mua trial cho ${list.length} tài khoản.`);
 
     let success = 0;
     let pendingCount = 0;
@@ -1795,7 +1802,7 @@
       cookie.trialError = '';
       saveCookies();
       renderTrialList();
-      addTrialLog(`> ${cookie.name}: gửi Meows…`);
+      addTrialLog(`> ${cookie.name}: đang gửi…`);
       // Chụp cookie lúc gửi: nếu người dùng sửa/xoá dòng trong lúc chờ thì bỏ
       // response, tránh gán máy của account cũ vào cookie mới.
       const sentValue = CloudManagerUtils.cookieFingerprint(cookie.value);
@@ -1855,7 +1862,7 @@
     else syncCards();
     applyFilters();
     toast(
-      success ? `Đã mua trial qua Meows cho ${success}/${list.length} tài khoản.`
+      success ? `Đã mua trial cho ${success}/${list.length} tài khoản.`
         : pendingCount ? `Đang chờ máy cho ${pendingCount} tài khoản (xem đơn trong mục Trial).`
           : 'Chưa mua được trial nào.',
       success ? 'ok' : pendingCount ? 'info' : 'warn',
@@ -2508,6 +2515,14 @@
 
   document.addEventListener('visibilitychange', () => {
     if (!document.hidden) refreshSnapshots();
+  });
+
+  // app.js (Buy Device) ghi link share mới vào localStorage -> đọc lại danh sách
+  // trong bộ nhớ ngay, không cần F5.
+  window.addEventListener('vsphone-links-updated', () => {
+    vsLinks = loadVsLinks();
+    renderVsList();
+    rebuildGrid();
   });
 
   let started = false;

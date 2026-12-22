@@ -43,12 +43,12 @@ const kingdev = require('./kingdev');
 const bypass = require('./bypass');
 const tempmail = require('./tempmail');
 const hostIp = require('./host-ip');
-const ads = require('./ads');
 const cloudShare = require('./cloud-share');
 const cloudStock = require('./public/cloud-stock');
 const notepad = require('./notepad');
 const profileLimits = require('./profile-limits');
-const { getTodayString, nextVnMidnightIso, generateUniqueLinkToken, sha256, randomId, hashPassword, verifyPassword } = require('./utils');
+const { createWindowLimiter } = require('./rate-window');
+const { getTodayString, getWeekString, nextVnMidnightIso, generateUniqueLinkToken, sha256, randomId, hashPassword, verifyPassword } = require('./utils');
 
 const router = express.Router();
 const COOKIE_NAME = 'asynctas_session';
@@ -58,6 +58,11 @@ const PAY_FEE_RATE = 0.05;
 const REG_COST = services.REG_COST;
 const busyUsers = new Set();
 const lastActiveWrites = new Map();
+const MAP_CAP = 1000;
+/** Giữ Map cache nhỏ: xoá entry cũ nhất khi vượt cap. */
+function capMap(cache, cap = MAP_CAP) {
+    while (cache.size > cap) cache.delete(cache.keys().next().value);
+}
 const LAST_ACTIVE_TTL_MS = 60 * 1000;
 
 // server.js gắn điều khiển bot (status/restart) sau khi tạo Discord client.
@@ -222,27 +227,32 @@ async function webUsersForBalanceKeys(keys) {
  */
 async function moveWallet(fromKey, toKey) {
     if (String(fromKey) === String(toKey)) return { coins: 0, acoin: 0 };
-    const coins = await db.getCoins(fromKey);
-    const acoin = await db.getAcoin(fromKey);
-    if (!coins && !acoin) return { coins: 0, acoin: 0 };
-    let addedCoins = 0;
-    let addedAcoin = 0;
-    let removedCoins = 0;
-    let removedAcoin = 0;
-    try {
-        if (coins) { await db.updateCoins(toKey, coins); addedCoins = coins; }
-        if (acoin) { await db.updateAcoin(toKey, acoin); addedAcoin = acoin; }
-        if (coins) { await db.updateCoins(fromKey, -coins); removedCoins = coins; }
-        if (acoin) { await db.updateAcoin(fromKey, -acoin); removedAcoin = acoin; }
-    } catch (e) {
-        // Hoàn tác từng bước đã chạy để không nhân đôi hoặc mất số dư.
-        if (removedAcoin) await db.updateAcoin(fromKey, removedAcoin).catch(() => {});
-        if (removedCoins) await db.updateCoins(fromKey, removedCoins).catch(() => {});
-        if (addedAcoin) await db.updateAcoin(toKey, -addedAcoin).catch(() => {});
-        if (addedCoins) await db.updateCoins(toKey, -addedCoins).catch(() => {});
-        throw e;
-    }
-    return { coins, acoin };
+    // Khoá theo CẶP ví (thứ tự cố định) để 2 lần move đồng thời không cùng đọc
+    // một số dư rồi cùng cộng/trừ (trước đây 100+100 thành 300).
+    const lockKey = `wallet:${[String(fromKey), String(toKey)].sort().join('->')}`;
+    return db._withBalanceLock(lockKey, async () => {
+        const coins = await db.getCoins(fromKey);
+        const acoin = await db.getAcoin(fromKey);
+        if (!coins && !acoin) return { coins: 0, acoin: 0 };
+        let addedCoins = 0;
+        let addedAcoin = 0;
+        let removedCoins = 0;
+        let removedAcoin = 0;
+        try {
+            if (coins) { await db.updateCoins(toKey, coins); addedCoins = coins; }
+            if (acoin) { await db.updateAcoin(toKey, acoin); addedAcoin = acoin; }
+            if (coins) { await db.updateCoins(fromKey, -coins); removedCoins = coins; }
+            if (acoin) { await db.updateAcoin(fromKey, -acoin); removedAcoin = acoin; }
+        } catch (e) {
+            // Hoàn tác từng bước đã chạy để không nhân đôi hoặc mất số dư.
+            if (removedAcoin) await db.updateAcoin(fromKey, removedAcoin).catch(() => {});
+            if (removedCoins) await db.updateCoins(fromKey, removedCoins).catch(() => {});
+            if (addedAcoin) await db.updateAcoin(toKey, -addedAcoin).catch(() => {});
+            if (addedCoins) await db.updateCoins(toKey, -addedCoins).catch(() => {});
+            throw e;
+        }
+        return { coins, acoin };
+    });
 }
 
 /** Browser fingerprint do client gửi lên; chỉ lưu hash phía invite module. */
@@ -312,6 +322,7 @@ const DEFAULT_BACKGROUND_URL = 'https://a.storyblok.com/f/178900/1200x1697/7cea5
 const DEFAULT_YOUTUBE_URL = 'https://youtube.com';
 const DEFAULT_DISCORD_URL = 'https://discord.com';
 const avatarCache = new Map();
+const AVATAR_KV_PREFIX = 'custom_avatar:';
 
 /** avatar Discord: ưu tiên kv (lưu lúc /connect, /token), fallback gọi Discord API bằng bot token. */
 async function discordAvatar(discordId) {
@@ -337,11 +348,24 @@ async function discordAvatar(discordId) {
             url = `https://cdn.discordapp.com/embed/avatars/${index}.png`;
         }
         avatarCache.set(discordId, url);
+        capMap(avatarCache);
         try { await db.setKv(`discord_avatar:${discordId}`, url); } catch (e) { /* bỏ qua */ }
         return url;
     } catch (e) {
         return null;
     }
+}
+
+/**
+ * Avatar hiệu lực của user: custom avatar > avatar Discord > null.
+ * Null để client tự vẽ identicon; không trả link nội bộ nào khác.
+ */
+async function effectiveAvatar(user) {
+    try {
+        const custom = String((await db.getKv(`${AVATAR_KV_PREFIX}${user.id}`)) || '').trim();
+        if (custom) return custom;
+    } catch (e) { /* KV lỗi: dùng avatar Discord */ }
+    return discordAvatar(user.discord_id);
 }
 
 /** Role quản lý đã gán cho user (admin thật không cần role vẫn có mọi quyền). */
@@ -361,8 +385,6 @@ async function userPayload(user) {
     const roles = await rolesForUser(user);
     payload.adminRoles = roles;
     payload.managerPermissions = adminRoles.permissionsFor(roles);
-    // Đã tắt ads là vĩnh viễn; chỉ trả cờ để UI ẩn nút bật lại.
-    payload.adsOptOut = await ads.isOptedOut(user.id);
     return payload;
 }
 
@@ -382,8 +404,9 @@ async function publicUser(user) {
         youtubeUrl = (await db.getKv('youtube_url')) || DEFAULT_YOUTUBE_URL;
         discordUrl = (await db.getKv('discord_url')) || DEFAULT_DISCORD_URL;
         displayName = (await db.getKv(`display_name:${user.id}`)) || user.username;
-        const usedToday = Number(await db.getKv(`display_name_changes:${getTodayString()}:${user.id}`)) || 0;
-        displayNameChanges = profileLimits.displayNameChangeState(usedToday);
+        // Giới hạn theo tuần VN (thứ Hai đầu tuần), không phải theo ngày.
+        const usedThisWeek = Number(await db.getKv(`display_name_changes:${getWeekString()}:${user.id}`)) || 0;
+        displayNameChanges = profileLimits.displayNameChangeState(usedThisWeek);
     } catch (e) { /* bỏ qua */ }
     let inviteInfo = null;
     try { inviteInfo = await invites.infoFor(user); }
@@ -407,7 +430,7 @@ async function publicUser(user) {
         theme,
         // Chỉ metadata huy hiệu (type/tier/color/label), không kèm số tiền.
         badge: await badges.badgeFor(user),
-        avatar: await discordAvatar(user.discord_id),
+        avatar: await effectiveAvatar(user),
         background,
         youtubeUrl,
         discordUrl,
@@ -453,6 +476,13 @@ function rateLimit(key, max, windowMs, bypass = false) {
     bucket.count++;
     return true;
 }
+
+// Developer API: giới hạn theo GIÂY (ngoài 120 req/phút) để chống spawn request/DDoS.
+// 10 req/giây/token và 30 req/giây/IP; polling web 5s/lần không bị ảnh hưởng.
+const DEVAPI_TOKEN_PER_SECOND = 10;
+const DEVAPI_IP_PER_SECOND = 30;
+const devApiSecondLimiter = createWindowLimiter({ windowMs: 1000 });
+let devApiThrottleLogAt = 0;
 
 // Đếm riêng các lần Acapcha SAI theo IP + device + username, chỉ ghi khi xác minh thất bại.
 const ACAPCHA_FAIL_MAX = 8;
@@ -684,6 +714,12 @@ router.use(ah(async (req, res, next) => {
                 const key = `last_active:${user.id}`;
                 const now = Date.now();
                 if (!/^\/api\/auth\//.test(req.path) && now - (lastActiveWrites.get(key) || 0) > LAST_ACTIVE_TTL_MS) {
+                    // Dọn entry quá hạn trước khi thêm để Map không phình mãi.
+                    if (lastActiveWrites.size >= MAP_CAP) {
+                        const cutoff = now - LAST_ACTIVE_TTL_MS;
+                        for (const [mapKey, at] of lastActiveWrites) if (at < cutoff) lastActiveWrites.delete(mapKey);
+                        capMap(lastActiveWrites);
+                    }
                     lastActiveWrites.set(key, now);
                     Promise.resolve(db.setKv(key, new Date(now).toISOString())).catch(() => {});
                 }
@@ -700,6 +736,26 @@ router.use(ah(async (req, res, next) => {
             const ips = await readDevApiIps(user.id);
             if (!ipAllowed(req.ip, ips)) {
                 return res.status(403).json({ error: `IP ${req.ip || '?'} không nằm trong danh sách trắng của token.` });
+            }
+            // Chặn burst theo giây trước (token + IP), rồi mới tới hạn mức 120/phút.
+            const tokenAllowed = devApiSecondLimiter.hit(`devapi-token:${user.id}`, DEVAPI_TOKEN_PER_SECOND);
+            const ipBurstAllowed = devApiSecondLimiter.hit(`devapi-ip:${req.ip || 'unknown'}`, DEVAPI_IP_PER_SECOND);
+            if (!tokenAllowed || !ipBurstAllowed) {
+                const waitMs = Math.max(
+                    tokenAllowed ? 0 : devApiSecondLimiter.retryAfterMs(`devapi-token:${user.id}`),
+                    ipBurstAllowed ? 0 : devApiSecondLimiter.retryAfterMs(`devapi-ip:${req.ip || 'unknown'}`),
+                );
+                const retryAfter = Math.max(1, Math.ceil(waitMs / 1000));
+                res.set('Retry-After', String(retryAfter));
+                // Log ngắn, tối đa 1 lần/10s để không spam khi bị flood.
+                if (Date.now() - devApiThrottleLogAt > 10 * 1000) {
+                    devApiThrottleLogAt = Date.now();
+                    console.warn(`[devapi] chặn burst: user ${user.id} ip ${req.ip || '?'} (${retryAfter}s)`);
+                }
+                return res.status(429).json({
+                    error: 'Quá nhiều request mỗi giây, chậm lại một chút.',
+                    retryAfter,
+                });
             }
             if (!rateLimit(`devapi:${user.id}`, 120, 60 * 1000)) {
                 return res.status(429).json({ error: 'Quá nhiều request, chậm lại một chút.' });
@@ -828,6 +884,8 @@ router.get('/api/devapi/config', requireAuth, ah(async (req, res) => {
         token: req.webUser.link_token || '',
         ips: await readDevApiIps(req.webUser.id),
         rateLimitPerMinute: 120,
+        rateLimitPerSecond: DEVAPI_TOKEN_PER_SECOND,
+        ipRateLimitPerSecond: DEVAPI_IP_PER_SECOND,
         blocked: ['/api/device/buycloud'],
     });
 }));
@@ -991,10 +1049,11 @@ async function discordUsername(id) {
             headers: { Authorization: `Bot ${token}` },
             signal: AbortSignal.timeout(4000),
         });
-        if (!res.ok) { discordNameCache.set(key, null); return null; }
+        if (!res.ok) { discordNameCache.set(key, null); capMap(discordNameCache); return null; }
         const data = await res.json();
         const name = data.global_name || data.username || null;
         discordNameCache.set(key, name);
+        capMap(discordNameCache);
         return name;
     } catch (e) {
         return null;
@@ -1249,6 +1308,17 @@ router.get('/api/auth/discord/callback', ah(async (req, res) => {
                 discord_id: String(profile.id),
             });
         }
+        // Tài khoản bật 2FA/PIN: KHÔNG tạo session ngay. Phát ticket ngắn hạn để
+        // client nhập mã; chỉ tạo session sau khi enforceTwoFactor thành công.
+        if (user.twofa_enabled || await pin2fa.hasPin(user.id)) {
+            const ticket = crypto.randomBytes(32).toString('hex');
+            await db.setKv(`oauth_pending:${sha256(ticket)}`, JSON.stringify({
+                userId: user.id,
+                expiresAt: new Date(Date.now() + 5 * 60 * 1000).toISOString(),
+            }));
+            hook('web:user:oauth-twofa', { id: user.id });
+            return res.redirect(`/?discord=2fa&ticket=${encodeURIComponent(ticket)}`);
+        }
         await createSession(req, res, user.id);
         hook('web:user:login', { id: user.id, username: user.username, method: 'discord-oauth', discordId: profile.id });
         return res.redirect('/#dashboard');
@@ -1257,6 +1327,31 @@ router.get('/api/auth/discord/callback', ah(async (req, res) => {
         console.error('[oauth] Discord login lỗi:', e.message);
         return res.redirect('/?discord=error');
     }
+}));
+
+/** Bước 2 của OAuth Discord khi tài khoản bật 2FA/PIN: xác thực mã rồi mới tạo session. */
+router.post('/api/auth/discord/2fa', ah(async (req, res) => {
+    const ticket = String(req.body.ticket || '');
+    if (!ticket) return res.status(400).json({ error: 'Thiếu mã phiên đăng nhập.' });
+    const kvKey = `oauth_pending:${sha256(ticket)}`;
+    const raw = await db.getKv(kvKey);
+    if (!raw) return res.status(401).json({ error: 'Phiên đăng nhập Discord đã hết hạn, hãy thử lại.' });
+    let pending = null;
+    try { pending = JSON.parse(raw); } catch (e) { pending = null; }
+    if (!pending || !pending.userId || Date.parse(pending.expiresAt) <= Date.now()) {
+        await db.deleteKv(kvKey);
+        return res.status(401).json({ error: 'Phiên đăng nhập Discord đã hết hạn, hãy thử lại.' });
+    }
+    const user = await db.getWebUserById(pending.userId);
+    if (!user) {
+        await db.deleteKv(kvKey);
+        return res.status(401).json({ error: 'Tài khoản không tồn tại.' });
+    }
+    if (!(await enforceTwoFactor(res, user, req.body.code, req.body.pin))) return;
+    await db.deleteKv(kvKey);
+    await createSession(req, res, user.id);
+    hook('web:user:login', { id: user.id, username: user.username, method: 'discord-oauth-2fa' });
+    res.json({ user: await userPayload(user) });
 }));
 
 router.post('/api/auth/forgot', ah(async (req, res) => {
@@ -1539,14 +1634,21 @@ router.post('/api/2fa/setup', requireAuth, ah(async (req, res) => {
         twofa_lock_until: null,
     });
     hook('web:2fa:setup', { id: req.webUser.id });
-    res.json({ secret, ...twofaStatusPayload({ ...req.webUser, twofa_secret: secret }) });
+    res.json({
+        secret,
+        otpauthUrl: twofa.buildOtpauthUri({ secret, account: req.webUser.username }),
+        ...twofaStatusPayload({ ...req.webUser, twofa_secret: secret }),
+    });
 }));
 
 /** Chỉ trả secret cho chính user đã đăng nhập (dùng để hiện trong mục 2FA trên web). */
 router.get('/api/2fa/secret', requireAuth, ah(async (req, res) => {
     res.set('Cache-Control', 'no-store');
+    const secret = req.webUser.twofa_secret || null;
     res.json({
-        secret: req.webUser.twofa_secret || null,
+        secret,
+        // Chỉ của chính user đang đăng nhập; client vẽ QR local từ URI này.
+        otpauthUrl: secret ? twofa.buildOtpauthUri({ secret, account: req.webUser.username }) : null,
         enabled: !!req.webUser.twofa_enabled,
         stepSeconds: twofa.STEP_SECONDS,
     });
@@ -1668,37 +1770,39 @@ router.post('/api/profile/username', requireAuth, ah(async (req, res) => {
     res.json({ ok: true, username: newUsername, cost, newBalance: debit.balance });
 }));
 
-// Đổi tên hiển thị: miễn phí nhưng tối đa 2 lần/ngày (đếm theo ngày VN trong KV).
-const displayNameLocks = new Set();
+// Đổi tên hiển thị: miễn phí nhưng tối đa 2 lần/tuần (đếm theo tuần VN trong KV).
 router.post('/api/profile/display-name', requireAuth, ah(async (req, res) => {
     const userId = req.webUser.id;
-    if (displayNameLocks.has(userId)) return res.status(409).json({ error: 'Đang xử lý, thử lại sau.' });
-    displayNameLocks.add(userId);
-    try {
-        let displayName;
-        try { displayName = profileLimits.validateDisplayName(req.body.displayName); }
-        catch (e) { return res.status(e.status || 400).json({ error: e.message }); }
+    let displayName;
+    try { displayName = profileLimits.validateDisplayName(req.body.displayName); }
+    catch (e) { return res.status(e.status || 400).json({ error: e.message }); }
 
+    // Khoá theo user để read-check-write không chen nhau trong cùng process.
+    return db._withBalanceLock(`display-name:${userId}`, async () => {
         const current = (await db.getKv(`display_name:${userId}`)) || req.webUser.username;
         if (displayName === current) return res.status(400).json({ error: 'Tên hiển thị mới trùng tên hiện tại.' });
 
-        const counterKey = `display_name_changes:${getTodayString()}:${userId}`;
+        const counterKey = `display_name_changes:${getWeekString()}:${userId}`;
         const used = Number(await db.getKv(counterKey)) || 0;
         const limit = profileLimits.displayNameChangeState(used);
         if (!limit.allowed) {
             return res.status(429).json({
-                error: `Bạn đã đổi tên hiển thị ${limit.limit} lần hôm nay, hãy quay lại sau 0h giờ VN.`,
+                error: `Bạn đã đổi tên hiển thị ${limit.limit} lần tuần này, hãy quay lại vào tuần sau.`,
                 ...limit,
             });
         }
-        await db.setKv(`display_name:${userId}`, displayName);
+        // Giữ quota TRƯỚC khi ghi tên; ghi tên lỗi thì trả quota lại.
         await db.setKv(counterKey, String(limit.used + 1));
+        try {
+            await db.setKv(`display_name:${userId}`, displayName);
+        } catch (e) {
+            await db.setKv(counterKey, String(limit.used)).catch(() => {});
+            throw e;
+        }
         const next = profileLimits.displayNameChangeState(limit.used + 1);
         hook('web:profile:display-name', { id: userId, displayName, used: next.used });
-        res.json({ ok: true, displayName, ...next });
-    } finally {
-        displayNameLocks.delete(userId);
-    }
+        return res.json({ ok: true, displayName, ...next });
+    });
 }));
 
 router.post('/api/profile/theme', requireAuth, ah(async (req, res) => {
@@ -1707,6 +1811,43 @@ router.post('/api/profile/theme', requireAuth, ah(async (req, res) => {
     await db.setKv(`theme:${req.webUser.id}`, theme);
     hook('web:profile:theme', { id: req.webUser.id, theme });
     res.json({ ok: true, theme });
+}));
+
+// ==================== AVATAR TỰ CHỌN ====================
+const avatarLocks = new Set();
+
+router.get('/api/profile/avatar', requireAuth, ah(async (req, res) => {
+    const custom = String((await db.getKv(`${AVATAR_KV_PREFIX}${req.webUser.id}`)) || '').trim();
+    res.json({ avatar: await effectiveAvatar(req.webUser), custom: custom || null });
+}));
+
+router.post('/api/profile/avatar', requireAuth, ah(async (req, res) => {
+    const userId = req.webUser.id;
+    if (!rateLimit(`avatar:${userId}`, 10, 15 * 60 * 1000)) {
+        return res.status(429).json({ error: 'Đổi avatar quá nhiều lần, vui lòng đợi 15 phút.' });
+    }
+    if (avatarLocks.has(userId)) return res.status(409).json({ error: 'Đang xử lý, thử lại sau.' });
+    avatarLocks.add(userId);
+    try {
+        let url;
+        try { url = profileLimits.validateAvatarUrl(req.body.url); }
+        catch (e) { return res.status(e.status || 400).json({ error: e.message }); }
+        await db.setKv(`${AVATAR_KV_PREFIX}${userId}`, url);
+        hook('web:profile:avatar', { id: userId, action: 'set' });
+        return res.json({ ok: true, avatar: url });
+    } finally {
+        avatarLocks.delete(userId);
+    }
+}));
+
+router.delete('/api/profile/avatar', requireAuth, ah(async (req, res) => {
+    const userId = req.webUser.id;
+    if (!rateLimit(`avatar:${userId}`, 10, 15 * 60 * 1000)) {
+        return res.status(429).json({ error: 'Đổi avatar quá nhiều lần, vui lòng đợi 15 phút.' });
+    }
+    await db.deleteKv(`${AVATAR_KV_PREFIX}${userId}`);
+    hook('web:profile:avatar', { id: userId, action: 'clear' });
+    res.json({ ok: true, avatar: await discordAvatar(req.webUser.discord_id) });
 }));
 
 // ==================== CHUYỂN COIN ====================
@@ -2376,7 +2517,7 @@ router.post('/api/shop/buy', requireAuth, ah(async (req, res) => {
         try {
             info = await meowsShop.getProductInfo(true);
         } catch (e) {
-            return res.status(503).json({ error: `Không đọc được tồn kho API Meows: ${e.message}` });
+            return res.status(503).json({ error: `Không đọc được tồn kho sản phẩm: ${e.message}` });
         }
         // Chọn subType trước khi trừ coin: lỗi cấu hình/loại hết hàng không cần hoàn coin.
         let choice;
@@ -2717,10 +2858,8 @@ router.post('/api/device/buycloud', requireAuth, ah(async (req, res) => {
     if (stockError) return res.status(400).json({ error: stockError });
 
     const key = balanceKey(req.webUser);
-    // Giá mua cloud dùng chung (mặc định 10 xu), chỉ trừ khi thành công.
+    // Giá mua cloud dùng chung (mặc định 10 xu).
     const cost = autobuy.cloudBuyCost(economy.snapshot().deviceCosts);
-    const balance = await db.getCoins(key);
-    if (balance < cost) return res.status(400).json({ error: `Không đủ xu (cần ${cost}). Số dư: ${balance}.` });
 
     if (busyUsers.has(key)) return res.status(409).json({ error: 'Bạn đang có thao tác khác, thử lại sau.' });
     busyUsers.add(key);
@@ -2765,12 +2904,24 @@ router.post('/api/device/buycloud', requireAuth, ah(async (req, res) => {
         }
 
         const cloudId = services.hanamiCloudId(provider);
-        if (!cloudId) return res.status(400).json({ error: 'Hanami không hỗ trợ provider này.' });
-        const result = await services.buyHanami(cloudId, server, inputData);
-        // Lỗi provider: chỉ báo message chung, không lộ chi tiết Hanami.
-        if (!result.ok) return res.status(400).json({ error: services.STOCK_ERROR_MESSAGE });
+        if (!cloudId) return res.status(400).json({ error: 'Dịch vụ này chưa hỗ trợ provider đã chọn.' });
+        // Trừ xu có điều kiện TRƯỚC khi gọi provider; hoàn nếu provider lỗi.
+        const debit = await db.tryDebitCoins(key, cost);
+        if (!debit.ok) return res.status(400).json({ error: `Không đủ xu (cần ${cost}). Số dư: ${debit.balance}.` });
+        let result;
+        try {
+            result = await services.buyHanami(cloudId, server, inputData);
+        } catch (error) {
+            await db.updateCoins(key, cost).catch(() => {});
+            throw error;
+        }
+        // Lỗi provider: hoàn xu, chỉ báo message chung, không lộ chi tiết Hanami.
+        if (!result.ok) {
+            await db.updateCoins(key, cost).catch(() => {});
+            return res.status(400).json({ error: services.STOCK_ERROR_MESSAGE });
+        }
 
-        const newBalance = await db.updateCoins(key, -cost);
+        const newBalance = debit.balance;
         const name = provider === 'VM' ? 'VMOS' : 'VSPhone';
         await recordDevicePurchase(req.webUser, {
             itemId: `cloud-${provider.toLowerCase()}`,
@@ -2824,7 +2975,10 @@ router.post('/api/device/share', requireAuth, ah(async (req, res) => {
         const result = await autobuy.share({ provider: provider.toLowerCase(), account, shareHours: req.body.shareHours });
         if (!result.ok) {
             // Giữ status upstream (400/401/500/502/504) để client phân loại lỗi.
-            return res.status(400).json({ error: result.message, upstreamStatus: result.status ?? null, provider: result.provider || provider });
+            // Giữ đúng status upstream (400/401/500/502/504) để client phân loại lỗi.
+            const upstreamStatus = Number(result.status);
+            const status = Number.isInteger(upstreamStatus) && upstreamStatus >= 400 && upstreamStatus <= 599 ? upstreamStatus : 400;
+            return res.status(status).json({ error: result.message, upstreamStatus: result.status ?? null, provider: result.provider || provider });
         }
         hook('web:device:share', { userKey: key, provider, shareHours: result.shareHours, hasLink: !!result.link });
         res.json({
@@ -2848,14 +3002,15 @@ router.post('/api/device/reg', requireAuth, ah(async (req, res) => {
     if (busyUsers.has(key)) return res.status(409).json({ error: 'Bạn đang có thao tác khác, thử lại sau.' });
 
     const cost = economy.snapshot().deviceCosts.VM;
-    const balance = await db.getCoins(key);
-    if (balance < cost) return res.status(400).json({ error: `Bạn không đủ coin (cần ${cost}). Số dư: ${balance}.` });
     // VMOS đang hết máy (Cloud Status) thì không gọi provider.
     const stockError = cloudStockBlock('vm');
     if (stockError) return res.status(400).json({ error: stockError });
 
     busyUsers.add(key);
     try {
+        // Trừ xu có điều kiện trước khi gọi provider; hoàn nếu provider lỗi.
+        const debit = await db.tryDebitCoins(key, cost);
+        if (!debit.ok) return res.status(400).json({ error: `Bạn không đủ coin (cần ${cost}). Số dư: ${debit.balance}.` });
         // VMOS: CTVM hoặc AutoBuy. Không chỉ định backend thì luân phiên (tài liệu ở pickVmosBackend).
         const backend = ['ctvm', 'autobuy'].includes(String(req.body.backend || '').toLowerCase())
             ? String(req.body.backend).toLowerCase()
@@ -2866,12 +3021,14 @@ router.post('/api/device/reg', requireAuth, ah(async (req, res) => {
                 ? await autobuy.takeAccount('vm')
                 : await services.withStockMessage(() => services.regVmosAccount());
         } catch (e) {
+            await db.updateCoins(key, cost).catch(() => {});
             return res.status(400).json({ error: e.message });
         }
         if (!result || result.ok === false) {
+            await db.updateCoins(key, cost).catch(() => {});
             return res.status(400).json({ error: (result && result.message) || 'Không tạo được VMOS.' });
         }
-        const newBalance = await db.updateCoins(key, -cost);
+        const newBalance = debit.balance;
         await recordDevicePurchase(req.webUser, {
             itemId: 'device-vmos',
             itemName: 'VMOS account',
@@ -2905,20 +3062,27 @@ router.post('/api/device/autobuy', requireAuth, ah(async (req, res) => {
     if (busyUsers.has(key)) return res.status(409).json({ error: 'Bạn đang có thao tác khác, thử lại sau.' });
 
     const cost = autobuy.providerCost(provider, economy.snapshot().deviceCosts);
-    const balance = await db.getCoins(key);
-    if (balance < cost) return res.status(400).json({ error: `Bạn không đủ coin (cần ${cost}). Số dư: ${balance}.` });
     // Provider hết máy theo Cloud Status: không gọi provider.
     const stockError = cloudStockBlock(provider);
     if (stockError) return res.status(400).json({ error: stockError });
 
     busyUsers.add(key);
     try {
-        const result = await autobuy.takeAccount(provider);
-        if (!result.ok) return res.status(400).json({ error: result.message });
-        const newBalance = await db.updateCoins(key, -cost);
+        // Trừ xu có điều kiện trước khi gọi provider; hoàn nếu provider lỗi.
+        const debit = await db.tryDebitCoins(key, cost);
+        if (!debit.ok) return res.status(400).json({ error: `Bạn không đủ coin (cần ${cost}). Số dư: ${debit.balance}.` });
+        const result = await autobuy.takeAccount(provider).catch(async e => {
+            await db.updateCoins(key, cost).catch(() => {});
+            throw e;
+        });
+        if (!result.ok) {
+            await db.updateCoins(key, cost).catch(() => {});
+            return res.status(400).json({ error: result.message });
+        }
+        const newBalance = debit.balance;
         await recordDevicePurchase(req.webUser, {
             itemId: `device-autobuy-${provider}`,
-            itemName: `${meta.label} account (AutoBuy)`,
+            itemName: `${meta.label} account`,
             price: cost,
             accounts: result.copyText,
         });
@@ -2950,16 +3114,23 @@ async function buyVsphoneAccount(req, res) {
     const cost = economy.snapshot().deviceCosts.VSA || 150;
     const key = balanceKey(req.webUser);
     if (busyUsers.has(key)) return res.status(409).json({ error: 'Bạn đang có thao tác khác, thử lại sau.' });
-    const balance = await db.getCoins(key);
-    if (balance < cost) return res.status(400).json({ error: `Bạn không đủ coin (cần ${cost}). Số dư: ${balance}.` });
     const stockError = cloudStockBlock('vs');
     if (stockError) return res.status(400).json({ error: stockError });
 
     busyUsers.add(key);
     try {
-        const result = await autobuy.takeAccount('vs');
-        if (!result.ok) return res.status(400).json({ error: result.message });
-        const newBalance = await db.updateCoins(key, -cost);
+        // Trừ xu có điều kiện trước khi gọi provider; hoàn nếu provider lỗi.
+        const debit = await db.tryDebitCoins(key, cost);
+        if (!debit.ok) return res.status(400).json({ error: `Bạn không đủ coin (cần ${cost}). Số dư: ${debit.balance}.` });
+        const result = await autobuy.takeAccount('vs').catch(async e => {
+            await db.updateCoins(key, cost).catch(() => {});
+            throw e;
+        });
+        if (!result.ok) {
+            await db.updateCoins(key, cost).catch(() => {});
+            return res.status(400).json({ error: result.message });
+        }
+        const newBalance = debit.balance;
         await recordDevicePurchase(req.webUser, {
             itemId: 'device-vsphone', itemName: 'VSPhone account', price: cost, accounts: result.copyText,
         });
@@ -2989,16 +3160,23 @@ router.post('/api/device/meows', requireAuth, ah(async (req, res) => {
     const key = balanceKey(req.webUser);
     if (busyUsers.has(key)) return res.status(409).json({ error: 'Bạn đang có thao tác khác, thử lại sau.' });
 
-    const balance = await db.getCoins(key);
-    if (balance < cost) return res.status(400).json({ error: `Bạn không đủ coin (cần ${cost}). Số dư: ${balance}.` });
     // Provider hết máy theo Cloud Status: không gọi provider.
     const stockError = cloudStockBlock(provider);
     if (stockError) return res.status(400).json({ error: stockError });
 
     busyUsers.add(key);
     try {
-        const result = await services.withStockMessage(() => services.buyMeows(provider));
-        const newBalance = await db.updateCoins(key, -cost);
+        // Trừ xu có điều kiện trước khi gọi provider; hoàn nếu provider lỗi.
+        const debit = await db.tryDebitCoins(key, cost);
+        if (!debit.ok) return res.status(400).json({ error: `Bạn không đủ coin (cần ${cost}). Số dư: ${debit.balance}.` });
+        let result;
+        try {
+            result = await services.withStockMessage(() => services.buyMeows(provider));
+        } catch (e) {
+            await db.updateCoins(key, cost).catch(() => {});
+            throw e;
+        }
+        const newBalance = debit.balance;
         await recordDevicePurchase(req.webUser, {
             itemId: `device-${provider.toLowerCase()}`,
             itemName: services.MEOWS_NAMES[provider] || provider,
@@ -3066,7 +3244,7 @@ router.get('/api/device/umocloud/task/:taskId', requireAuth, ah(async (req, res)
     if (!saved || saved.userKey !== key) return res.status(404).json({ error: 'Không tìm thấy nhiệm vụ.' });
 
     const task = await services.getUmoTask(taskId);
-    if (!task) return res.status(404).json({ error: 'Meows chưa có thông tin nhiệm vụ này.' });
+    if (!task) return res.status(404).json({ error: 'UmoCloud chưa có thông tin nhiệm vụ này.' });
 
     const status = String(task.status || '').toLowerCase();
     if (status === 'done' && saved.status !== 'done') {
@@ -3175,46 +3353,6 @@ router.post('/api/device/vsphone/getss', requireAuth, ah(async (req, res) => {
 }));
 
 // ==================== ĐIỂM DANH HÀNG NGÀY / QUÀ FREE ====================
-// ==================== QUẢNG CÁO ====================
-/** Cấu hình ad (url + html) + trạng thái opt-out của user hiện tại (nếu đã đăng nhập). */
-router.get('/api/ads', ah(async (req, res) => {
-    const config = await ads.getAdsConfig();
-    res.json({
-        url: config.url,
-        html: config.html,
-        optedOut: req.webUser ? await ads.isOptedOut(req.webUser.id) : false,
-        bonusPercent: ads.BONUS_RATE,
-    });
-}));
-
-/** Tắt ads VĨNH VIỄN - không có route bật lại. */
-router.post('/api/ads/opt-out', requireAuth, ah(async (req, res) => {
-    await ads.optOut(req.webUser.id);
-    hook('web:ads:opt-out', { userId: req.webUser.id });
-    res.json({ ok: true, adsOptOut: true });
-}));
-
-router.get('/api/admin/ads', requireAdmin, ah(async (req, res) => {
-    res.json({
-        url: await ads.getAdsUrl(),
-        html: await ads.getAdsHtml(),
-        defaultHtml: ads.DEFAULT_ADS_HTML,
-    });
-}));
-
-router.post('/api/admin/ads', requireAdmin, ah(async (req, res) => {
-    // Cập nhật field nào được gửi; url được ưu tiên hiển thị ở client.
-    let url = await ads.getAdsUrl();
-    if (req.body.url !== undefined) {
-        try { url = await ads.setAdsUrl(req.body.url); }
-        catch (e) { return res.status(400).json({ error: e.message }); }
-    }
-    let html = await ads.getAdsHtml();
-    if (req.body.html !== undefined) html = await ads.setAdsHtml(req.body.html);
-    hook('web:admin:ads', { by: req.webUser.id, url: !!url, length: html.length });
-    res.json({ ok: true, url, html });
-}));
-
 router.post('/api/daily/claim', requireAuth, ah(async (req, res) => {
     const key = balanceKey(req.webUser);
     if (busyUsers.has(key)) return res.status(409).json({ error: 'Bạn đang có thao tác khác, thử lại sau.' });
@@ -3225,19 +3363,17 @@ router.post('/api/daily/claim', requireAuth, ah(async (req, res) => {
             return res.status(400).json({ error: 'Hôm nay bạn đã nhận quà rồi. Quay lại sau 0h giờ VN nhé!' });
         }
         const baseReward = crypto.randomInt(10, 101); // 10-100 xu, cùng luồng /daily Discord
-        // +10% khi user chưa tắt ads (làm tròn lên).
-        const adsInfo = await ads.bonusForUser(req.webUser.id, baseReward);
         await db.increaseDailyLimit(key, 'daily', today); // đánh dấu trước để chống nhận 2 lần
         let newBalance;
         try {
-            newBalance = await db.updateCoins(key, adsInfo.total);
+            newBalance = await db.updateCoins(key, baseReward);
         } catch (e) {
             // Cộng thưởng lỗi: trả lại lượt daily để user nhận lại được.
             await db.decreaseDailyLimit(key, 'daily', today).catch(() => {});
             throw e;
         }
-        hook('web:daily:claim', { userKey: key, reward: adsInfo.total, adsBonus: adsInfo.bonus, newBalance, date: today });
-        res.json({ ok: true, reward: adsInfo.total, baseReward, adsBonus: adsInfo.bonus, newBalance, date: today });
+        hook('web:daily:claim', { userKey: key, reward: baseReward, newBalance, date: today });
+        res.json({ ok: true, reward: baseReward, newBalance, date: today });
     } finally {
         busyUsers.delete(key);
     }
@@ -5072,6 +5208,7 @@ async function invokeApi(method, routePath, options = {}) {
         json(value) { this.body = value; this.sent = true; return this; },
         send(value) { this.body = value; this.sent = true; return this; },
         set(key, value) { this.headers[String(key)] = value; return this; },
+        setHeader(key, value) { this.headers[String(key)] = value; return this; },
         cookie() { return this; },
         clearCookie() { return this; },
         redirect(url) { this.body = { redirect: url }; this.sent = true; return this; },
@@ -5106,6 +5243,7 @@ module.exports = {
     // Test-only: kiểm tra dọn bucket bộ nhớ + dọn KV hết hạn.
     _rateBuckets: rateBuckets,
     _pruneRateBuckets: pruneRateBuckets,
+    _moveWallet: moveWallet,
     _cleanupExpiredKv: cleanupExpiredKv,
     _acapchaFailBuckets: acapchaFailBuckets,
     _acapchaBlockKeys: acapchaBlockKeys,

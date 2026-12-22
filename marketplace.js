@@ -251,34 +251,56 @@ async function decideReview(reviewId, approve, note = '') {
     return { ok: true, review: { ...review, ...patch } };
 }
 
+// 1 khiếu nại chỉ được xử lý 1 lần trong process: tránh 2 admin bấm cùng lúc.
+const complaintLocks = new Set();
+
 async function decideComplaint(complaintId, approve, note = '') {
-    const complaint = await db.getComplaint(complaintId);
-    if (!complaint) throw new Error('Không tìm thấy khiếu nại.');
-    const accepted = approve === true || String(approve) === 'true';
-    const text = String(note || '').trim();
-    const status = accepted ? 'approved' : 'rejected';
-    await db.updateComplaint(complaint.id, { status, note: text });
-    const updatedComplaint = { ...complaint, status, note: text };
-    const order = await db.getOrder(complaint.order_id);
-    if (order) {
+    const lockKey = String(complaintId);
+    if (complaintLocks.has(lockKey)) throw new Error('Khiếu nại đang được xử lý, thử lại sau.');
+    complaintLocks.add(lockKey);
+    try {
+        const complaint = await db.getComplaint(complaintId);
+        if (!complaint) throw new Error('Không tìm thấy khiếu nại.');
+        const accepted = approve === true || String(approve) === 'true';
+        const text = String(note || '').trim();
+        const status = accepted ? 'approved' : 'rejected';
+        await db.updateComplaint(complaint.id, { status, note: text });
+        const updatedComplaint = { ...complaint, status, note: text };
         if (accepted) {
             // Seller mất tiền: không giải ngân khoản đang giữ. 'released' là terminal - không ghi đè.
-            if (order.payout_state !== 'released') await updateOrderAndHistory(order, { payout_state: 'lost' });
+            const order = await db.getOrder(complaint.order_id);
+            if (order && order.payout_state !== 'released') await updateOrderAndHistory(order, { payout_state: 'lost' });
         } else {
             // Bác bỏ: seller được nhận tiền (nếu chưa trả).
-            let updated = await updateOrderAndHistory(order, { status: 'completed' });
-            updated = await releasePayout(updated);
-            // Chỉ trả ở nhánh fallback khi payout còn đang giữ; 'released'/'lost' là terminal.
-            if (['pending', 'complained'].includes(String(updated.payout_state)) && Number(updated.seller_amount) > 0) {
-                const user = await safe(() => db.getWebUserById(updated.seller_id), null);
-                const key = user ? balanceKey(user) : `web_${updated.seller_id}`;
-                if (updated.currency === 'acoin') await db.updateAcoin(key, Number(updated.seller_amount));
-                else await db.updateCoins(key, Number(updated.seller_amount));
-                await updateOrderAndHistory(updated, { payout_state: 'released' });
+            const order = await db.getOrder(complaint.order_id);
+            if (order) {
+                let updated = await updateOrderAndHistory(order, { status: 'completed' });
+                updated = await releasePayout(updated);
+                // Đọc LẠI order thay vì dùng object cũ: lần xử lý khác có thể vừa trả tiền.
+                const fresh = await db.getOrder(complaint.order_id);
+                if (fresh && ['pending', 'complained'].includes(String(fresh.payout_state)) && Number(fresh.seller_amount) > 0) {
+                    // Claim payout_state nguyên tử: chỉ 1 lần cộng tiền dù chạy nhiều process.
+                    const claimed = await db.patchOrderIf(fresh.id, { payout_state: fresh.payout_state }, { payout_state: 'releasing' });
+                    if (claimed) {
+                        const user = await safe(() => db.getWebUserById(fresh.seller_id), null);
+                        const key = user ? balanceKey(user) : `web_${fresh.seller_id}`;
+                        try {
+                            if (fresh.currency === 'acoin') await db.updateAcoin(key, Number(fresh.seller_amount));
+                            else await db.updateCoins(key, Number(fresh.seller_amount));
+                        } catch (e) {
+                            // Cộng lỗi: trả trạng thái cũ để lần sau thử lại.
+                            await db.updateOrder(fresh.id, { payout_state: fresh.payout_state }).catch(() => {});
+                            throw e;
+                        }
+                        await updateOrderAndHistory({ ...fresh, payout_state: 'releasing' }, { payout_state: 'released' });
+                    }
+                }
             }
         }
+        return { ok: true, complaint: updatedComplaint };
+    } finally {
+        complaintLocks.delete(lockKey);
     }
-    return { ok: true, complaint: updatedComplaint };
 }
 
 /** Thông tin bổ sung cho GET /api/me (publicUser cũng dùng hàm này). */
@@ -402,12 +424,26 @@ function publicReview(review) {
     };
 }
 
+/**
+ * Đọc giá seller nhập: MỘT định dạng duy nhất - số nguyên, có thể phân tách
+ * hàng nghìn bằng "." hoặc "," đúng nhóm 3 chữ số ("10.000" = 10000).
+ * "$" đầu chuỗi = ACOIN. Chuỗi mơ hồ/không hợp lệ ném lỗi 400 thay vì đoán sai giá.
+ */
 function parsePrice(text) {
-    const raw = String(text || '').trim();
-    if (raw.startsWith('$')) {
-        return { currency: 'acoin', price: Math.max(0, Number(raw.slice(1).replace(/[^\d.]/g, '')) || 0) };
+    const raw = String(text == null ? '' : text).trim();
+    if (!raw) return { currency: 'coin', price: 0 };
+    const currency = raw.startsWith('$') ? 'acoin' : 'coin';
+    const body = raw.replace(/^\$/, '').replace(/[\s₫đ]/gi, '');
+    const isInteger = /^\d+$/.test(body);
+    const isGrouped = /^\d{1,3}([.,]\d{3})+$/.test(body);
+    if (!isInteger && !isGrouped) {
+        throw Object.assign(new Error('Giá không hợp lệ. Nhập số nguyên, ví dụ 10000 hoặc 10.000.'), { status: 400 });
     }
-    return { currency: 'coin', price: Math.max(0, Number(raw.replace(/[^\d.]/g, '')) || 0) };
+    const price = Number(body.replace(/[.,]/g, ''));
+    if (!Number.isSafeInteger(price)) {
+        throw Object.assign(new Error('Giá quá lớn.'), { status: 400 });
+    }
+    return { currency, price };
 }
 
 // ==================== HỒ SƠ / ACOIN ====================
@@ -559,12 +595,18 @@ router.get('/api/messages', requireAuth, ah(async (req, res) => {
         const owner = await safe(() => db.getWebUserById(id), null);
         badgeBySender.set(id, owner ? await badges.badgeFor(owner).catch(() => null) : null);
     }
-    // KHÔNG đánh dấu đã đọc: unread chỉ giảm khi user gửi reply.
-    res.json({ messages: messages.map(m => ({
-        id: m.id, from: String(m.from), to: String(m.to), content: m.content, createdAt: m.createdAt,
-        fromName: names.get(String(m.from)) || '',
-        fromBadge: badgeBySender.get(String(m.from)) || null,
-    })) });
+    // Mở hội thoại = đã đọc: đánh dấu tới tin mới nhất vừa hiển thị để unread giảm ngay,
+    // không cần chờ user reply (tin mới hơn mốc này vẫn còn unread).
+    const newest = messages.reduce((max, m) => Math.max(max, Date.parse(m.createdAt) || 0), 0);
+    const readAt = await gistStore.markConversationRead(req.webUser.id, partnerId, newest || Date.now());
+    res.json({
+        readAt,
+        messages: messages.map(m => ({
+            id: m.id, from: String(m.from), to: String(m.to), content: m.content, createdAt: m.createdAt,
+            fromName: names.get(String(m.from)) || '',
+            fromBadge: badgeBySender.get(String(m.from)) || null,
+        })),
+    });
 }));
 
 router.post('/api/messages', requireAuth, ah(async (req, res) => {
@@ -1103,7 +1145,9 @@ router.post('/api/user-shop/:id/buy', requireAuth, ah(async (req, res) => {
     } catch (e) {
         // Hoàn tiền + kho nếu lưu đơn thất bại giữa chừng.
         await refund();
-        await shop.restoreStock(product, taken.accounts);
+        // restoreStock trả field tồn kho mới; phải ghi lại DB, nếu không kho vẫn giảm dù đã trả account.
+        const restored = await shop.restoreStock(product, taken.accounts).catch(() => null);
+        if (restored) await db.updateShopItem(product.id, restored).catch(() => {});
         return res.status(500).json({ error: `Mua hàng thất bại: ${e.message}` });
     }
     hook('web:order:purchase', { id: order.id, shopId: shopRow.id, sellerId: shopRow.owner_id, total, currency });

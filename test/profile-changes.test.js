@@ -75,7 +75,7 @@ test('mật khẩu sai / tên không hợp lệ / trùng tên: không trừ coin
     assert.equal(await db.getCoins(`web_${user.id}`), 20000);
 });
 
-test('đổi tên hiển thị: tối đa 2 lần/ngày theo ngày VN', async () => {
+test('đổi tên hiển thị: tối đa 2 lần/tuần theo tuần VN', async () => {
     const user = await makeUser(0);
     const first = await web.invokeApi('post', '/api/profile/display-name', {
         webUser: user, body: { displayName: 'Tên Một' },
@@ -88,7 +88,7 @@ test('đổi tên hiển thị: tối đa 2 lần/ngày theo ngày VN', async ()
     assert.equal(second.remaining, 0);
     await assert.rejects(
         () => web.invokeApi('post', '/api/profile/display-name', { webUser: user, body: { displayName: 'Tên Ba' } }),
-        err => err.status === 429 && /2 lần hôm nay/.test(err.message),
+        err => err.status === 429 && /2 lần tuần này/.test(err.message),
     );
     assert.equal(await db.getKv(`display_name:${user.id}`), 'Tên Hai');
 });

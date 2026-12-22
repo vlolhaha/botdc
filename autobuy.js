@@ -149,14 +149,14 @@ function parseError(status, data, text) {
     for (const [needle, message] of Object.entries(ERROR_HINTS)) {
         if (detail.includes(needle)) { hint = ` ${message}`; break; }
     }
-    if (code === 401) return 'AutoBuy: API key không hợp lệ.';
-    if (code === 503) return `AutoBuy: pool chưa có account đủ điều kiện${detail ? ` (${detail})` : ''}.${hint}`;
-    if (code === 502) return `AutoBuy: cổng provider trả lỗi 502 (bad gateway)${detail ? ` (${detail})` : ''}. Thử lại sau.`;
-    if (code === 504) return `AutoBuy: provider phản hồi quá lâu (504 timeout)${detail ? ` (${detail})` : ''}. Thử lại sau.`;
-    if (code === 500) return `AutoBuy: lỗi provider${detail ? ` (${detail})` : ''}.${hint}`;
-    if (code === 400) return `AutoBuy: yêu cầu không hợp lệ${detail ? ` (${detail})` : ''}.`;
-    if (code === 404) return `AutoBuy: không tìm thấy tài nguyên${detail ? ` (${detail})` : ''}.`;
-    return `AutoBuy lỗi${code ? ` HTTP ${code}` : ''}${detail ? `: ${detail}` : ''}.${hint}`;
+    if (code === 401) return 'Kho tài khoản: API key không hợp lệ.';
+    if (code === 503) return `Kho tài khoản: pool chưa có account đủ điều kiện${detail ? ` (${detail})` : ''}.${hint}`;
+    if (code === 502) return `Kho tài khoản: cổng provider trả lỗi 502 (bad gateway)${detail ? ` (${detail})` : ''}. Thử lại sau.`;
+    if (code === 504) return `Kho tài khoản: provider phản hồi quá lâu (504 timeout)${detail ? ` (${detail})` : ''}. Thử lại sau.`;
+    if (code === 500) return `Kho tài khoản: lỗi provider${detail ? ` (${detail})` : ''}.${hint}`;
+    if (code === 400) return `Kho tài khoản: yêu cầu không hợp lệ${detail ? ` (${detail})` : ''}.`;
+    if (code === 404) return `Kho tài khoản: không tìm thấy tài nguyên${detail ? ` (${detail})` : ''}.`;
+    return `Kho tài khoản lỗi${code ? ` HTTP ${code}` : ''}${detail ? `: ${detail}` : ''}.${hint}`;
 }
 
 /**
@@ -167,7 +167,7 @@ function parseError(status, data, text) {
  */
 function parseAccountText(text, provider = '') {
     const raw = String(text == null ? '' : text).trim();
-    if (!raw) return { ok: false, message: 'AutoBuy trả về dữ liệu rỗng.' };
+    if (!raw) return { ok: false, message: 'Kho tài khoản trả về dữ liệu rỗng.' };
     if (raw.startsWith('{')) {
         try {
             const data = JSON.parse(raw);
@@ -180,7 +180,7 @@ function parseAccountText(text, provider = '') {
     }
     const parts = raw.split('|').map(part => part.trim());
     if (parts.length < 2 || !parts[0]) {
-        return { ok: false, message: `AutoBuy trả dữ liệu không hợp lệ: ${raw.slice(0, 120)}` };
+        return { ok: false, message: `Kho tài khoản trả dữ liệu không hợp lệ: ${raw.slice(0, 120)}` };
     }
     const p = normalizeProvider(provider);
     if (p === 'umo' && parts.length >= 3) {
@@ -192,7 +192,7 @@ function parseAccountText(text, provider = '') {
 /** Claim 1 máy cloud cho account qua POST /claim. */
 async function claim({ provider, account, claimProxies = '' } = {}) {
     const p = normalizeProvider(provider);
-    if (!p) return { ok: false, message: 'Provider AutoBuy không hợp lệ.' };
+    if (!p) return { ok: false, message: 'Provider không hợp lệ.' };
     const acc = String(account || '').trim();
     if (!acc) return { ok: false, message: 'Thiếu tài khoản để claim.' };
     const body = { provider: p, account: acc };
@@ -221,7 +221,7 @@ async function claim({ provider, account, claimProxies = '' } = {}) {
             raw: res.text,
         };
     } catch (e) {
-        return { ok: false, message: `AutoBuy không kết nối được: ${e.message}` };
+        return { ok: false, message: `Kho tài khoản không kết nối được: ${e.message}` };
     }
 }
 
@@ -234,7 +234,7 @@ async function claim({ provider, account, claimProxies = '' } = {}) {
 async function share({ provider, account, shareHours = SHARE_HOURS_DEFAULT } = {}) {
     const p = normalizeProvider(provider);
     if (!isShareableProvider(p)) {
-        return { ok: false, status: 400, message: 'AutoBuy: chỉ VM/VS mới lấy được link share.' };
+        return { ok: false, status: 400, message: 'Kho tài khoản: chỉ VM/VS mới lấy được link share.' };
     }
     const acc = String(account || '').trim();
     if (!acc) return { ok: false, status: 400, message: 'Thiếu tài khoản để lấy link share.' };
@@ -270,14 +270,14 @@ async function share({ provider, account, shareHours = SHARE_HOURS_DEFAULT } = {
             raw: res.text,
         };
     } catch (e) {
-        return { ok: false, provider: p, message: `AutoBuy không kết nối được: ${e.message}` };
+        return { ok: false, provider: p, message: `Kho tài khoản không kết nối được: ${e.message}` };
     }
 }
 
 /** Lấy 1 account đủ điều kiện khỏi pool qua GET /reg_* theo provider. */
 async function takeAccount(provider) {
     const p = normalizeProvider(provider);
-    if (!p) return { ok: false, message: 'Provider AutoBuy không hợp lệ.' };
+    if (!p) return { ok: false, message: 'Provider không hợp lệ.' };
     const path = POOL_PATHS[p];
     try {
         const res = await request(path);
@@ -286,7 +286,7 @@ async function takeAccount(provider) {
         if (!parsed.ok) return parsed;
         return { ...parsed, provider: p, data: res.data || null, message: `${PROVIDER_META[p].label} account sẵn sàng.` };
     } catch (e) {
-        return { ok: false, message: `AutoBuy không kết nối được: ${e.message}` };
+        return { ok: false, message: `Kho tài khoản không kết nối được: ${e.message}` };
     }
 }
 
@@ -297,7 +297,7 @@ async function health() {
         if (!res.ok) return { ok: false, status: res.status, message: parseError(res.status, res.data, res.text) };
         return { ok: true, data: res.data || {}, raw: res.text };
     } catch (e) {
-        return { ok: false, message: `AutoBuy không kết nối được: ${e.message}` };
+        return { ok: false, message: `Kho tài khoản không kết nối được: ${e.message}` };
     }
 }
 

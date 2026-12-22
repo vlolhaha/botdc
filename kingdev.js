@@ -80,17 +80,18 @@ function kingDevErrorFrom(status, data, text = '', key = '') {
     return new KingDevError(upstream || `KingDev HTTP ${status || '?'}`, { kind, status, upstream });
 }
 
-/** Câu báo lỗi tiếng Việt cho user/admin - nói rõ lỗi phía provider. */
+/** Câu báo lỗi tiếng Việt cho user - luôn dùng tên sản phẩm UGPhone, không lộ tên provider. */
 function userMessage(error) {
+    const hideProvider = text => String(text == null ? '' : text).replace(/KingDev/gi, 'UGPhone');
     const kind = error && error.kind;
-    const upstream = error && error.upstream ? ` (${error.upstream})` : '';
-    if (kind === 'missing_key') return 'Chưa cấu hình KingDev API key (Admin → Cookie `kingdev_api_key` hoặc env KINGDEV_API_KEY).';
-    if (kind === 'unauthorized') return `KingDev từ chối API key (401/403). Kiểm tra lại key${upstream}.`;
-    if (kind === 'ip') return `IP máy chủ chưa nằm trong whitelist tài khoản KingDev nên bị chặn${upstream}.`;
-    if (kind === 'balance') return `Tài khoản KingDev không đủ số dư (provider hết tiền) - không phải lỗi bot${upstream}.`;
-    if (kind === 'network') return `Không kết nối được KingDev: ${(error && error.message) || ''}`;
-    if (kind === 'bad_request') return (error && error.message) || 'Yêu cầu KingDev không hợp lệ.';
-    return `KingDev báo lỗi: ${(error && (error.upstream || error.message)) || 'không rõ'}`;
+    const upstream = error && error.upstream ? ` (${hideProvider(error.upstream)})` : '';
+    if (kind === 'missing_key') return 'Chưa cấu hình API key UGPhone (Admin → Cookie).';
+    if (kind === 'unauthorized') return `UGPhone từ chối API key (401/403). Kiểm tra lại key${upstream}.`;
+    if (kind === 'ip') return `IP máy chủ chưa nằm trong whitelist tài khoản UGPhone nên bị chặn${upstream}.`;
+    if (kind === 'balance') return `Tài khoản UGPhone không đủ số dư (provider hết tiền) - không phải lỗi bot${upstream}.`;
+    if (kind === 'network') return `Không kết nối được UGPhone: ${hideProvider((error && error.message) || '')}`;
+    if (kind === 'bad_request') return hideProvider((error && error.message) || 'Yêu cầu UGPhone không hợp lệ.');
+    return `UGPhone báo lỗi: ${hideProvider((error && (error.upstream || error.message)) || 'không rõ')}`;
 }
 
 /** Envelope chung: { status: true|'success' , msg } hoặc { success: false, code }. */
@@ -275,7 +276,7 @@ function streamGuidance({ orderId = '', server = '' } = {}) {
         orderId: order,
         server: String(server || ''),
         url: DEVICE_CONTROL_URL,
-        message: `KingDev chưa có API lấy session/stream công khai.${order ? ` Máy đã mua qua KingDev có mã đơn ${order}.` : ''} Mở ${DEVICE_CONTROL_URL} bằng mã đơn KingDev để stream.`,
+        message: `UGPhone chưa có API lấy session/stream công khai.${order ? ` Máy đã mua có mã đơn ${order}.` : ''} Mở ${DEVICE_CONTROL_URL} bằng mã đơn để stream.`,
     };
 }
 

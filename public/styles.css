@@ -94,6 +94,10 @@ code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
 .btn-ghost { background: transparent; border-color: var(--border); color: var(--muted); }
 .btn-ghost:hover { color: var(--text); border-color: var(--border-strong); }
 .btn-danger { background: rgba(255, 107, 129, 0.14); color: #ffb3bf; border-color: rgba(255, 107, 129, 0.3); }
+/* Nút đăng nhập Discord: đúng màu thương hiệu blurple, chữ trắng. */
+.btn-discord { background: #5865F2; border-color: #5865F2; color: #fff; box-shadow: 0 10px 26px rgba(88, 101, 242, 0.28); }
+.btn-discord:hover { background: #4752c4; border-color: #4752c4; box-shadow: 0 14px 34px rgba(88, 101, 242, 0.4); }
+.btn-discord:active { background: #3c45a5; border-color: #3c45a5; }
 .btn-block { width: 100%; }
 .btn-sm { padding: 7px 11px; font-size: 12.5px; border-radius: 10px; }
 
@@ -613,6 +617,27 @@ a.nav-item { text-decoration: none; }
 }
 .sidebar-avatar img { width: 100%; height: 100%; object-fit: cover; border-radius: inherit; }
 
+/* ============ IDENTICON (avatar mặc định kiểu GitHub) ============ */
+.identicon { display: block; width: 100%; height: 100%; border-radius: inherit; }
+.avatar-wrap .identicon,
+.sidebar-avatar .identicon,
+.user-avatar .identicon,
+.chat-avatar .identicon,
+.user-picker-avatar .identicon,
+.lb-avatar .identicon,
+.profile-avatar .identicon { width: 100%; height: 100%; }
+.lb-avatar { width: 24px; height: 24px; border-radius: 50%; overflow: hidden; display: inline-flex; flex-shrink: 0; align-self: center; }
+.chat-sender { display: flex; align-items: center; gap: 6px; }
+.chat-sender-avatar { width: 18px; height: 18px; border-radius: 50%; overflow: hidden; display: inline-flex; flex-shrink: 0; }
+.profile-avatar { width: 40px; height: 40px; border-radius: 50%; overflow: hidden; display: inline-flex; flex-shrink: 0; }
+.profile-avatar img { width: 100%; height: 100%; object-fit: cover; border-radius: inherit; }
+
+/* QR 2FA: vẽ local, nền trắng để máy quét đọc rõ trên dark theme. */
+.twofa-qr { display: flex; justify-content: center; margin: 10px 0; }
+.twofa-qr.hidden { display: none; }
+.twofa-qr svg { width: 180px; height: 180px; max-width: 100%; border-radius: 10px; background: #fff; padding: 6px; }
+.twofa-secret-box { display: grid; gap: 8px; }
+
 .theme-picker { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
 .theme-option {
   display: flex; flex-direction: column; gap: 5px; text-align: left;
@@ -737,6 +762,8 @@ a.nav-item { text-decoration: none; }
 [data-theme="bubble"] .stock-badge { border-radius: 999px; }
 [data-theme="bubble"] .btn { padding: 11px 19px; background: rgba(255,255,255,.1); border-color: rgba(255,255,255,.18); backdrop-filter: blur(1.4px); }
 [data-theme="bubble"] .btn-primary { background: linear-gradient(135deg, #a2ffd9, #6fd6ff); color: #032018; border-color: transparent; box-shadow: 0 14px 32px rgba(111,214,255,.3); }
+[data-theme="bubble"] .btn-discord { background: #5865F2; color: #fff; border-color: transparent; }
+[data-theme="bubble"] .btn-discord:hover { background: #4752c4; }
 [data-theme="bubble"] .btn-primary:hover { box-shadow: 0 18px 40px rgba(111,214,255,.42); }
 [data-theme="bubble"] .btn:active { transform: scale(.96); }
 [data-theme="bubble"] .nav-item:active { transform: scale(.97); }
@@ -3268,8 +3295,6 @@ body.admin-mode .sidebar-brand-texts { display: flex; flex-direction: column; ga
 .withdraw-denom.active { border-color: var(--accent); color: var(--accent); background: rgba(57, 245, 138, 0.12); }
 
 /* ==================== QUẢNG CÁO / OVERLAY CHẶN ==================== */
-.ad-slot { margin: 14px 0; padding: 10px; border: 1px dashed var(--border-strong); border-radius: 12px; background: rgba(255, 255, 255, 0.03); text-align: center; overflow: hidden; }
-.ad-slot:empty { display: none; }
 .ad-placeholder { padding: 18px; color: var(--muted); font-size: 13px; }
 .block-overlay { position: fixed; inset: 0; z-index: 9999; display: flex; align-items: center; justify-content: center; padding: 20px; background: rgba(3, 7, 5, 0.94); backdrop-filter: blur(4px); }
 .block-box { max-width: 460px; width: 100%; padding: 26px; text-align: center; background: var(--panel-2); border: 1px solid var(--border-strong); border-radius: var(--radius); box-shadow: var(--shadow); }

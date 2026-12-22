@@ -2,11 +2,19 @@
  * Chọn đúng 1 kênh Discord để gửi thông báo (không gửi mọi kênh, không DM hàng loạt).
  *
  * Thứ tự:
- * 1. ANNOUNCEMENT_CHANNEL_ID (nếu tìm thấy kênh).
+ * 1. ANNOUNCEMENT_CHANNEL_ID (env override, mặc định DEFAULT_ANNOUNCEMENT_CHANNEL_ID).
  * 2. Kênh text có tên chứa "thông báo"/"thong bao"/"announcement" (bỏ dấu),
  *    ưu tiên kênh có 📢.
- * 3. Không có -> null (caller fallback ANNOUNCEMENT_WEBHOOK_URL hoặc báo lỗi).
+ * 3. Không có -> webhook ANNOUNCEMENT_WEBHOOK_URL hoặc báo lỗi cụ thể.
  */
+
+// Kênh thông báo mặc định của server; env ANNOUNCEMENT_CHANNEL_ID vẫn override.
+const DEFAULT_ANNOUNCEMENT_CHANNEL_ID = '1583870901051596870';
+
+/** ID kênh thông báo đang dùng: env (nếu có) hoặc mặc định. */
+function announcementChannelId(value) {
+    return String(value == null ? '' : value).trim() || DEFAULT_ANNOUNCEMENT_CHANNEL_ID;
+}
 
 /**
  * Bỏ dấu tiếng Việt, lowercase, đổi mọi ký tự phân cách (・, -, _, emoji...)
@@ -50,13 +58,26 @@ function pickAnnouncementChannel(channels, channelId = '') {
  * `canSend` kiểm tra quyền gửi (mặc định coi như được).
  */
 function chooseAnnouncementTarget({ channels = [], channelId = '', webhookUrl = '', canSend = () => true } = {}) {
-    const channel = pickAnnouncementChannel(channels, channelId);
+    const wanted = announcementChannelId(channelId);
+    const channel = pickAnnouncementChannel(channels, wanted);
     if (channel && canSend(channel)) return { channel };
     const webhook = String(webhookUrl || '').trim();
     if (webhook) return { webhook };
+    if (channel) {
+        return {
+            error: `Kênh thông báo ${channel.name || wanted} (${wanted}) không gửi được: bot thiếu quyền Xem kênh/Gửi tin nhắn.`,
+        };
+    }
     return {
-        error: 'Chưa có kênh thông báo: đặt ANNOUNCEMENT_CHANNEL_ID, tạo kênh tên "thông báo" hoặc đặt ANNOUNCEMENT_WEBHOOK_URL.',
+        error: `Không tìm thấy kênh thông báo ${wanted}: bot chưa vào server chứa kênh, ID sai hoặc kênh đã bị xoá. Đặt ANNOUNCEMENT_CHANNEL_ID, tạo kênh tên "thông báo" hoặc đặt ANNOUNCEMENT_WEBHOOK_URL.`,
     };
 }
 
-module.exports = { normalizeName, isAnnouncementName, pickAnnouncementChannel, chooseAnnouncementTarget };
+module.exports = {
+    DEFAULT_ANNOUNCEMENT_CHANNEL_ID,
+    announcementChannelId,
+    normalizeName,
+    isAnnouncementName,
+    pickAnnouncementChannel,
+    chooseAnnouncementTarget,
+};

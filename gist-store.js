@@ -243,19 +243,40 @@ async function addMessage(message) {
     return row;
 }
 
-function unreadFromMessages(messages, me, partner) {
+/**
+ * Số tin chưa đọc của partner: tin partner gửi SAU mốc đã đọc (hoặc sau lần
+ * user reply cuối, tuỳ mốc nào mới hơn). Hàm thuần để test được.
+ */
+function unreadFromMessages(messages, me, partner, lastReadAt = 0) {
     let lastSent = 0;
     for (const m of messages) {
         if (String(m.from) === me && String(m.to) === partner) lastSent = Math.max(lastSent, timestamp(m));
     }
+    const until = Math.max(lastSent, Number(lastReadAt) || 0);
     return messages.filter(m =>
-        String(m.from) === partner && String(m.to) === me && timestamp(m) > lastSent).length;
+        String(m.from) === partner && String(m.to) === me && timestamp(m) > until).length;
 }
 
-/**
- * Số tin từ partner (hoặc mọi người) mà user CHƯA reply.
- * Mốc so sánh là lần CUỐI user gửi tin cho partner — không phải trạng thái đã đọc.
- */
+/** Mốc đã đọc của user cho từng hội thoại (KV), 0 nếu chưa đọc. */
+function readMarkerKey(userId, partnerId) {
+    return `chat_read:${String(userId)}:${String(partnerId)}`;
+}
+
+async function getLastReadAt(userId, partnerId) {
+    try { return Number(await db.getKv(readMarkerKey(userId, partnerId))) || 0; }
+    catch (e) { return 0; }
+}
+
+/** Đánh dấu hội thoại đã đọc tới thời điểm `at` (chỉ tiến, không lùi). */
+async function markConversationRead(userId, partnerId, at = Date.now()) {
+    const when = Number(at) || Date.now();
+    const current = await getLastReadAt(userId, partnerId);
+    if (when <= current) return current;
+    await db.setKv(readMarkerKey(userId, partnerId), String(when));
+    return when;
+}
+
+/** Số tin từ partner (hoặc mọi người) mà user chưa đọc (đã trừ mốc đã đọc/reply). */
 async function getUnreadCount(userId, partnerId = null) {
     const me = String(userId);
     const messages = await listMessages();
@@ -265,7 +286,11 @@ async function getUnreadCount(userId, partnerId = null) {
             .filter(m => String(m.to) === me || String(m.from) === me)
             .map(m => String(m.from) === me ? String(m.to) : String(m.from))
             .filter(id => id && id !== me))];
-    return partners.reduce((sum, partner) => sum + unreadFromMessages(messages, me, partner), 0);
+    let total = 0;
+    for (const partner of partners) {
+        total += unreadFromMessages(messages, me, partner, await getLastReadAt(me, partner));
+    }
+    return total;
 }
 
 async function listContacts(userId, resolveDisplay = null) {
@@ -285,7 +310,7 @@ async function listContacts(userId, resolveDisplay = null) {
             display: typeof resolveDisplay === 'function' ? await resolveDisplay(partner) : partner,
             lastMessage: String(last.content || ''),
             updatedAt: last.createdAt,
-            unread: unreadFromMessages(messages, me, partner),
+            unread: unreadFromMessages(messages, me, partner, await getLastReadAt(me, partner)),
         });
     }
     contacts.sort((a, b) => String(b.updatedAt).localeCompare(String(a.updatedAt)));
@@ -387,6 +412,9 @@ module.exports = {
     read,
     write,
     getUnreadCount,
+    unreadFromMessages,
+    getLastReadAt,
+    markConversationRead,
     listMessages,
     listConversation,
     addMessage,

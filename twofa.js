@@ -70,6 +70,25 @@ function currentCode(secret) {
     return totp(secret);
 }
 
+/**
+ * URI otpauth để authenticator quét QR. Label dạng `ISSUER:account`, mỗi phần
+ * được encode riêng để account có ký tự đặc biệt (khoảng trắng, @, dấu hai chấm...) vẫn đúng.
+ */
+function buildOtpauthUri({ secret, account, issuer = 'ASYNCTAS' } = {}) {
+    const issuerText = String(issuer == null ? '' : issuer).trim() || 'ASYNCTAS';
+    const accountText = String(account == null ? '' : account).trim();
+    const cleanSecret = String(secret || '').replace(/[\s=-]/g, '').toUpperCase();
+    const label = `${encodeURIComponent(issuerText)}:${encodeURIComponent(accountText)}`;
+    const params = new URLSearchParams({
+        secret: cleanSecret,
+        issuer: issuerText,
+        algorithm: 'SHA1',
+        digits: '6',
+        period: '30',
+    });
+    return `otpauth://totp/${label}?${params.toString()}`;
+}
+
 function safeEqualText(a, b) {
     const left = Buffer.from(String(a));
     const right = Buffer.from(String(b));
@@ -100,4 +119,5 @@ module.exports = {
     totp,
     currentCode,
     verifyCode,
+    buildOtpauthUri,
 };

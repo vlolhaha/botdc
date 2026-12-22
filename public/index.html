@@ -67,7 +67,7 @@
       <div id="forgot-result" class="result-box hidden"></div>
     </div>
 
-    <a id="discord-login-btn" class="btn btn-soft btn-block hidden" href="/api/auth/discord"><span class="ico" data-icon="discord"></span><span data-i18n="auth.discordLogin">Đăng nhập bằng Discord</span></a>
+    <button type="button" id="discord-login-btn" class="btn btn-discord btn-block hidden"><span class="ico" data-icon="discord"></span><span data-i18n="auth.discordLogin">Đăng nhập bằng Discord</span></button>
     <div id="discord-auth-error" class="result-box error hidden" role="alert"></div>
 
     <form id="register-form" class="auth-form hidden">
@@ -303,11 +303,6 @@
           </div>
           <div id="daily-result" class="result-box hidden"></div>
         </div>
-        <div class="ad-slot hidden" id="ad-slot-dashboard" aria-label="Quảng cáo"></div>
-        <div class="card">
-          <div class="card-head"><h3 data-i18n="dashboard.recentTitle">Đồ đã mua gần đây</h3><button class="btn btn-ghost" data-goto="shop" data-i18n="dashboard.viewShop">Xem shop</button></div>
-          <div id="recent-purchases" class="recent-list"></div>
-        </div>
       </section>
 
       <!-- SHOP -->
@@ -315,12 +310,7 @@
         <div class="section-head">
           <div><h3 data-i18n="shop.title">Sản phẩm</h3><p class="muted" data-i18n="shop.desc">Mua bằng coin, tài khoản trả về ngay sau khi thanh toán.</p></div>
         </div>
-        <div class="ad-slot hidden" id="ad-slot-shop" aria-label="Quảng cáo"></div>
         <div id="shop-grid" class="grid shop-grid"></div>
-        <div class="card">
-          <div class="card-head"><h3 data-i18n="shop.purchased">Đồ đã mua</h3></div>
-          <div id="purchases-list" class="purchase-list"></div>
-        </div>
       </section>
 
       <!-- USER SHOP -->
@@ -565,7 +555,7 @@
               <div id="cloud-provider-tabs" class="cloud-provider-tabs" role="tablist" aria-label="Nhà cung cấp">
                 <button type="button" class="cloud-provider-tab active" data-cloud-provider="VM" data-cloud-backend="hanami" role="tab" aria-selected="true" data-provider-logo="vmos" data-stock-provider="vm">VMOS · <span data-device-cost="BUYCLOUD">10</span> xu</button>
                 <button type="button" class="cloud-provider-tab" data-cloud-provider="VS" data-cloud-backend="hanami" role="tab" aria-selected="false" data-provider-logo="vsphone" data-stock-provider="vs">VSPhone · <span data-device-cost="BUYCLOUD">10</span> xu</button>
-                <button type="button" class="cloud-provider-tab" data-cloud-provider="UG" data-cloud-backend="kingdev" role="tab" aria-selected="false" data-provider-logo="kingdev" data-stock-provider="ug">UGPhone KingDev · <span data-device-cost="BUYCLOUD">10</span> xu</button>
+                <button type="button" class="cloud-provider-tab" data-cloud-provider="UG" data-cloud-backend="kingdev" role="tab" aria-selected="false" data-provider-logo="kingdev" data-stock-provider="ug">UGPhone · <span data-device-cost="BUYCLOUD">10</span> xu</button>
               </div>
             </div>
             <label id="cloud-server-wrap" class="hidden"><span data-i18n="device.region">Khu vực (UGPhone)</span>
@@ -580,7 +570,7 @@
             <label><span id="cloud-input-label" data-i18n="device.data">Dữ liệu (tài khoản|mật khẩu hoặc Local Storage)</span>
               <textarea id="cloud-input" rows="3" data-i18n-placeholder="device.dataPlaceholder" placeholder="mail|matkhau hoặc dán Local Storage"></textarea>
             </label>
-            <label id="cloud-share-wrap" class="check-row" title="Sau khi mua máy, gọi AutoBuy lấy link share 12 giờ và lưu vào Cloud Manager">
+            <label id="cloud-share-wrap" class="check-row" title="Sau khi mua máy, lấy link share 12 giờ và lưu vào Cloud Manager">
               <input id="cloud-share" type="checkbox" checked />
               <span>Lấy link share (12h) và lưu vào Cloud Manager</span>
             </label>
@@ -590,8 +580,8 @@
           <div class="card">
             <div class="card-head"><h3><span class="ico" data-icon="profile"></span><span data-i18n="device.regTitle">Reg tài khoản</span></h3></div>
             <div class="device-actions">
-              <button class="btn btn-soft" data-reg="vmos" data-backend="ctvm" data-provider-logo="vmos" data-stock-provider="vm">VMOS Cloud (CTVM) · <span data-device-cost="VM">60</span> xu</button>
-              <button class="btn btn-soft" data-reg="vmos" data-backend="autobuy" data-provider-logo="vmos" data-stock-provider="vm">VMOS Cloud (AutoBuy) · <span data-device-cost="VM">60</span> xu</button>
+              <button class="btn btn-soft" data-reg="vmos" data-backend="ctvm" data-provider-logo="vmos" data-stock-provider="vm">VMOS Cloud · <span data-device-cost="VM">60</span> xu</button>
+              <button class="btn btn-soft" data-reg="vmos" data-backend="autobuy" data-provider-logo="vmos" data-stock-provider="vm">VMOS Cloud · <span data-device-cost="VM">60</span> xu</button>
               <button class="btn btn-soft" data-vmos-free data-provider-logo="vmos" data-stock-provider="vm"><span data-i18n="device.vmosFree">VMOS Free</span> · 0 xu</button>
             </div>
             <div id="reg-result" class="result-box hidden"></div>
@@ -602,7 +592,7 @@
             <div class="device-actions">
               <button class="btn btn-soft" data-meows="UG" data-provider-logo="ugphone" data-stock-provider="ug">UGPhone — <span data-device-cost="UG">490</span> xu</button>
               <button class="btn btn-soft" data-meows="UG2" data-provider-logo="ugphone" data-stock-provider="ug">UGPhone 2 — <span data-device-cost="UG2">300</span> xu</button>
-              <button class="btn btn-soft" data-autobuy="vs" data-provider-logo="vsphone" data-stock-provider="vs">VSPhone account (AutoBuy) — <span data-device-cost="VSA">150</span> xu</button>
+              <button class="btn btn-soft" data-autobuy="vs" data-provider-logo="vsphone" data-stock-provider="vs">VSPhone — <span data-device-cost="VSA">150</span> xu</button>
             </div>
             <div id="meows-result" class="result-box hidden"></div>
           </div>
@@ -623,7 +613,7 @@
               <span id="status-meows-vmos" class="status-badge">—</span>
             </div>
             <div class="status-row">
-              <span data-provider-logo="vsphone">VSPhone (6h / 8-11h)</span>
+              <span data-provider-logo="vsphone">VSPhone</span>
               <span id="status-meows-vsphone" class="status-badge">—</span>
             </div>
             <div class="status-row">
@@ -646,7 +636,7 @@
             <button class="icon-btn" id="refreshBtn" type="button" title="Tải lại danh sách" aria-label="Tải lại danh sách">
           <svg class="ico" aria-hidden="true"><use href="/cloud-manager/icons.svg#i-refresh"></use></svg>
         </button>
-            <button class="btn btn-soft" id="trialBtn" type="button" title="Mua trial qua Meows" aria-label="Mua trial qua Meows">
+            <button class="btn btn-soft" id="trialBtn" type="button" title="Mua trial" aria-label="Mua trial">
           <svg class="ico" aria-hidden="true"><use href="/cloud-manager/icons.svg#i-gift"></use></svg>
           <span class="btn-label">Auto trial</span>
           <span class="pulse-dot hidden" id="trialOnDot"></span>
@@ -827,7 +817,7 @@
           <div class="cm-accounts-head">
             <div>
               <h3>Tài khoản &amp; link đã lưu</h3>
-              <p class="muted">Một danh sách thống nhất: cookie UGPhone, link VSPhone và link share AutoBuy.</p>
+              <p class="muted">Một danh sách thống nhất: cookie UGPhone, link VSPhone và link share.</p>
             </div>
             <div class="cm-accounts-actions">
               <button class="btn btn-soft btn-sm" id="cmAccountsAddCookie" type="button">Thêm UGPhone</button>
@@ -846,7 +836,7 @@
     <div class="modal-head">
       <div class="modal-title">
         <span class="modal-icon"><svg class="ico" aria-hidden="true"><use href="/cloud-manager/icons.svg#i-bolt"></use></svg></span>
-        <div><h3 id="cmBuyTitle">Mua account / máy</h3><p>Dùng chung API của dashboard: /api/device/meows, /api/device/autobuy, /api/device/buycloud.</p></div>
+        <div><h3 id="cmBuyTitle">Mua account / máy</h3><p>Dùng chung API của dashboard.</p></div>
       </div>
       <button class="icon-btn" type="button" data-close="cmBuyModal" aria-label="Đóng">
         <svg class="ico" aria-hidden="true"><use href="/cloud-manager/icons.svg#i-x"></use></svg>
@@ -862,11 +852,10 @@
       <label class="field">
         <span>Nguồn account</span>
         <select id="cmBuyProvider">
-          <option value="meows:UG">UGPhone (Meows)</option>
-          <option value="meows:UG2">UGPhone 2 (Meows)</option>
-          <option value="meows:VSVIP">VSPhone VIP (Meows)</option>
-          <option value="autobuy:vs">VSPhone account (AutoBuy)</option>
-          <option value="autobuy:vm">VMOS account (AutoBuy)</option>
+          <option value="meows:UG">UGPhone</option>
+          <option value="meows:UG2">UGPhone 2</option>
+          <option value="autobuy:vs">VSPhone</option>
+          <option value="autobuy:vm">VMOS</option>
         </select>
       </label>
       <div class="modal-actions">
@@ -879,9 +868,9 @@
       <label class="field">
         <span>Provider</span>
         <select id="cmBuyCloudProvider">
-          <option value="VM|hanami">VMOS · Hanami</option>
-          <option value="VS|hanami">VSPhone · Hanami</option>
-          <option value="UG|kingdev">UGPhone · KingDev</option>
+          <option value="VM|hanami">VMOS</option>
+          <option value="VS|hanami">VSPhone</option>
+          <option value="UG|kingdev">UGPhone</option>
         </select>
       </label>
       <label class="field hidden" id="cmBuyCloudServerWrap">
@@ -1027,7 +1016,7 @@
         <span class="modal-icon gold"><svg class="ico" aria-hidden="true"><use href="/cloud-manager/icons.svg#i-gift"></use></svg></span>
         <div>
           <h3 id="trialModalTitle">Auto trial</h3>
-          <p>Mua trial UGPhone qua Meows cho tài khoản đã có cookie. Cookie Meows nằm ở server; máy xuất hiện trong danh sách thiết bị mới tính thành công.</p>
+          <p>Mua trial UGPhone cho tài khoản đã có cookie. Cookie dịch vụ nằm ở server; máy xuất hiện trong danh sách thiết bị mới tính thành công.</p>
         </div>
       </div>
       <button class="icon-btn" type="button" data-close="trialModal" aria-label="Đóng">
@@ -1037,12 +1026,12 @@
 
     <div class="callout warn hidden" id="trialWarn">
       <svg class="ico" aria-hidden="true"><use href="/cloud-manager/icons.svg#i-alert"></use></svg>
-      <span>Server chưa lưu cookie Meows. Vào <b>Quản trị → Cookie</b> để thêm rồi bật auto trial.</span>
+      <span>Server chưa lưu cookie dịch vụ. Vào <b>Quản trị → Cookie</b> để thêm rồi bật auto trial.</span>
     </div>
 
     <div class="trial-config">
       <label class="switch-row">
-        <span class="switch-text"><b>Tự động mỗi 10 phút</b><small>Chỉ chạy cho tài khoản đã có cookie UGPhone và đang trống máy. Trial mua qua Meows, máy xuất hiện mới tính thành công.</small></span>
+        <span class="switch-text"><b>Tự động mỗi 10 phút</b><small>Chỉ chạy cho tài khoản đã có cookie UGPhone và đang trống máy. Máy xuất hiện mới tính thành công.</small></span>
         <span class="switch"><input type="checkbox" id="autoTrialToggle"><span class="switch-track"></span></span>
       </label>
       <label class="field">
@@ -1398,12 +1387,6 @@
             <div class="kv"><span data-i18n="profile.role">Vai trò</span><b id="profile-role">Thành viên</b></div>
           </div>
           <div class="card">
-            <div class="card-head"><h3><span class="ico" data-icon="globe"></span><span data-i18n="ads.title">Quảng cáo</span></h3></div>
-            <p class="muted" data-i18n="ads.desc">Web hiển thị quảng cáo để duy trì thưởng +10% coin cho vượt link và claim daily.</p>
-            <p id="ads-status" class="muted"></p>
-            <button id="ads-optout-btn" class="btn btn-danger" type="button"><span class="ico" data-icon="close"></span><span data-i18n="ads.optOutBtn">Tắt quảng cáo vĩnh viễn</span></button>
-          </div>
-          <div class="card">
             <div class="card-head"><h3><span class="ico" data-icon="link"></span><span data-i18n="profile.linkTitle">Liên kết Discord</span></h3></div>
             <p class="muted" data-i18n="profile.linkDesc">Token luôn hiển thị kể cả sau khi liên kết. Dùng /connect &lt;token&gt; để đồng bộ; token có hạn, Reset sẽ cấp token mới và token cũ vô hiệu ngay.</p>
             <div id="link-box" class="link-box">
@@ -1440,6 +1423,14 @@
             </div>
           </div>
           <div class="card">
+            <div class="card-head"><h3><span class="ico" data-icon="profile"></span><span data-i18n="profile.avatarTitle">Ảnh đại diện</span></h3><span id="avatar-preview" class="profile-avatar"></span></div>
+            <p class="muted" data-i18n="profile.avatarDesc">Dán link ảnh http(s) để thay avatar Discord. Không có ảnh sẽ dùng identicon theo tài khoản.</p>
+            <label><span data-i18n="profile.avatarUrl">URL avatar</span><input id="avatar-url-input" placeholder="https://..." /></label>
+            <button id="avatar-save-btn" class="btn btn-primary btn-block" data-i18n="profile.update">Cập nhật</button>
+            <button id="avatar-clear-btn" class="btn btn-ghost btn-block" data-i18n="profile.avatarClear">Xoá avatar</button>
+            <div id="avatar-result" class="result-box hidden"></div>
+          </div>
+          <div class="card">
             <div class="card-head"><h3><span class="ico" data-icon="lock"></span><span data-i18n="profile.passwordTitle">Đổi mật khẩu</span></h3></div>
             <label><span data-i18n="auth.currentPassword">Mật khẩu hiện tại</span><input id="pw-current" type="password" /></label>
             <label><span data-i18n="auth.passwordPlaceholder">Mật khẩu mới</span><input id="pw-new" type="password" /></label>
@@ -1473,9 +1464,16 @@
           <div class="card">
             <div class="card-head"><h3><span class="ico" data-icon="lock"></span><span data-i18n="profile.twofaTitle">Bảo mật 2FA</span></h3><span id="twofa-status" class="pill" data-i18n="profile.twofaOff">Chưa bật</span></div>
             <p class="muted" data-i18n="profile.twofaDesc">Mã 6 chữ số đổi mỗi 15 giây. Lấy mã trong mục này hoặc dùng lệnh /2fa trong Discord. Sai quá 3 lần sẽ khoá tài khoản 15 phút.</p>
-            <div id="twofa-secret-box" class="link-box hidden">
-              <code id="twofa-secret">—</code>
-              <button id="twofa-copy-btn" class="btn btn-soft"><span class="ico" data-icon="copy"></span><span data-i18n="profile.copy">Copy</span></button>
+            <div id="twofa-secret-box" class="twofa-secret-box hidden">
+              <div id="twofa-qr" class="twofa-qr"></div>
+              <div class="link-box">
+                <code id="twofa-secret">—</code>
+                <button id="twofa-copy-btn" class="btn btn-soft" type="button"><span class="ico" data-icon="copy"></span><span data-i18n="profile.copy">Copy</span></button>
+              </div>
+            </div>
+            <div id="twofa-setup-box" class="hidden">
+              <label><span data-i18n="auth.twofaCode">Mã 2FA</span><input id="twofa-enable-code" inputmode="numeric" maxlength="6" data-i18n-placeholder="auth.twofaPlaceholder" placeholder="6 chữ số" /></label>
+              <button id="twofa-confirm-btn" class="btn btn-primary btn-block" data-i18n="profile.twofaConfirm">Xác nhận</button>
             </div>
             <div id="twofa-code-box" class="link-box hidden">
               <span data-i18n="profile.twofaCurrentCode">Mã hiện tại</span>
@@ -1681,7 +1679,7 @@
         </div>
 <div class="card">
           <div class="card-head"><h3><code>POST <span data-api-base>https://asynctas.cc.cd</span>/api/device/reg</code></h3><span class="pill">Giá VM 60</span></div>
-          <p class="muted">Tạo/claim VMOS qua CTVM hoặc AutoBuy.</p>
+          <p class="muted">Tạo/claim VMOS cloud.</p>
           <div class="admin-items"><div class="kv"><span>service (body, bắt buộc)</span><span>vmos</span></div><div class="kv"><span>backend (body)</span><span>ctvm | autobuy (trống = luân phiên)</span></div></div>
           <p class="muted">Request Body</p><pre class="terminal-output">{
   &quot;service&quot;: &quot;vmos&quot;,
@@ -1698,8 +1696,8 @@
         </div>
 <div class="card">
           <div class="card-head"><h3><code>POST <span data-api-base>https://asynctas.cc.cd</span>/api/device/meows</code></h3></div>
-          <p class="muted">Mua account dịch vụ qua Meows/AutoBuy.</p>
-          <div class="admin-items"><div class="kv"><span>provider (body, bắt buộc)</span><span>UG | VS | VSVIP | VS11H</span></div></div>
+          <p class="muted">Mua account dịch vụ.</p>
+          <div class="admin-items"><div class="kv"><span>provider (body, bắt buộc)</span><span>UG | VS</span></div></div>
           <p class="muted">Request Body</p><pre class="terminal-output">{
   &quot;provider&quot;: &quot;UG&quot;
 }</pre>
@@ -1783,12 +1781,12 @@
         </div>
 <div class="card">
           <div class="card-head"><h3><code>GET <span data-api-base>https://asynctas.cc.cd</span>/api/shop/order/:orderId</code></h3></div>
-          <p class="muted">Trạng thái đơn mua hàng API Meows (poll sau khi mua).</p>
+          <p class="muted">Trạng thái đơn mua hàng API (poll sau khi mua).</p>
           <div class="admin-items"><div class="kv"><span>orderId (path, bắt buộc)</span><span>Mã đơn trả về khi mua</span></div></div>
           
           <p class="muted">Response thành công</p><pre class="terminal-output">{
   &quot;ok&quot;: true, &quot;status&quot;: &quot;done&quot;, &quot;orderId&quot;: &quot;o1&quot;, &quot;purchaseId&quot;: &quot;p1&quot;,
-  &quot;itemName&quot;: &quot;Meows Gmail&quot;, &quot;quantity&quot;: 1, &quot;unitPrice&quot;: 300, &quot;total&quot;: 300, &quot;accounts&quot;: [&quot;a|b&quot;], &quot;message&quot;: &quot;&quot;
+  &quot;itemName&quot;: &quot;Gmail&quot;, &quot;quantity&quot;: 1, &quot;unitPrice&quot;: 300, &quot;total&quot;: 300, &quot;accounts&quot;: [&quot;a|b&quot;], &quot;message&quot;: &quot;&quot;
 }</pre>
           <p class="muted">Response lỗi</p><pre class="terminal-output">{
   &quot;error&quot;: &quot;Đây không phải đơn hàng của bạn.&quot;
@@ -1989,7 +1987,7 @@ ENDPOINTS:
   bypass: POST $BASE/api/bypass {"provider","url"} | GET $BASE/api/bypass/providers
   tempmail: GET $BASE/api/tempmail/providers | POST $BASE/api/tempmail/create {"provider"} | GET $BASE/api/tempmail/messages | GET $BASE/api/tempmail/message/:id
   device_reg: POST $BASE/api/device/reg {"service":"vmos","backend":"ctvm"|"autobuy"}
-  device_meows: POST $BASE/api/device/meows {"provider":"UG"|"VS"|"VSVIP"|"VS11H"}
+  device_meows: POST $BASE/api/device/meows {"provider":"UG"|"VS"}
   device_vs_share: POST $BASE/api/device/vsphone/getss {"inputData"}
   shop: GET $BASE/api/shop | POST $BASE/api/shop/buy {"itemId","quantity"}
   purchases: GET $BASE/api/purchases | GET $BASE/api/shop/order/:orderId
@@ -2191,8 +2189,6 @@ ERRORS: {"error":"..."} với HTTP 4xx/5xx</pre>
               <ul class="reward-list">
                 <li><span>UGPhone</span><b>490 xu</b></li>
                 <li><span>UGPhone 2</span><b>300 xu</b></li>
-                <li><span>VSPhone 6h</span><b>150 xu</b></li>
-                <li><span>VSPhone 8-11h</span><b>400 xu</b></li>
               </ul>
               <p class="muted" style="margin-top:14px"><span data-i18n="admin.proxyDesc">Dùng chung cho Cloud Status, Mua nhanh và mua UGPhone.</span></p>
             </div>
@@ -2282,8 +2278,6 @@ ERRORS: {"error":"..."} với HTTP 4xx/5xx</pre>
                 <label class="form-group"><span>VMOS (CTVM/AutoBuy)</span><input id="admin-cost-vm" type="number" min="1" value="60" /></label>
                 <label class="form-group"><span>VSPhone (AutoBuy)</span><input id="admin-cost-vsa" type="number" min="1" value="150" /></label>
                 <label class="form-group"><span>VSPhone Cloud</span><input id="admin-cost-vs" type="number" min="1" value="100" /></label>
-                <label class="form-group"><span>VSPhone 6h</span><input id="admin-cost-vsvip" type="number" min="1" value="150" /></label>
-                <label class="form-group"><span>VSPhone 8-11h</span><input id="admin-cost-vs11h" type="number" min="1" value="400" /></label>
                 <label class="form-group"><span>UGPhone</span><input id="admin-cost-ug" type="number" min="1" value="490" /></label>
                 <label class="form-group"><span>UGPhone 2</span><input id="admin-cost-ug2" type="number" min="1" value="300" /></label>
                 <label class="form-group"><span>Mua Cloud (/buycloud)</span><input id="admin-cost-buycloud" type="number" min="1" value="10" /></label>
@@ -2345,18 +2339,6 @@ ERRORS: {"error":"..."} với HTTP 4xx/5xx</pre>
             </div>
             <div id="admin-background-result" class="result-box hidden"></div>
             <div id="admin-background-preview" class="background-preview"></div>
-          </div>
-
-          <div class="card">
-            <div class="card-head"><h3><span class="ico" data-icon="globe"></span><span data-i18n="admin.adsTitle">Quảng cáo (HilltopAds)</span></h3><span class="pill" data-i18n="admin.backgroundBadge">Áp dụng cho mọi user</span></div>
-            <p class="muted" data-i18n="admin.adsDesc">Nhập link quảng cáo do provider trả về (web render bằng iframe). Ô HTML là tuỳ chọn nâng cao, chỉ dùng khi chưa có link. User đã tắt ads vĩnh viễn sẽ không thấy.</p>
-            <label><span data-i18n="admin.adsUrl">Link quảng cáo (ưu tiên)</span><input id="admin-ads-url" type="url" placeholder="https://..." autocomplete="off" /></label>
-            <label><span data-i18n="admin.adsCode">Mã quảng cáo HTML (tuỳ chọn nâng cao)</span><textarea id="admin-ads-html" rows="4" data-i18n-placeholder="admin.adsPlaceholder" placeholder="<ins class=&quot;adsbygoogle&quot; ...></ins>"></textarea></label>
-            <div class="device-actions">
-              <button id="admin-ads-save-btn" class="btn btn-primary"><span class="ico" data-icon="check"></span><span data-i18n="admin.save">Lưu</span></button>
-              <button id="admin-ads-default-btn" class="btn btn-soft"><span class="ico" data-icon="refresh"></span><span data-i18n="admin.useDefault">Dùng mặc định</span></button>
-            </div>
-            <div id="admin-ads-result" class="result-box hidden"></div>
           </div>
 
           <div class="card">
@@ -2537,20 +2519,13 @@ ERRORS: {"error":"..."} với HTTP 4xx/5xx</pre>
   </div>
 </div>
 
-<!-- Overlay chặn adblock: không có nút tắt/ẩn, chỉ kiểm tra lại. -->
-<div id="adblock-overlay" class="block-overlay hidden" role="alertdialog" aria-modal="true" aria-labelledby="adblock-overlay-title">
-  <div class="block-box">
-    <h3 id="adblock-overlay-title" data-i18n="ads.blockedTitle">Hãy tắt trình chặn quảng cáo</h3>
-    <p class="muted" data-i18n="ads.blockedDesc">Web cần hiển thị quảng cáo để duy trì thưởng +10% coin. Hãy tắt adblock cho trang này rồi bấm Kiểm tra lại.</p>
-    <button id="adblock-recheck" class="btn btn-primary" type="button"><span class="ico" data-icon="refresh"></span><span data-i18n="ads.recheck">Kiểm tra lại</span></button>
-  </div>
-</div>
-
 <script src="/icons.js?v=20261217a"></script>
 <script src="/i18n.js?v=20261217a"></script>
 <script src="/badge-utils.js?v=20261220a"></script>
 <script src="/nav-utils.js?v=20261222a"></script>
 <script src="/cloud-stock.js?v=20261222a"></script>
+<script src="/identicon.js?v=20261222a"></script>
+<script src="/qrcode.js?v=20261222a"></script>
 <script src="/terminal-token.js?v=20261219a"></script>
 <script src="/app.js?v=20261217a"></script>
 <script src="/cloud-manager-utils.js?v=20261220a"></script>

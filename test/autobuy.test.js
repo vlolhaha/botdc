@@ -26,7 +26,7 @@ test('normalizeProvider: nhận mã và tên hiển thị cũ', () => {
 });
 
 test('parseError: 401 / 503 / 500 / 400 và hint lỗi provider', () => {
-    assert.equal(autobuy.parseError(401, { error: 'invalid api key' }, ''), 'AutoBuy: API key không hợp lệ.');
+    assert.equal(autobuy.parseError(401, { error: 'invalid api key' }, ''), 'Kho tài khoản: API key không hợp lệ.');
     assert.match(autobuy.parseError(503, { error: 'pool umo chưa có account đủ điều kiện' }, ''), /pool chưa có account/);
     assert.match(autobuy.parseError(500, { provider: 'vs', error: 'Old user claim failed 1084' }, ''), /VSPhone/);
     assert.match(autobuy.parseError(400, { error: 'cần provider và account' }, ''), /yêu cầu không hợp lệ/);

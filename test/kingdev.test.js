@@ -95,7 +95,7 @@ test('lỗi thiếu key: báo rõ cần cấu hình KV/env', async () => {
     await assert.rejects(
         () => kingdev.profile({ apiKey: '', request: fakeRequest({}) }),
         (error) => error.kind === 'missing_key'
-            && /kingdev_api_key/.test(kingdev.userMessage(error)),
+            && /API key UGPhone/.test(kingdev.userMessage(error)),
     );
 });
 

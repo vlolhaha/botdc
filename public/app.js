@@ -25,7 +25,7 @@ const state = {
   shopResumeChecked: false,
   chat: { contacts: [], contactsLoaded: false, contactsLoad: null, with: null, withAdmin: false, messages: [], poll: null, unread: 0, open: false },
   adminReviews: [],
-  deviceCosts: { VM: 60, VSVIP: 150, VS11H: 400, UG: 490, UG2: 300 },
+  deviceCosts: { VM: 60, VSA: 150, VS: 100, UG: 490, UG2: 300 },
   googleReward: 2000,
 };
 
@@ -1130,13 +1130,17 @@ $('#forgot-verify')?.addEventListener('click', async () => {
   } catch (err) { showForgotResult(err.message, true); }
 });
 
+// Nút "Đăng nhập bằng Discord" là button thật: chuyển hướng sang route OAuth.
+$('#discord-login-btn')?.addEventListener('click', () => { location.href = '/api/auth/discord'; });
+
 // Nút "Đăng nhập bằng Discord" chỉ hiện khi server cấu hình đủ env OAuth.
 (async () => {
   try {
     const options = await api('/api/auth/options');
     $('#discord-login-btn')?.classList.toggle('hidden', !options.discord);
   } catch (e) { /* route chưa sẵn: giữ ẩn */ }
-  if (new URLSearchParams(location.search).get('discord') === 'error') {
+  const params = new URLSearchParams(location.search);
+  if (params.get('discord') === 'error') {
     // Toast dễ trôi mất: hiện thêm banner ngay trong form đăng nhập kèm gợi ý thử lại.
     const message = `${t('auth.discordError')} ${t('auth.discordRetryHint')}`;
     toast(message, 'error');
@@ -1145,8 +1149,52 @@ $('#forgot-verify')?.addEventListener('click', async () => {
       setText(box, message);
       box.classList.remove('hidden');
     }
+  } else if (params.get('discord') === '2fa' && params.get('ticket')) {
+    promptOauthTwofa(params.get('ticket'));
   }
 })();
+
+/** OAuth Discord xong nhưng tài khoản có 2FA/PIN: nhập mã trước khi mở phiên. */
+function promptOauthTwofa(ticket) {
+  const wrap = document.createElement('div');
+  wrap.innerHTML = `
+    <p class="muted">${esc(t('auth.discord2faDesc'))}</p>
+    <label>${esc(t('auth.twofaCode'))}<input data-twofa-code inputmode="numeric" maxlength="6" placeholder="${esc(t('auth.twofaPlaceholder'))}" /></label>
+    <label>${esc(t('auth.pin'))}<input data-pin autocomplete="off" placeholder="${esc(t('auth.pinPlaceholder'))}" /></label>`;
+  openModal({
+    title: t('auth.discord2faTitle'),
+    body: wrap,
+    actions: [
+      {
+        label: t('auth.cancel'), className: 'btn-ghost', onClick: () => {
+          closeModal();
+          history.replaceState(null, '', location.pathname);
+        },
+      },
+      {
+        label: t('auth.login'), className: 'btn-primary', onClick: async btn => {
+          btn.disabled = true;
+          try {
+            const data = await api('/api/auth/discord/2fa', {
+              method: 'POST',
+              body: JSON.stringify({
+                ticket,
+                code: wrap.querySelector('[data-twofa-code]')?.value || '',
+                pin: wrap.querySelector('[data-pin]')?.value || '',
+              }),
+            });
+            closeModal();
+            history.replaceState(null, '', location.pathname);
+            await enterApp(data.user);
+          } catch (err) {
+            btn.disabled = false;
+            toast(err.message, 'error');
+          }
+        },
+      },
+    ],
+  });
+}
 
 // Link mời dạng /?invite=MW-XXXXXXXX điền sẵn vào form đăng ký.
 const inviteParam = new URLSearchParams(location.search).get('invite');
@@ -1233,6 +1281,23 @@ function setUnreadCount(count) {
   badge.classList.toggle('hidden', value === 0);
 }
 
+/** Avatar mặc định: identicon kiểu GitHub từ id/username (không gọi mạng). */
+function identiconHtml(seed, size = 32, className = '') {
+  const lib = window.Identicon;
+  const value = String(seed == null ? '' : seed) || '?';
+  if (!lib) return esc(value.slice(0, 1).toUpperCase());
+  return lib.identiconSvg(value, { size, className: `identicon ${className}`.trim() });
+}
+
+/** Gắn fallback identicon khi ảnh avatar lỗi tải. */
+function fallbackAvatarOnError(img, seed, size, container) {
+  if (!img) return;
+  img.onerror = () => {
+    if (container) container.innerHTML = identiconHtml(seed, size);
+    else img.replaceWith(Object.assign(document.createElement('span'), { innerHTML: identiconHtml(seed, size) }));
+  };
+}
+
 function applyUser() {
   const u = state.user;
   if (!u) return;
@@ -1246,7 +1311,8 @@ function applyUser() {
   setText('#user-name', u.username);
   const topBadge = $('#user-badge-top');
   if (topBadge) topBadge.innerHTML = userBadgeHtml(u);
-  setText('#user-initial', (u.username[0] || 'U').toUpperCase());
+  const avatarSeed = u.id || u.username;
+  $('#user-initial').innerHTML = identiconHtml(avatarSeed, 34);
 
   const heroAcoin = $('#hero-acoin');
   heroAcoin.removeAttribute('data-i18n');
@@ -1272,18 +1338,27 @@ function applyUser() {
     avatar.classList.add('hidden');
     $('#user-initial').classList.remove('hidden');
   }
+  // Ảnh lỗi khi tải thì quay về identicon hiện có.
   avatar.onerror = () => { avatar.classList.add('hidden'); $('#user-initial').classList.remove('hidden'); };
-  const short = esc((u.username[0] || 'U').toUpperCase());
-  $('#sidebar-user').innerHTML = `<span class="sidebar-avatar">${u.avatar ? `<img src="${esc(u.avatar)}" alt="" />` : short}</span><span>${esc(u.username)}</span>`;
+  $('#sidebar-user').innerHTML = `<span class="sidebar-avatar">${u.avatar ? `<img src="${esc(u.avatar)}" alt="" />` : identiconHtml(avatarSeed, 30)}</span><span>${esc(u.username)}</span>`;
+  fallbackAvatarOnError($('#sidebar-user .sidebar-avatar img'), avatarSeed, 30, $('#sidebar-user .sidebar-avatar'));
   setText('#admin-user-name', u.username);
   const adminAvatar = $('#admin-user-avatar');
-  if (adminAvatar) adminAvatar.innerHTML = u.avatar ? `<img src="${esc(u.avatar)}" alt="" />` : short;
+  if (adminAvatar) {
+    adminAvatar.innerHTML = u.avatar ? `<img src="${esc(u.avatar)}" alt="" />` : identiconHtml(avatarSeed, 32);
+    fallbackAvatarOnError(adminAvatar.querySelector('img'), avatarSeed, 32, adminAvatar);
+  }
   setText('#profile-username', u.username);
   setText('#profile-display-name', u.displayName || u.username);
   const nameLimit = u.displayNameChanges || { remaining: 2, limit: 2 };
   setText('#display-name-left', `${num(nameLimit.remaining)}/${num(nameLimit.limit)}`);
   const profileBadge = $('#profile-badge');
   if (profileBadge) profileBadge.innerHTML = userBadgeHtml(u);
+  const avatarPreview = $('#avatar-preview');
+  if (avatarPreview) {
+    avatarPreview.innerHTML = u.avatar ? `<img src="${esc(u.avatar)}" alt="" />` : identiconHtml(avatarSeed, 40);
+    fallbackAvatarOnError(avatarPreview.querySelector('img'), avatarSeed, 40, avatarPreview);
+  }
   setText('#profile-balance', t('profile.coinUnit', { amount: num(u.balance) }));
   setText('#profile-discord', u.linked ? t('profile.linked', { id: u.discordId }) : t('profile.notLinked'));
   const managerRoles = Array.isArray(u.adminRoles) ? u.adminRoles : [];
@@ -1298,10 +1373,6 @@ function applyUser() {
   setText('#link-token-expiry', expiryText);
   $$('.admin-only').forEach(el => el.classList.toggle('hidden', !u.isAdmin));
   $$('.manager-only').forEach(el => el.classList.toggle('hidden', !hasManagerRoles()));
-  // Ads: đã tắt là vĩnh viễn -> chỉ hiện trạng thái, không có nút bật lại.
-  const adsOff = !!u.adsOptOut;
-  setText('#ads-status', adsOff ? t('ads.statusOff') : t('ads.statusOn'));
-  $('#ads-optout-btn')?.classList.toggle('hidden', adsOff);
   updateSellerChrome();
   // Token vẫn hiển thị sau khi liên kết; linked-note chỉ là thông tin bổ sung.
   ['#link-box', '#copy-token-btn', '#regen-token-btn'].forEach(sel => $(sel)?.classList.remove('hidden'));
@@ -1334,9 +1405,23 @@ function renderInviteCard(info) {
     : '');
 }
 
+// Secret/otpauth đang hiển thị trong mục 2FA (chỉ của user hiện tại).
+let twofaSetup = { secret: null, otpauthUrl: null };
+
+/** Vẽ QR local từ otpauth URL bằng public/qrcode.js (không gửi secret đi đâu). */
+function renderTwofaQr(url) {
+  const box = $('#twofa-qr');
+  if (!box) return;
+  box.innerHTML = url && window.QrCode
+    ? window.QrCode.toSvg(url, { size: 180, margin: 4, className: 'qr-code' })
+    : '';
+  box.classList.toggle('hidden', !url);
+}
+
 /** Đồng bộ nhãn nút/trạng thái 2FA theo cờ server trả về. */
 function syncTwofaChrome() {
   const enabled = !!(state.user && state.user.twofaEnabled);
+  const hasSecret = !!twofaSetup.secret;
   const status = $('#twofa-status');
   if (status) {
     status.removeAttribute('data-i18n');
@@ -1348,7 +1433,9 @@ function syncTwofaChrome() {
     label.removeAttribute('data-i18n');
     setText(label, enabled ? t('profile.twofaDisable') : t('profile.twofaEnable'));
   }
-  $('#twofa-secret-box')?.classList.toggle('hidden', !enabled);
+  $('#twofa-secret-box')?.classList.toggle('hidden', !hasSecret);
+  // Có secret nhưng chưa bật: hiện QR + ô mã để xác nhận.
+  $('#twofa-setup-box')?.classList.toggle('hidden', !(hasSecret && !enabled));
   $('#twofa-code-box')?.classList.toggle('hidden', !enabled);
 }
 
@@ -1356,10 +1443,27 @@ function syncTwofaChrome() {
 async function loadTwofaInfo() {
   if (!state.user) return;
   const data = await api('/api/2fa/secret');
+  twofaSetup = { secret: data.secret || null, otpauthUrl: data.otpauthUrl || null };
   setText('#twofa-secret', data.secret || '—');
+  renderTwofaQr(data.otpauthUrl || null);
   syncTwofaChrome();
   refreshTwofaCode().catch(() => {});
 }
+
+$('#twofa-confirm-btn')?.addEventListener('click', async e => {
+  const btn = e.currentTarget;
+  btn.disabled = true;
+  try {
+    const code = String($('#twofa-enable-code')?.value || '').trim();
+    await api('/api/2fa/enable', { method: 'POST', body: JSON.stringify({ code }) });
+    if (state.user) state.user.twofaEnabled = true;
+    if ($('#twofa-enable-code')) $('#twofa-enable-code').value = '';
+    syncTwofaChrome();
+    loadTwofaInfo().catch(() => {});
+    toast(t('profile.twofaEnabled'));
+  } catch (err) { toast(err.message, 'error'); }
+  finally { btn.disabled = false; }
+});
 
 /** Mã 6 chữ số đổi mỗi 15s; endpoint chỉ trả mã, không gửi lại secret. */
 async function refreshTwofaCode() {
@@ -1798,8 +1902,8 @@ $('#devapi-card')?.addEventListener('click', e => {
 
 function loadView(view) {
   if (!state.user) return;
-  if (view === 'dashboard') { refreshDashboard(); loadAds(); }
-  else if (view === 'shop') { loadShop(); loadAds(); }
+  if (view === 'dashboard') refreshDashboard();
+  else if (view === 'shop') loadShop();
   else if (view === 'user-shop') loadUserShop();
   else if (view === 'orders') loadOrders();
   else if (view === 'seller') loadSeller();
@@ -1840,22 +1944,10 @@ async function refreshDashboard() {
     const me = state.user;
     const idx = lb.leaderboard.findIndex(r => r.userId === (me.discordId || `web_${me.id}`));
     setText('#stat-rank', idx >= 0 ? `#${idx + 1}` : '—');
-    renderRecentPurchases(purchases.purchases.slice(0, 3));
   } catch (err) {
     if (isAuthError(err)) return showAuth();
     toast(err.message, 'error');
   }
-}
-
-function renderRecentPurchases(list) {
-  const root = $('#recent-purchases');
-  if (!list.length) { root.innerHTML = `<div class="empty">${esc(t('dashboard.noPurchases'))}</div>`; return; }
-  root.innerHTML = list.map(p => `
-    <div class="mini-row">
-      <span>${icon('package', 15)} ${esc(p.itemName)} ×${p.quantity}</span>
-      <b>${num(p.totalPrice)} ${t('topbar.coinShort')}</b>
-    </div>`).join('');
-  renderIcons(root);
 }
 
 function updateDailyCard(tasks) {
@@ -1885,8 +1977,7 @@ $('#daily-claim-btn').addEventListener('click', async () => {
   try {
     const data = await api('/api/daily/claim', { method: 'POST' });
     box.className = 'result-box';
-    setText(box, t('dashboard.dailyReward', { amount: num(data.reward), balance: num(data.newBalance) })
-      + (data.adsBonus ? ' (+10% ads)' : ''));
+    setText(box, t('dashboard.dailyReward', { amount: num(data.reward), balance: num(data.newBalance) }));
     box.classList.remove('hidden');
     await refreshDashboard();
   } catch (err) {
@@ -1991,10 +2082,9 @@ async function loadShop() {
     }
   }
   try {
-    const [shopData, purchases] = await Promise.all([api('/api/shop'), api('/api/purchases')]);
+    const shopData = await api('/api/shop');
     state.shop = shopData.items;
     renderShop(shopData.items);
-    renderPurchases(purchases.purchases);
   } catch (err) { toast(err.message, 'error'); }
 }
 
@@ -2026,33 +2116,6 @@ function renderShop(items) {
   $$('[data-buy]', grid).forEach(btn => btn.addEventListener('click', () => buyItem(btn.dataset.buy)));
 }
 
-function renderPurchases(list) {
-  const root = $('#purchases-list');
-  if (!list.length) { root.innerHTML = `<div class="empty">${esc(t('shop.noPurchases'))}</div>`; return; }
-  root.innerHTML = list.map(p => {
-    const accounts = p.accounts || [];
-    const pending = !!p.pending || (!accounts.length && !!p.apiOrderId);
-    return `
-    <div class="purchase-card">
-      <div class="purchase-head">
-        <span>${icon('package', 15)} ${esc(p.itemName)} ×${p.quantity}</span>
-        <b>${num(p.totalPrice)} ${t('topbar.coinShort')}</b>
-      </div>
-      ${pending
-        ? `<div class="accounts-box pending">${esc(t('shop.pendingHint'))}</div>
-           <div class="copy-row"><span class="pill">${icon('refresh', 12)} ${esc(t('shop.pending'))}</span></div>`
-        : `<div class="accounts-box">${esc(accounts.join('\n'))}</div>
-           <div class="copy-row">
-             <button class="btn btn-soft btn-sm" data-copy-acc="${esc(p.id)}">${icon('copy', 14)}<span>${esc(t('shop.copyAll'))}</span></button>
-           </div>`}
-    </div>`;
-  }).join('');
-  $$('[data-copy-acc]', root).forEach(btn => btn.addEventListener('click', () => {
-    const p = list.find(x => x.id === btn.dataset.copyAcc);
-    if (p) copyText((p.accounts || []).join('\n'), btn);
-  }));
-}
-
 function buyItem(itemId) {
   const item = state.shop.find(i => i.id === itemId);
   if (!item) return;
@@ -2061,7 +2124,7 @@ function buyItem(itemId) {
     .filter(s => Number(s.stock) > 0)
     .sort((a, b) => (a.serviceName === item.defaultSubType ? -1 : b.serviceName === item.defaultSubType ? 1 : 0));
   const subField = subTypes.length
-    ? `<label style="margin-top:14px">${esc(t('shop.accountType'))}<select id="buy-subtype">${subTypes.map(s => `<option value="${esc(s.serviceName)}">${esc(s.serviceName)} · ${esc(t('shop.stock', { count: num(s.stock) }))}${s.price ? ` · ${num(s.price)} Meows` : ''}</option>`).join('')}</select></label>`
+    ? `<label style="margin-top:14px">${esc(t('shop.accountType'))}<select id="buy-subtype">${subTypes.map(s => `<option value="${esc(s.serviceName)}">${esc(s.serviceName)} · ${esc(t('shop.stock', { count: num(s.stock) }))}${s.price ? ` · giá ${num(s.price)}` : ''}</option>`).join('')}</select></label>`
     : '';
   const wrap = document.createElement('div');
   wrap.innerHTML = `
@@ -2753,8 +2816,13 @@ function renderSellerDashboard(data) {
   const avatar = $('#seller-user-avatar');
   if (avatar) {
     const src = user.avatar || user.avatarUrl || user.photoURL;
-    if (src) avatar.innerHTML = `<img src="${esc(src)}" alt="" />`;
-    else setText(avatar, String(displayName).trim().charAt(0).toUpperCase() || '?');
+    const seed = user.id || displayName;
+    if (src) {
+      avatar.innerHTML = `<img src="${esc(src)}" alt="" />`;
+      fallbackAvatarOnError(avatar.querySelector('img'), seed, 32, avatar);
+    } else {
+      avatar.innerHTML = identiconHtml(seed, 32);
+    }
   }
   setText('#seller-orders-summary', t('seller.ordersSummary', { total: num(orders.total), pending: num(orders.pending) }));
   renderRevenueChart(data.revenue || {}, state.seller.revenue);
@@ -3472,6 +3540,8 @@ function saveShareToCloudManager({ provider, account, url, shareHours }) {
       ? CloudManagerUtils.appendShareLink(rows, entry)
       : (rows.some(row => row && row.url === url) ? rows : rows.concat(entry));
     localStorage.setItem(key, JSON.stringify(next));
+    // CloudManager đang giữ vsLinks trong bộ nhớ: báo để nó đọc lại, không cần F5.
+    window.dispatchEvent(new CustomEvent('vsphone-links-updated'));
     return true;
   } catch (err) { return false; }
 }
@@ -3552,21 +3622,20 @@ $$('[data-reg]').forEach(btn => btn.addEventListener('click', async () => {
   finally { btn.disabled = false; }
 }));
 
-const MEOWS_LABELS = { UG: 'UGPhone', UG2: 'UGPhone 2', VS: 'VSPhone' };
+const QUICK_BUY_LABELS = { UG: 'UGPhone', UG2: 'UGPhone 2', VS: 'VSPhone' };
 
 $$('[data-meows]').forEach(btn => btn.addEventListener('click', async () => {
   const provider = btn.dataset.meows;
   const box = $('#meows-result');
-  const fallbackCosts = { UG: 490, VS11H: 400 };
+  const fallbackCosts = { UG: 490 };
   const cost = Number((state.deviceCosts || {})[provider]) || fallbackCosts[provider] || 150;
-  const name = MEOWS_LABELS[provider] || provider;
+  const name = QUICK_BUY_LABELS[provider] || provider;
   if (blockIfOutOfStock(provider, box)) return;
   if (!window.confirm(t('device.confirmQuick', { name, cost: num(cost) }))) return;
   btn.disabled = true;
   try {
     const data = await api('/api/device/meows', { method: 'POST', body: JSON.stringify({ provider }) });
     box.className = 'result-box';
-    const isVip = provider === 'VSVIP' || provider === 'VS11H';
     const ugFields = data.kind === 'ugphone' && Array.isArray(data.fields) ? data.fields : [];
     box.innerHTML = `
       <div>${esc(name)} · ${esc(t('device.newBalance', { amount: num(data.newBalance) }))}</div>
@@ -3593,12 +3662,10 @@ $$('[data-meows]').forEach(btn => btn.addEventListener('click', async () => {
             <div class="copy-row"><button class="btn btn-soft btn-sm" id="meows-copy-script">${icon('copy', 14)}<span>${esc(t('device.copyScript'))}</span></button></div>
           </div>` : data.injectError ? `<div class="result-box error">${esc(t('device.injectError', { error: data.injectError }))}</div>` : ''}` : ''}
       <div class="copy-row">
-        ${isVip && data.account && data.password ? `<button class="btn btn-soft btn-sm" id="meows-copy-pass">${icon('copy', 14)}<span>${esc(t('device.copyPass'))}</span></button>` : ''}
-        <button class="btn btn-soft btn-sm" id="meows-copy">${icon('copy', 14)}<span>${esc(t(isVip ? 'device.copyFull' : 'shop.copyAll'))}</span></button>
+        <button class="btn btn-soft btn-sm" id="meows-copy">${icon('copy', 14)}<span>${esc(t('shop.copyAll'))}</span></button>
       </div>`;
     box.classList.remove('hidden');
     $('#meows-copy').addEventListener('click', ev => copyText(data.copyText, ev.currentTarget));
-    $('#meows-copy-pass')?.addEventListener('click', ev => copyText(`${data.account}|${data.password}`, ev.currentTarget));
     $('#meows-copy-script')?.addEventListener('click', ev => copyText(data.injectSnippet, ev.currentTarget));
     await refreshUser();
   } catch (err) { box.className = 'result-box error'; setText(box, err.message); box.classList.remove('hidden'); }
@@ -3830,6 +3897,7 @@ function renderGmailTasks(gmail, top) {
     else topBox.innerHTML = top.map(r => `
       <div class="lb-row ${r.rank <= 3 ? `top${r.rank}` : ''}">
         <span class="lb-rank">${num(r.rank)}</span>
+        <span class="lb-avatar">${identiconHtml(r.userId || r.display, 24)}</span>
         <span class="lb-name">${esc(r.display)}${r.isAdmin ? adminCrown() : ''}</span>
         <span class="lb-value">${num(r.value)} ${esc(t('lb.gmailUnit'))}</span>
       </div>`).join('');
@@ -3880,12 +3948,10 @@ function setDeviceStatus(sel, device) {
   el.className = `status-badge ${online ? 'online' : 'offline'}`;
   if (retrying) el.className = 'status-badge retrying';
   el.title = device && device.message ? String(device.message) : '';
-  const ready = device && device.readyCount != null ? Number(device.readyCount) : null;
   const label = t(online ? 'status.hasMachine'
     : unconfigured ? 'status.unconfigured'
       : retrying ? 'status.retrying' : 'status.noMachine');
-  const stock = Number.isFinite(ready) ? ` · ${t('status.readyCount', { count: num(ready) })}` : '';
-  el.innerHTML = icon(online ? 'dot-online' : 'dot-offline', 12) + `<span>${esc(label + stock)}</span>`;
+  el.innerHTML = icon(online ? 'dot-online' : 'dot-offline', 12) + `<span>${esc(label)}</span>`;
 }
 
 const UG_REGION_LABELS = { SG: 'Singapore', HK: 'Hong Kong', JP: 'Japan', DE: 'Germany', US: 'US' };
@@ -3902,11 +3968,9 @@ function renderUgRegions(device) {
     </span>`).join('');
 }
 
-/** Số acc còn lại hiển thị ngay trên nút Mua nhanh (VSPhone 6h/8-11h, UGPhone). */
+/** Số acc còn lại hiển thị ngay trên nút Mua nhanh (UGPhone). */
 function updateStockCounts(data) {
   const map = {
-    VSVIP: data.vsphone,
-    VS11H: data.vsphone_11h,
     UG: data.ugphone,
   };
   $$('[data-stock]').forEach(el => {
@@ -3977,7 +4041,6 @@ async function loadCloudStatus(force = false) {
     setText('#cloud-status-time', t('status.updated', { time: new Date(data.checkedAt).toLocaleTimeString(locale) }));
     setDeviceStatus('#status-meows-vmos', data.vmos);
     setDeviceStatus('#status-meows-vsphone', data.vsphone);
-    setDeviceStatus('#status-meows-vsphone-11h', data.vsphone_11h);
     setDeviceStatus('#status-meows-ugphone', data.ugphone);
     renderUgRegions(data.ugphone);
     updateStockCounts(data);
@@ -4709,6 +4772,7 @@ function renderLb(root, rows, unit) {
   root.innerHTML = rows.map(r => `
     <div class="lb-row ${r.rank <= 3 ? `top${r.rank}` : ''}">
       <span class="lb-rank">${num(r.rank)}</span>
+      <span class="lb-avatar">${identiconHtml(r.userId || r.display, 24)}</span>
       <span class="lb-name">${esc(r.display)}${r.isAdmin ? adminCrown() : ''}${userBadgeHtml(r)}</span>
       <span class="lb-value">${num(r.value)} ${esc(unit)}</span>
     </div>`).join('');
@@ -5061,6 +5125,7 @@ $('#twofa-toggle-btn').addEventListener('click', async e => {
     openModal({
       title: t('profile.twofaEnable'),
       body: `<p class="muted">${esc(t('profile.twofaSetupDesc'))}</p>
+        <div class="twofa-qr">${data.otpauthUrl && window.QrCode ? window.QrCode.toSvg(data.otpauthUrl, { size: 180, margin: 4, className: 'qr-code' }) : ''}</div>
         <div class="link-box"><code>${esc(data.secret)}</code><button type="button" class="btn btn-soft" data-twofa-copy>${esc(t('profile.copy'))}</button></div>
         <label>${esc(t('auth.twofaCode'))}<input data-twofa-code inputmode="numeric" maxlength="6" placeholder="${esc(t('auth.twofaPlaceholder'))}" /></label>`,
       actions: [
@@ -5129,6 +5194,36 @@ $('#display-name-btn')?.addEventListener('click', async e => {
     showProfileResult('#display-name-result', t('profile.displayNameChanged', { name: data.displayName, remaining: num(data.remaining) }));
   } catch (err) {
     showProfileResult('#display-name-result', err.message, true);
+  } finally { btn.disabled = false; }
+});
+
+$('#avatar-save-btn')?.addEventListener('click', async e => {
+  const btn = e.currentTarget;
+  btn.disabled = true;
+  try {
+    const data = await api('/api/profile/avatar', {
+      method: 'POST', body: JSON.stringify({ url: $('#avatar-url-input').value }),
+    });
+    if (state.user) state.user.avatar = data.avatar;
+    applyUser();
+    $('#avatar-url-input').value = '';
+    showProfileResult('#avatar-result', t('profile.avatarSaved'));
+  } catch (err) {
+    showProfileResult('#avatar-result', err.message, true);
+  } finally { btn.disabled = false; }
+});
+
+$('#avatar-clear-btn')?.addEventListener('click', async e => {
+  const btn = e.currentTarget;
+  btn.disabled = true;
+  try {
+    const data = await api('/api/profile/avatar', { method: 'DELETE' });
+    if (state.user) state.user.avatar = data.avatar;
+    applyUser();
+    $('#avatar-url-input').value = '';
+    showProfileResult('#avatar-result', t('profile.avatarCleared'));
+  } catch (err) {
+    showProfileResult('#avatar-result', err.message, true);
   } finally { btn.disabled = false; }
 });
 
@@ -5422,7 +5517,7 @@ function bindUserPicker(input) {
       } else {
         dropdown.innerHTML = items.map((item, i) => `
           <div class="user-picker-item${i === active ? ' active' : ''}" role="option" data-index="${i}" aria-selected="${i === active}">
-            <span class="user-picker-avatar">${esc(String(item.label || '?').slice(0, 1).toUpperCase())}</span>
+            <span class="user-picker-avatar">${identiconHtml(item.id || item.label, 28)}</span>
             <span class="user-picker-text"><b>${esc(item.label)}</b><small>${esc(item.sub || '')}</small></span>
             <span class="user-picker-meta"><span class="pill">${esc(item.kind)}</span><code>${esc(item.id)}</code></span>
           </div>`).join('');
@@ -5798,8 +5893,6 @@ async function loadAdminEconomy() {
     $('#admin-cost-vm').value = c.deviceCosts.VM;
     $('#admin-cost-vsa').value = c.deviceCosts.VSA;
     $('#admin-cost-vs').value = c.deviceCosts.VS;
-    $('#admin-cost-vsvip').value = c.deviceCosts.VSVIP;
-    $('#admin-cost-vs11h').value = c.deviceCosts.VS11H;
     $('#admin-cost-ug').value = c.deviceCosts.UG;
     if ($('#admin-cost-ug2')) $('#admin-cost-ug2').value = c.deviceCosts.UG2;
     $('#admin-cost-buycloud').value = c.deviceCosts.BUYCLOUD;
@@ -5837,8 +5930,6 @@ function readEconomyForm() {
       VM: Math.max(1, Number($('#admin-cost-vm').value) || 60),
       VSA: Math.max(1, Number($('#admin-cost-vsa').value) || 150),
       VS: Math.max(1, Number($('#admin-cost-vs').value) || 100),
-      VSVIP: Math.max(1, Number($('#admin-cost-vsvip').value) || 150),
-      VS11H: Math.max(1, Number($('#admin-cost-vs11h').value) || 400),
       UG: Math.max(1, Number($('#admin-cost-ug').value) || 490),
       UG2: Math.max(1, Number($('#admin-cost-ug2')?.value) || 300),
       BUYCLOUD: Math.max(1, Number($('#admin-cost-buycloud').value) || 10),
@@ -6373,7 +6464,7 @@ function terminalSuggestRender() {
   } else {
     box.innerHTML = terminalSuggest.items.map((item, i) => `
       <div class="user-picker-item${i === terminalSuggest.active ? ' active' : ''}" data-index="${i}">
-        <span class="user-picker-avatar">${esc(String(item.label || '?').slice(0, 1).toUpperCase())}</span>
+        <span class="user-picker-avatar">${identiconHtml(item.id || item.label, 28)}</span>
         <span class="user-picker-text"><b>${esc(item.label || '')}</b><small>${esc(item.sub || '')}</small></span>
         <span class="user-picker-meta"><code>${esc(item.id)}</code></span>
       </div>`).join('');
@@ -7113,7 +7204,7 @@ function renderChatContacts() {
   if (!list.length) { root.innerHTML = `<div class="empty">${esc(t('chat.noContacts'))}</div>`; return; }
   root.innerHTML = list.map(c => `
     <button class="chat-contact${state.chat.with === c.userId ? ' active' : ''}" data-chat-user="${esc(c.userId)}" type="button">
-      <span class="chat-avatar">${icon('user', 18)}</span>
+      <span class="chat-avatar">${identiconHtml(c.userId || c.display, 38)}</span>
       <span class="chat-contact-info">
         <b>${esc(c.display || c.userId)}${c.isAdmin ? adminCrown() : ''}${userBadgeHtml(c)}</b>
         <small>${esc(c.lastMessage || '')}</small>
@@ -7206,6 +7297,12 @@ async function loadChatMessages(silent = false) {
       !isOwnMessage(m) && !state.chat.messages.some(old => String(old.id) === String(m.id)));
     if (silent && incoming.length) playNotificationSound();
     state.chat.messages = data.messages || [];
+    // Đã hiển thị tin nhắn = đã đọc: server vừa đánh dấu read, đồng bộ lại chấm đỏ.
+    const contact = state.chat.contacts.find(c => String(c.userId) === String(state.chat.with));
+    const cleared = Number(contact?.unread || 0);
+    if (contact) contact.unread = 0;
+    if (cleared) setUnreadCount(Math.max(0, state.chat.unread - cleared));
+    renderChatContacts();
     // Cập nhật badge mới nhất trước khi vẽ lại bubble (không tự render lần 2).
     syncChatWith(false);
     renderChatMessages();
@@ -7234,7 +7331,7 @@ function renderChatMessages() {
     const bubbleClass = ['chat-bubble', own ? 'own' : '', ...badgeClasses].filter(Boolean).join(' ');
     return `
     <div class="${bubbleClass}"${badgeColor ? ` style="--chat-badge-color:${esc(badgeColor)}"` : ''}>
-      <div class="chat-sender">${esc(name)}${userBadgeHtml({ badge: own ? (state.user && state.user.badge) : (m.fromBadge || state.chat.withBadge) })}</div>
+      <div class="chat-sender"><span class="chat-sender-avatar">${identiconHtml(m.from || name, 18)}</span>${esc(name)}${userBadgeHtml({ badge: own ? (state.user && state.user.badge) : (m.fromBadge || state.chat.withBadge) })}</div>
       <div>${esc(m.content)}</div>
       <small>${time}</small>
     </div>`;
@@ -7342,7 +7439,6 @@ function openAdminNotificationModal() {
             // Đóng + reset ngay sau khi server nhận; toast lỗi phía sau không được giữ modal.
             input.value = '';
             closeModal();
-            try { markNotificationSeen(data && data.notification && data.notification.id); } catch (e) { /* ignore */ }
             const discord = data && data.discord;
             if (discord && discord.ok) toast(t('admin.notifySent', { sent: num(discord.sent || 0) }), 'notice');
             else toast(t('admin.notifySentNoDiscord', { error: (discord && discord.error) || t('common.error') }), 'error');
@@ -7383,6 +7479,14 @@ function renderNotificationMenu() {
   }).join('');
 }
 
+/** Mở menu = đã xem: lưu đã đọc (localStorage) rồi tắt chấm đỏ, giống chat. */
+function markVisibleNotificationsSeen() {
+  if (currentNotification && currentNotification.id) markNotificationSeen(currentNotification.id);
+  markNoticesSeen(currentNotices.map(item => item && item.id).filter(Boolean));
+  const dot = $('#notification-dot');
+  if (dot) dot.classList.add('hidden');
+}
+
 function toggleNotificationMenu() {
   const menu = $('#notification-menu');
   if (!menu) return;
@@ -7391,8 +7495,7 @@ function toggleNotificationMenu() {
   if (!hidden) {
     closeAvatarMenu();
     renderNotificationMenu();
-    const dot = $('#notification-dot');
-    if (dot) dot.classList.add('hidden');
+    markVisibleNotificationsSeen();
   }
 }
 
@@ -7407,6 +7510,9 @@ $('#notification-toggle')?.addEventListener('click', e => { e.stopPropagation();
 $('#notification-close')?.addEventListener('click', closeNotificationMenu);
 $('#notification-compose')?.addEventListener('click', () => { closeNotificationMenu(); openAdminNotificationModal(); });
 document.addEventListener('click', e => { if (!e.target.closest('.notification-wrap')) closeNotificationMenu(); });
+
+// Chỉ toast 1 lần mỗi thông báo trong phiên; chấm đỏ vẫn giữ tới khi user mở menu xem.
+const toastedNotificationIds = new Set();
 
 /** User polling mỗi 5s: thông báo mới -> menu + toast + tiếng báo, chỉ 1 lần trên mỗi thiết bị. */
 async function checkServerNotification() {
@@ -7428,13 +7534,19 @@ async function checkServerNotification() {
     if (dot) dot.classList.toggle('hidden', !unseenBroadcast && !unseenNotices.length);
     if (!unseenBroadcast && !unseenNotices.length) return;
 
-    if (unseenBroadcast) {
-      markNotificationSeen(valid.id);
+    let toasted = false;
+    if (unseenBroadcast && !toastedNotificationIds.has(String(valid.id))) {
+      toastedNotificationIds.add(String(valid.id));
       toast(valid.message, 'notice');
+      toasted = true;
     }
-    for (const item of unseenNotices.slice(0, 3)) toast(item.message, 'notice');
-    markNoticesSeen(unseenNotices.map(item => item.id));
-    playNotificationSound();
+    for (const item of unseenNotices.slice(0, 3)) {
+      if (toastedNotificationIds.has(String(item.id))) continue;
+      toastedNotificationIds.add(String(item.id));
+      toast(item.message, 'notice');
+      toasted = true;
+    }
+    if (toasted) playNotificationSound();
   } catch (e) { /* âm thầm, không làm phiền user */ }
   finally { notificationSyncing = false; }
 }
@@ -7533,142 +7645,6 @@ async function checkAccountLock() {
 }
 $('#account-lock-recheck')?.addEventListener('click', checkAccountLock);
 
-// ==================== QUẢNG CÁO / ADBLOCK ====================
-/** Chèn HTML ad của admin và chạy lại thẻ script (tag HilltopAds thường có script). */
-function injectAdHtml(container, html) {
-  container.innerHTML = html;
-  $$('script', container).forEach(old => {
-    const script = document.createElement('script');
-    [...old.attributes].forEach(attr => script.setAttribute(attr.name, attr.value));
-    script.textContent = old.textContent;
-    old.replaceWith(script);
-  });
-}
-
-/** Render 1 slot: ưu tiên iframe `ads_url`, fallback chèn HTML như cũ. */
-function renderAdSlot(slot, config) {
-  slot.innerHTML = '';
-  let rendered = false;
-  // Banner/iframe từ link (nếu có).
-  if (config.url) {
-    const frame = document.createElement('iframe');
-    frame.src = config.url;
-    frame.title = 'Quảng cáo';
-    frame.loading = 'lazy';
-    frame.referrerPolicy = 'no-referrer-when-downgrade';
-    // Cho ad chạy script/popup/form; sandbox vẫn giới hạn quyền ngoài mong đợi.
-    frame.setAttribute('sandbox', 'allow-scripts allow-popups allow-forms allow-same-origin');
-    frame.style.cssText = 'width:100%;height:280px;border:0;display:block';
-    slot.appendChild(frame);
-    rendered = true;
-  }
-  // Script HTML (popunder...) luôn được chạy, kể cả khi có banner link.
-  if (config.html) {
-    injectAdHtml(slot, config.html);
-    rendered = true;
-  }
-  if (!rendered) {
-    slot.classList.add('hidden');
-    return;
-  }
-  slot.classList.remove('hidden');
-}
-
-async function loadAds() {
-  if (!state.user) return;
-  try {
-    const data = await api('/api/ads');
-    $$('.ad-slot').forEach(slot => {
-      if (data.optedOut) { slot.innerHTML = ''; slot.classList.add('hidden'); return; }
-      renderAdSlot(slot, data);
-    });
-  } catch (e) { /* ads lỗi không chặn web */ }
-}
-
-/** Hộp thoại xác nhận tắt ads: cảnh báo rõ và không thể bật lại. */
-function confirmAdsOptOut() {
-  const wrap = document.createElement('div');
-  wrap.innerHTML = `<p class="muted">${esc(t('ads.confirmBody'))}</p>`;
-  openModal({
-    title: t('ads.confirmTitle'),
-    body: wrap,
-    actions: [
-      { label: t('ads.cancel'), onClick: closeModal },
-      {
-        label: t('ads.confirmAction'), className: 'btn-danger', onClick: async btn => {
-          btn.disabled = true;
-          try {
-            await api('/api/ads/opt-out', { method: 'POST' });
-            closeModal();
-            toast(t('ads.optedOutToast'), 'ok');
-            await refreshUser();
-            await loadAds();
-          } catch (err) { btn.disabled = false; toast(err.message, 'error'); }
-        },
-      },
-    ],
-  });
-}
-$('#ads-optout-btn')?.addEventListener('click', confirmAdsOptOut);
-
-/** Bait giống quảng cáo: adblock ẩn/chặn thì kích thước = 0. */
-function adblockDetected() {
-  try {
-    const bait = document.createElement('div');
-    bait.className = 'adsbox ad-banner ad-placement pub_300x250';
-    bait.style.cssText = 'position:absolute;left:-9999px;top:-9999px;width:1px;height:1px;';
-    bait.innerHTML = '&nbsp;';
-    document.body.appendChild(bait);
-    const style = getComputedStyle(bait);
-    const blocked = bait.offsetHeight === 0 || bait.clientHeight === 0
-      || style.display === 'none' || style.visibility === 'hidden';
-    bait.remove();
-    return blocked;
-  } catch (e) { return false; }
-}
-
-/** Overlay không có nút tắt; tự ẩn khi adblock đã tắt. */
-function checkAdblock() {
-  const overlay = $('#adblock-overlay');
-  if (!overlay) return;
-  // Đã tắt ads vĩnh viễn thì không cần chặn adblock.
-  if (state.user && state.user.adsOptOut) { overlay.classList.add('hidden'); return; }
-  overlay.classList.toggle('hidden', !adblockDetected());
-}
-$('#adblock-recheck')?.addEventListener('click', checkAdblock);
-
-// Admin: nội dung ads
-async function loadAdminAds() {
-  const data = await api('/api/admin/ads');
-  const urlInput = $('#admin-ads-url');
-  if (urlInput) urlInput.value = data.url || '';
-  const input = $('#admin-ads-html');
-  if (input) input.value = data.html === data.defaultHtml ? '' : data.html;
-}
-
-async function saveAdminAds(payload) {
-  const box = $('#admin-ads-result');
-  try {
-    await api('/api/admin/ads', { method: 'POST', body: JSON.stringify(payload) });
-    if (box) { box.className = 'result-box'; setText(box, t('admin.adsSaved')); box.classList.remove('hidden'); }
-    await loadAds();
-  } catch (err) {
-    if (box) { box.className = 'result-box error'; setText(box, err.message); box.classList.remove('hidden'); }
-  }
-}
-$('#admin-ads-save-btn')?.addEventListener('click', () => saveAdminAds({
-  url: $('#admin-ads-url')?.value || '',
-  html: $('#admin-ads-html')?.value || '',
-}));
-$('#admin-ads-default-btn')?.addEventListener('click', () => {
-  if ($('#admin-ads-url')) $('#admin-ads-url').value = '';
-  if ($('#admin-ads-html')) $('#admin-ads-html').value = '';
-  saveAdminAds({ url: '', html: '' });
-});
-
-// Tự kiểm tra adblock định kỳ.
-checkAdblock();
-setInterval(checkAdblock, 5000);
 checkAccountLock();
 
 // Khôi phục phiên khi tải trang: OAuth redirect, F5, mở link trực tiếp.

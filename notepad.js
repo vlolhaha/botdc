@@ -145,20 +145,38 @@ async function getNote(ownerId, noteId) {
     return { ...publicNote(meta), content };
 }
 
+// Khoá theo từng ghi chú: 2 lần lưu đồng thời không đọc chung metadata cũ rồi
+// ghi đè lẫn nhau (title/size lệch với nội dung).
+const noteLocks = new Map();
+async function withNoteLock(ownerId, noteId, fn) {
+    const key = noteKey(ownerId, noteId);
+    const previous = noteLocks.get(key) || Promise.resolve();
+    const run = previous.catch(() => {}).then(fn);
+    noteLocks.set(key, run);
+    try {
+        return await run;
+    } finally {
+        if (noteLocks.get(key) === run) noteLocks.delete(key);
+    }
+}
+
 async function updateNote(ownerId, noteId, input) {
-    const meta = await requireOwned(ownerId, noteId);
-    const { title, content, size } = validateNoteInput(input);
-    const saved = await saveContent(meta, content);
-    const next = {
-        ...meta,
-        title,
-        size,
-        gistId: saved.gistId || meta.gistId || null,
-        gistUrl: saved.gistUrl || meta.gistUrl || '',
-        updatedAt: new Date().toISOString(),
-    };
-    await db.setKv(noteKey(ownerId, next.id), JSON.stringify(next));
-    return next;
+    return withNoteLock(ownerId, noteId, async () => {
+        // Đọc lại metadata TRONG lock để không dùng bản cũ.
+        const meta = await requireOwned(ownerId, noteId);
+        const { title, content, size } = validateNoteInput(input);
+        const saved = await saveContent(meta, content);
+        const next = {
+            ...meta,
+            title,
+            size,
+            gistId: saved.gistId || meta.gistId || null,
+            gistUrl: saved.gistUrl || meta.gistUrl || '',
+            updatedAt: new Date().toISOString(),
+        };
+        await db.setKv(noteKey(ownerId, next.id), JSON.stringify(next));
+        return next;
+    });
 }
 
 async function deleteNote(ownerId, noteId) {
@@ -182,4 +200,5 @@ module.exports = {
     getNote,
     updateNote,
     deleteNote,
+    _withNoteLock: withNoteLock,
 };

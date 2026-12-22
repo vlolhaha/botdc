@@ -1,6 +1,13 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { normalizeName, isAnnouncementName, pickAnnouncementChannel, chooseAnnouncementTarget } = require('../announcement-channel');
+const {
+    DEFAULT_ANNOUNCEMENT_CHANNEL_ID,
+    announcementChannelId,
+    normalizeName,
+    isAnnouncementName,
+    pickAnnouncementChannel,
+    chooseAnnouncementTarget,
+} = require('../announcement-channel');
 
 const channels = [
     { id: '1', name: 'general' },
@@ -30,6 +37,13 @@ test('pick: ưu tiên env id, rồi theo tên, ưu tiên 📢', () => {
     assert.equal(pickAnnouncementChannel([{ id: '1', name: 'general' }]), null);
 });
 
+test('channel id: mặc định khi env trống, env vẫn override', () => {
+    assert.equal(DEFAULT_ANNOUNCEMENT_CHANNEL_ID, '1583870901051596870');
+    assert.equal(announcementChannelId(''), DEFAULT_ANNOUNCEMENT_CHANNEL_ID);
+    assert.equal(announcementChannelId(null), DEFAULT_ANNOUNCEMENT_CHANNEL_ID);
+    assert.equal(announcementChannelId('123'), '123');
+});
+
 test('choose target: env > tên > webhook > lỗi', () => {
     const env = chooseAnnouncementTarget({ channels, channelId: '1', webhookUrl: 'https://wh.test' });
     assert.equal(env.channel.id, '1');
@@ -46,5 +60,5 @@ test('choose target: env > tên > webhook > lỗi', () => {
     assert.equal(noPermission.webhook, 'https://wh.test');
 
     const error = chooseAnnouncementTarget({ channels: [] });
-    assert.match(error.error, /Chưa có kênh thông báo/);
+    assert.match(error.error, /Không tìm thấy kênh thông báo 1583870901051596870/);
 });

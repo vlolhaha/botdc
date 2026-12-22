@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 
 const limits = require('../profile-limits');
 
-test('displayNameChangeState: tối đa 2 lần đổi tên hiển thị mỗi ngày', () => {
+test('displayNameChangeState: tối đa 2 lần đổi tên hiển thị mỗi tuần', () => {
     assert.deepEqual(limits.displayNameChangeState(0), { allowed: true, used: 0, remaining: 2, limit: 2 });
     assert.deepEqual(limits.displayNameChangeState(1), { allowed: true, used: 1, remaining: 1, limit: 2 });
     assert.deepEqual(limits.displayNameChangeState(2), { allowed: false, used: 2, remaining: 0, limit: 2 });

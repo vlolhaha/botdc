@@ -28,12 +28,18 @@ const SUBTYPE_ENV = 'MEOWS_SHOP_SUBTYPE';
 const ITEM_NAME = 'Gmail Domain live 1h-2h (có hộp thư/box)';
 // Mô tả hiển thị trong Shop (chỉ là text, không ảnh hưởng luồng mua).
 const ITEM_DESCRIPTION = [
-    'Tài khoản Gmail giao tự động từ API Meows.',
+    'Tài khoản Gmail giao tự động.',
     'Định dạng: Email|Mật khẩu.',
     'Chọn loại Gmail (subType) theo giá và tồn kho hiển thị.',
     'Sau khi thanh toán, hệ thống chờ API trả tài khoản rồi lưu vào Lịch sử đơn hàng.',
 ].join('\n');
 const LEGACY_DESCRIPTIONS = [
+    [
+        'Tài khoản Gmail giao tự động từ API Meows.',
+        'Định dạng: Email|Mật khẩu.',
+        'Chọn loại Gmail (subType) theo giá và tồn kho hiển thị.',
+        'Sau khi thanh toán, hệ thống chờ API trả tài khoản rồi lưu vào Lịch sử đơn hàng.',
+    ].join('\n'),
     [
         'Tài khoản Google Workspace.',
         'Định dạng: Email|Mật khẩu.',
@@ -105,7 +111,7 @@ async function apiRequest(pathname, { method = 'GET', body = null, auth = true, 
     if (auth !== false) {
         const cookie = await cookieHeader();
         if (cookie) headers.Cookie = cookie;
-        else if (auth !== 'optional') throw new Error('Admin chưa lưu cookie Meows (Quản trị → Cookie).');
+        else if (auth !== 'optional') throw new Error('Admin chưa lưu cookie dịch vụ (Quản trị → Cookie).');
     }
 
     const result = await services.requestWithFallback(`${API_BASE}${pathname}`, {
@@ -121,16 +127,16 @@ async function apiRequest(pathname, { method = 'GET', body = null, auth = true, 
     if (!result.ok) {
         // 401/403 gần như luôn là cookie hết hạn/chặn -> báo rõ để admin đổi cookie.
         if (result.status === 401 || result.status === 403) {
-            throw new Error(`Cookie Meows hết hạn hoặc bị chặn (HTTP ${result.status}).`);
+            throw new Error(`Cookie dịch vụ hết hạn hoặc bị chặn (HTTP ${result.status}).`);
         }
         const message = (data && (data.error || data.message || data.msg))
-            || `API Meows trả HTTP ${result.status}`;
+            || `API trả HTTP ${result.status}`;
         throw new Error(String(message));
     }
     if (data && (data.success === false || data.ok === false)) {
-        throw new Error(String(data.error || data.message || data.msg || 'API Meows báo lỗi'));
+        throw new Error(String(data.error || data.message || data.msg || 'API báo lỗi'));
     }
-    if (!data) throw new Error('API Meows trả về dữ liệu không hợp lệ.');
+    if (!data) throw new Error('API trả về dữ liệu không hợp lệ.');
     return data;
 }
 
@@ -180,7 +186,7 @@ async function getProductInfo(force = false) {
     }
     const data = await apiRequest('/api/accounts', { auth: 'optional', includeReader: true, timeout: 12000 });
     const subTypes = parseAccounts(data);
-    if (!subTypes.length) throw new Error(`Không tìm thấy sản phẩm ${GROUP_NAME} (group ${GROUP_ID}) trên API Meows.`);
+    if (!subTypes.length) throw new Error(`Không tìm thấy sản phẩm ${GROUP_NAME} (group ${GROUP_ID}) trên API.`);
     const info = {
         subTypes,
         stock: totalStock(subTypes),
@@ -216,12 +222,12 @@ function findSubType(subTypes, name) {
  */
 function resolveSubType(info, requested, { itemName } = {}) {
     const subTypes = Array.isArray(info && info.subTypes) ? info.subTypes : (Array.isArray(info) ? info : []);
-    if (!subTypes.length) throw new Error('Chưa có dữ liệu sản phẩm Meows để chọn loại Gmail.');
+    if (!subTypes.length) throw new Error('Chưa có dữ liệu sản phẩm để chọn loại Gmail.');
 
     const wanted = String(requested || '').trim() || String(process.env[SUBTYPE_ENV] || '').trim();
     if (wanted) {
         const row = findSubType(subTypes, wanted);
-        if (!row) throw new Error(`Không có loại Gmail "${wanted}" trên Meows.`);
+        if (!row) throw new Error(`Không có loại Gmail "${wanted}" trên API.`);
         if (row.stock < 1) throw new Error(`Loại Gmail "${row.serviceName}" đã hết hàng.`);
         return row;
     }
@@ -240,7 +246,7 @@ function resolveSubType(info, requested, { itemName } = {}) {
     const cheapest = subTypes
         .filter(row => row.stock > 0)
         .sort((a, b) => (a.price - b.price) || (b.stock - a.stock))[0];
-    if (!cheapest) throw new Error(`Hết hàng ${GROUP_NAME} trên Meows.`);
+    if (!cheapest) throw new Error(`Hết hàng ${GROUP_NAME}.`);
     return cheapest;
 }
 
@@ -323,7 +329,7 @@ async function placeBuy(quantity, serviceName) {
         timeout: 60000,
     });
     const orderId = String((data && (data.orderId || data.order_id || data.id)) || '').trim();
-    if (!orderId) throw new Error('API Meows không trả orderId.');
+    if (!orderId) throw new Error('API không trả orderId.');
     return { orderId, data, subType };
 }
 

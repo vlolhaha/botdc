@@ -205,7 +205,7 @@ test('startPurchase: thiếu cookie Meows thì báo lỗi trước khi gọi mua
             item: ITEM, quantity: 1, user: { id: 'u3' },
             total: 300, unitPrice: 300, serviceName: 'Gmail thường', subTypes: INFO.subTypes,
         }),
-        /cookie Meows/,
+        /cookie dịch vụ/,
     );
     assert.equal(called, false);
 });
@@ -218,7 +218,7 @@ test('startPurchase: HTTP 401/403 báo cookie hết hạn', async () => {
             item: ITEM, quantity: 1, user: { id: 'u4' },
             total: 300, unitPrice: 300, serviceName: 'Gmail thường', subTypes: INFO.subTypes,
         }),
-        /Cookie Meows hết hạn hoặc bị chặn \(HTTP 401\)/,
+        /Cookie dịch vụ hết hạn hoặc bị chặn \(HTTP 401\)/,
     );
 });
 

@@ -12,6 +12,19 @@
   if (typeof module === 'object' && module.exports) module.exports = api;
   else root.CloudManagerUtils = api;
 })(typeof self !== 'undefined' ? self : this, function () {
+  /**
+   * Ghi JSON vào storage (localStorage) và trả true/false thay vì nuốt lỗi quota.
+   * Hàm thuần theo nghĩa chỉ phụ thuộc storage truyền vào nên test được.
+   */
+  function saveJson(storage, key, value) {
+    try {
+      storage.setItem(key, JSON.stringify(value));
+      return true;
+    } catch (e) {
+      return false;
+    }
+  }
+
   /** Fill alias + public key từ MQTT, giống server normalizeUgCookie. */
   function normalizeCookieObject(input) {
     const out = input && typeof input === 'object' && !Array.isArray(input) ? { ...input } : {};
@@ -183,6 +196,7 @@
   }
 
   return {
+    saveJson,
     normalizeCookieObject,
     hasUgCookieValue,
     cookieFingerprint,

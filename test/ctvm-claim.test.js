@@ -64,7 +64,7 @@ test('claimVmosTrial: thiếu key thì không gọi API', async () => {
     const result = await services.claimVmosTrial('a@x.com|pass1', { apiKey: '', fetcher });
     assert.equal(result.ok, false);
     assert.equal(called, false);
-    assert.match(result.message, /CTVM_API_KEY/);
+    assert.match(result.message, /API key VMOS/);
 });
 
 test('getCtvmHealth: đọc active/queued/concurrency', async () => {

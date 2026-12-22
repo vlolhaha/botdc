@@ -4,15 +4,16 @@
  */
 'use strict';
 
-const DISPLAY_NAME_DAILY_LIMIT = 2;
+const DISPLAY_NAME_WEEKLY_LIMIT = 2;
 const USERNAME_CHANGE_COST = 10000;
 const DISPLAY_NAME_MAX = 24;
+const AVATAR_URL_MAX = 500;
 
-/** Trạng thái lượt đổi tên hiển thị còn lại trong ngày (theo ngày VN). */
+/** Trạng thái lượt đổi tên hiển thị còn lại trong tuần (khoá tuần VN). */
 function displayNameChangeState(used) {
     const count = Math.max(0, Math.floor(Number(used) || 0));
-    const remaining = Math.max(0, DISPLAY_NAME_DAILY_LIMIT - count);
-    return { allowed: remaining > 0, used: count, remaining, limit: DISPLAY_NAME_DAILY_LIMIT };
+    const remaining = Math.max(0, DISPLAY_NAME_WEEKLY_LIMIT - count);
+    return { allowed: remaining > 0, used: count, remaining, limit: DISPLAY_NAME_WEEKLY_LIMIT };
 }
 
 /**
@@ -37,10 +38,54 @@ function validateDisplayName(value) {
     return clean;
 }
 
+/**
+ * Chuẩn hoá + kiểm tra URL avatar tự chọn: chỉ http(s), tối đa 500 ký tự.
+ * Chặn javascript:, data:, file: và mọi scheme khác.
+ */
+function validateAvatarUrl(value) {
+    const clean = String(value == null ? '' : value).trim();
+    if (!clean) {
+        const err = new Error('Nhập URL avatar.');
+        err.status = 400;
+        throw err;
+    }
+    if (clean.length > AVATAR_URL_MAX) {
+        const err = new Error(`URL avatar tối đa ${AVATAR_URL_MAX} ký tự.`);
+        err.status = 400;
+        throw err;
+    }
+    let parsed;
+    try {
+        parsed = new URL(clean);
+    } catch (e) {
+        const err = new Error('URL avatar không hợp lệ.');
+        err.status = 400;
+        throw err;
+    }
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+        const err = new Error('Avatar chỉ nhận link http(s).');
+        err.status = 400;
+        throw err;
+    }
+    if (!parsed.hostname) {
+        const err = new Error('URL avatar thiếu tên miền.');
+        err.status = 400;
+        throw err;
+    }
+    if (parsed.username || parsed.password) {
+        const err = new Error('URL avatar không được chứa thông tin đăng nhập.');
+        err.status = 400;
+        throw err;
+    }
+    return parsed.href;
+}
+
 module.exports = {
-    DISPLAY_NAME_DAILY_LIMIT,
+    DISPLAY_NAME_WEEKLY_LIMIT,
     USERNAME_CHANGE_COST,
     DISPLAY_NAME_MAX,
+    AVATAR_URL_MAX,
     displayNameChangeState,
     validateDisplayName,
+    validateAvatarUrl,
 };

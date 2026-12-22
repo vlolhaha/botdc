@@ -107,9 +107,11 @@ async function takeStock(item, quantity) {
 }
 
 /** Hoàn kho khi giao dịch thất bại giữa chừng (best-effort). */
+/** Trả account về kho; trả field tồn kho mới để caller ghi lại DB (null nếu lỗi). */
 async function restoreStock(item, accounts) {
-    if (!accounts || !accounts.length) return;
-    try { await addStock(item, accounts.join('\n')); } catch (e) { console.error('[shop] hoàn kho thất bại:', e.message); }
+    if (!accounts || !accounts.length) return null;
+    try { return await addStock(item, accounts.join('\n')); }
+    catch (e) { console.error('[shop] hoàn kho thất bại:', e.message); return null; }
 }
 
 /** Cập nhật lại stock trong DB sau khi takeStock. */

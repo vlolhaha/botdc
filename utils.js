@@ -19,6 +19,13 @@ function getTodayString(date = vnNow()) {
     return date.toISOString().split('T')[0];
 }
 
+/** Khoá tuần VN (thứ Hai đầu tuần) dạng YYYY-MM-DD, dùng cho rate limit theo tuần. */
+function getWeekString(date = vnNow()) {
+    const day = (date.getUTCDay() + 6) % 7; // 0 = thứ Hai
+    const monday = Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate() - day);
+    return new Date(monday).toISOString().split('T')[0];
+}
+
 /** Thời điểm 00:00 hôm sau theo giờ VN (dùng để hết hạn lịch sử link). */
 function nextVnMidnightIso() {
     const nowVn = vnNow();
@@ -85,6 +92,7 @@ module.exports = {
     LINK_TOKEN_TTL_MS,
     vnNow,
     getTodayString,
+    getWeekString,
     nextVnMidnightIso,
     generateLinkToken,
     generateUniqueLinkToken,

@@ -28,8 +28,7 @@ const accountBans = require('./account-bans');
 const kingdev = require('./kingdev');
 const cloudShare = require('./cloud-share');
 const bypassApi = require('./bypass');
-const { chooseAnnouncementTarget } = require('./announcement-channel');
-const ads = require('./ads');
+const { chooseAnnouncementTarget, announcementChannelId } = require('./announcement-channel');
 const { generateUniqueLinkToken, nextVnMidnightIso, randomId, hashPassword, sha256, LINK_TOKEN_TTL_MS } = require('./utils');
 
 // Marketplace có thể được thêm bởi module khác: require an toàn, gọi phòng thủ.
@@ -546,8 +545,8 @@ app.get('/redeem', async (req, res) => {
     setStatus('Đang cộng xu…');
     try {
       var d = await post('/redeem/claim');
-      document.getElementById('redeem-reward').textContent = '+' + d.reward + ' xu' + (d.adsBonus ? ' (+10% ads)' : '');
-      setStatus('Nhận thành công! Số dư: ' + d.newBalance + ' xu · Tuần này: ' + d.weeklyCount + (d.adsBonus ? ' · +10% ads' : '') + '.', 'ok');
+      document.getElementById('redeem-reward').textContent = '+' + d.reward + ' xu';
+      setStatus('Nhận thành công! Số dư: ' + d.newBalance + ' xu · Tuần này: ' + d.weeklyCount + '.', 'ok');
       claimBtn.classList.add('hidden');
     } catch (e) { setStatus(e.message, 'error'); }
     finally { claimBtn.disabled = false; }
@@ -596,10 +595,8 @@ app.post('/redeem/claim', express.json(), async (req, res) => {
             return res.status(403).json({ ok: false, error: 'Link này đã được sử dụng hoặc đã hết hạn.' });
         }
 
-        // Tính thưởng TRƯỚC khi tiêu session: lỗi ở invites/ads không làm mất link.
+        // Tính thưởng TRƯỚC khi tiêu session: lỗi ở invites không làm mất link.
         const { reward, providerName, bonus } = await redeemProviderInfo(preSession);
-        // +10% ads (làm tròn lên) khi user chưa tắt ads.
-        const adsInfo = await ads.bonusForDiscord(preSession.user_id, reward);
 
         const sessionData = await db.getAndDeleteSession(sid);
         if (!sessionData) return res.status(403).json({ ok: false, error: 'Link này đã được sử dụng hoặc đã hết hạn.' });
@@ -607,7 +604,7 @@ app.post('/redeem/claim', express.json(), async (req, res) => {
         const { user_id, provider } = sessionData;
         let newBalance;
         try {
-            newBalance = await db.updateCoins(user_id, adsInfo.total);
+            newBalance = await db.updateCoins(user_id, reward);
         } catch (e) {
             // Cộng xu lỗi: tạo lại session để user thử lại thay vì mất thưởng.
             await db.createSession(sid, user_id, provider).catch(() => {});
@@ -615,7 +612,7 @@ app.post('/redeem/claim', express.json(), async (req, res) => {
         }
         try {
             await db.updateLinkHistoryBySid(sid, {
-                status: 'claimed', reward: adsInfo.total, claimed_at: new Date().toISOString(),
+                status: 'claimed', reward, claimed_at: new Date().toISOString(),
             });
         } catch (e) {
             console.error('[link-history] không cập nhật trạng thái đã nhận:', e.message);
@@ -633,14 +630,12 @@ app.post('/redeem/claim', express.json(), async (req, res) => {
 
         hook('bot:link:redeemed', {
             sid, userKey: user_id, provider, providerName,
-            reward: adsInfo.total, adsBonus: adsInfo.bonus, bonus, newBalance, weeklyCount, period,
+            reward, bonus, newBalance, weeklyCount, period,
         });
-        console.log(`[WEB] User ${user_id} vượt link ${provider}. +${adsInfo.total} xu (bonus ${bonus}, ads ${adsInfo.bonus}). Số dư: ${newBalance} | tuần này: ${weeklyCount}`);
+        console.log(`[WEB] User ${user_id} vượt link ${provider}. +${reward} xu (bonus ${bonus}). Số dư: ${newBalance} | tuần này: ${weeklyCount}`);
         return res.json({
             ok: true,
-            reward: adsInfo.total,
-            baseReward: reward,
-            adsBonus: adsInfo.bonus,
+            reward,
             bonus,
             newBalance,
             weeklyCount,
@@ -1168,33 +1163,29 @@ client.once('clientReady', async () => {
             return !!(perms && perms.has([PermissionsBitField.Flags.ViewChannel, PermissionsBitField.Flags.SendMessages]));
         };
 
-        // Ưu tiên ID trong env: fetch thẳng theo ID, KHÔNG phụ thuộc cache kênh
+        // Ưu tiên ID (env hoặc mặc định): fetch thẳng theo ID, KHÔNG phụ thuộc cache kênh
         // (cache có thể trống ngay sau khi bot vào guild hoặc kênh mới tạo).
-        const wantedId = String(process.env.ANNOUNCEMENT_CHANNEL_ID || '').trim();
-        if (wantedId) {
-            let channel = null;
-            let fetchError = null;
-            try {
-                channel = await client.channels.fetch(wantedId);
-            } catch (e) {
-                fetchError = e;
-            }
-            const problem = !channel
-                ? `Không tìm thấy kênh thông báo ${wantedId}: bot chưa vào server chứa kênh, ID sai hoặc kênh đã bị xoá${fetchError ? ` (${String(fetchError.message || fetchError).slice(0, 120)})` : ''}.`
-                : !isUsableTextChannel(channel)
-                    ? `Kênh thông báo ${wantedId} không phải kênh text.`
-                    : !canSend(channel)
-                        ? `Bot không có quyền Xem kênh/Gửi tin nhắn trong kênh ${wantedId} (kiểm tra quyền kênh hoặc bot đã vào server chưa).`
-                        : '';
-            if (!problem) {
-                const sent = await channel.send({ content: message, allowedMentions: { parse: [] } });
-                return { sent: 1, channelId: channel.id, channelName: channel.name, messageId: sent.id };
-            }
-            if (webhookUrl) return { ...(await sendWebhook()), warning: problem };
-            throw new Error(problem);
+        const wantedId = announcementChannelId(process.env.ANNOUNCEMENT_CHANNEL_ID);
+        let idProblem = '';
+        let directChannel = null;
+        let fetchError = null;
+        try {
+            directChannel = await client.channels.fetch(wantedId);
+        } catch (e) {
+            fetchError = e;
+        }
+        if (!directChannel) {
+            idProblem = `Không tìm thấy kênh thông báo ${wantedId}: bot chưa vào server chứa kênh, ID sai hoặc kênh đã bị xoá${fetchError ? ` (${String(fetchError.message || fetchError).slice(0, 120)})` : ''}.`;
+        } else if (!isUsableTextChannel(directChannel)) {
+            idProblem = `Kênh thông báo ${wantedId} không phải kênh text.`;
+        } else if (!canSend(directChannel)) {
+            idProblem = `Bot không có quyền Xem kênh/Gửi tin nhắn trong kênh ${wantedId} (kiểm tra quyền kênh hoặc bot đã vào server chưa).`;
+        } else {
+            const sent = await directChannel.send({ content: message, allowedMentions: { parse: [] } });
+            return { sent: 1, channelId: directChannel.id, channelName: directChannel.name, messageId: sent.id };
         }
 
-        // Không đặt ID: dò kênh tên "thông báo"/"announcement" như trước.
+        // ID lỗi/không gửi được: dò kênh tên "thông báo"/"announcement" rồi webhook.
         const channels = new Map();
         const collect = ch => {
             if (!isUsableTextChannel(ch)) return;
@@ -1217,8 +1208,8 @@ client.once('clientReady', async () => {
             const sent = await decision.channel.send({ content: message, allowedMentions: { parse: [] } });
             return { sent: 1, channelId: decision.channel.id, channelName: decision.channel.name, messageId: sent.id };
         }
-        if (decision.webhook) return await sendWebhook();
-        throw new Error(decision.error);
+        if (decision.webhook) return { ...(await sendWebhook()), warning: idProblem || undefined };
+        throw new Error(idProblem || decision.error);
     });
     // Mô tả lệnh đọc cùng cấu hình kinh tế/provider với web (Admin Hub → Kinh tế).
     await economy.load().catch(e => console.error('[economy] không load được khi đăng ký lệnh:', e.message));
@@ -1253,7 +1244,7 @@ client.once('clientReady', async () => {
         new SlashCommandBuilder().setName('buy').setDescription('Mua sản phẩm trong shop bằng xu')
             .addStringOption(o => o.setName('item_id').setDescription('ID sản phẩm (xem /shop)').setRequired(true))
             .addIntegerOption(o => o.setName('soluong').setDescription('Số lượng (1-10)').setRequired(false).setMinValue(1).setMaxValue(10))
-            .addStringOption(o => o.setName('loai').setDescription('Loại Gmail (subType) - chỉ dùng cho hàng API Meows').setRequired(false)),
+            .addStringOption(o => o.setName('loai').setDescription('Loại Gmail (subType) - chỉ dùng cho hàng API').setRequired(false)),
         new SlashCommandBuilder().setName('leaderboard').setDescription('Xem bảng xếp hạng xu, nạp tiền hoặc vượt link')
             .addStringOption(o => o.setName('loai').setDescription('Loại bảng xếp hạng').setRequired(true)
                 .addChoices(
@@ -1280,11 +1271,11 @@ client.once('clientReady', async () => {
         new SlashCommandBuilder().setName('code').setDescription('Nhập Gift Code để nhận xu')
             .addStringOption(o => o.setName('gift_code').setDescription('Mã quà tặng').setRequired(true)),
         new SlashCommandBuilder().setName('buycloud').setDescription('Mua máy Cloud (mọi provider 10 xu)')
-            .addStringOption(o => o.setName('provider').setDescription('Loại cloud (VM/VS: Hanami · UG: KingDev)').setRequired(true)
+            .addStringOption(o => o.setName('provider').setDescription('Loại cloud (VM/VS/UG)').setRequired(true)
                 .addChoices(
-                    { name: 'VMOS - Hanami', value: 'VM_HANAMI' },
-                    { name: 'VSPhone - Hanami', value: 'VS_HANAMI' },
-                    { name: 'UGPhone - KingDev', value: 'UG' }
+                    { name: 'VMOS', value: 'VM_HANAMI' },
+                    { name: 'VSPhone', value: 'VS_HANAMI' },
+                    { name: 'UGPhone', value: 'UG' }
                 ))
             .addStringOption(o => o.setName('server').setDescription('Khu vực (bắt buộc với UGPhone)').setRequired(false)
                 .addChoices(
@@ -1293,11 +1284,6 @@ client.once('clientReady', async () => {
                 ))
             .addBooleanOption(o => o.setName('lay_link_share').setDescription('Lấy link share 12h sau khi mua (chỉ VM/VS)').setRequired(false)),
         new SlashCommandBuilder().setName('asynctas').setDescription(`Mua nhanh UGPhone (${priceNow.UG} xu)`.slice(0, 100))
-            .addStringOption(o => o.setName('provider').setDescription('Chọn dịch vụ').setRequired(true)
-                .addChoices(
-                    { name: `UGPhone — ${priceNow.UG} xu`, value: 'UG' }
-                )),
-        new SlashCommandBuilder().setName('meows').setDescription(`(Lệnh cũ) Mua nhanh UGPhone (${priceNow.UG} xu)`.slice(0, 100))
             .addStringOption(o => o.setName('provider').setDescription('Chọn dịch vụ').setRequired(true)
                 .addChoices(
                     { name: `UGPhone — ${priceNow.UG} xu`, value: 'UG' }
@@ -1531,10 +1517,8 @@ async function handleBuycloudModal(interaction) {
         if (provider !== 'UG' && !inputData.includes('|')) {
             return await interaction.editReply({ content: '❌ Sai định dạng. Nhập theo dạng: `tài khoản|mật khẩu`' });
         }
-        // Mọi provider 10 xu (mặc định), kiểm tra số dư trước và chỉ trừ khi thành công.
+        // Mọi provider 10 xu (mặc định); trừ có điều kiện trước khi gọi provider.
         const cost = autobuy.cloudBuyCost(economy.snapshot().deviceCosts);
-        const balance = await db.getCoins(userId);
-        if (balance < cost) return await interaction.editReply({ content: `❌ Không đủ xu (cần ${cost}). Số dư: ${balance} xu.` });
 
         if (provider === 'UG') {
             // Trừ xu trước khi gọi KingDev (conditional debit), hoàn nếu lỗi.
@@ -1551,14 +1535,26 @@ async function handleBuycloudModal(interaction) {
                 throw error;
             }
             const newBalance = debit.balance;
-            const order = result.requestId ? `\nMã đơn KingDev: \`${result.requestId}\`` : '';
-            return await interaction.editReply({ content: `✅ **Mua UGPhone (KingDev) thành công!** Đã trừ ${cost} xu (còn ${newBalance} xu).\n${result.message}${order}` });
+            const order = result.requestId ? `\nMã đơn: \`${result.requestId}\`` : '';
+            return await interaction.editReply({ content: `✅ **Mua UGPhone thành công!** Đã trừ ${cost} xu (còn ${newBalance} xu).\n${result.message}${order}` });
         }
 
-        const result = await buyHanami(provider, server, inputData);
-        // Lỗi provider: chỉ báo message chung như các luồng mua.
-        if (!result.ok) return await interaction.editReply({ content: `❌ ${services.STOCK_ERROR_MESSAGE}` });
-        const newBalance = await db.updateCoins(userId, -cost);
+        // Trừ xu có điều kiện trước khi gọi Hanami; hoàn nếu provider lỗi.
+        const debit = await db.tryDebitCoins(userId, cost);
+        if (!debit.ok) return await interaction.editReply({ content: `❌ Không đủ xu (cần ${cost}). Số dư: ${debit.balance} xu.` });
+        let result;
+        try {
+            result = await buyHanami(provider, server, inputData);
+        } catch (error) {
+            await db.updateCoins(userId, cost).catch(() => {});
+            throw error;
+        }
+        // Lỗi provider: hoàn xu, chỉ báo message chung như các luồng mua.
+        if (!result.ok) {
+            await db.updateCoins(userId, cost).catch(() => {});
+            return await interaction.editReply({ content: `❌ ${services.STOCK_ERROR_MESSAGE}` });
+        }
+        const newBalance = debit.balance;
         let content = `✅ **Mua ${CLOUD_NAMES[provider] || provider} thành công!** Đã trừ ${cost} xu (còn ${newBalance} xu).\n${result.message}`;
         // Tuỳ chọn lấy link share: lỗi share chỉ cảnh báo, giao dịch mua vẫn thành công.
         if (cloudShare.parseShareFlag(shareRaw)) {
@@ -1581,7 +1577,7 @@ async function handleBuycloudModal(interaction) {
     }
 }
 
-// ===== /reg PANEL (VMOS / VSPhone VIP / UGPhone) =====
+// ===== /reg PANEL (VMOS / VSPhone / UGPhone) =====
 
 // Logo nút: đặt ID emoji (Developer Portal -> Emojis) hoặc <:ten:id> vào env; không có thì dùng emoji mặc định
 function regEmoji(envName, fallback) {
@@ -1604,14 +1600,13 @@ function buildRegPanel(ownerId) {
             'Chọn dịch vụ bên dưới để tạo tài khoản nhanh gọn.',
             '',
             '**Đăng ký tài khoản**',
-            `• VMOS Cloud (CTVM) — ${prices.VM} xu`,
-            `• VMOS Cloud (AutoBuy) — ${prices.VM} xu`,
+            `• VMOS Cloud — ${prices.VM} xu`,
             '• VMOS Free — 0 xu (1 link/ngày)',
             '',
             '**Mua nhanh ASYNCTAS**',
-            `• UGPhone (Meows) — ${prices.UG} xu`,
-            `• UGPhone 2 (Meows) — ${prices.UG2} xu`,
-            `• VSPhone (AutoBuy) — ${prices.VSA || 150} xu`,
+            `• UGPhone — ${prices.UG} xu`,
+            `• UGPhone 2 — ${prices.UG2} xu`,
+            `• VSPhone — ${prices.VSA || 150} xu`,
             '',
             '💰 Chỉ trừ xu khi tạo thành công.',
             '',
@@ -1629,13 +1624,13 @@ function buildRegPanel(ownerId) {
 
     const vsEmbed = new EmbedBuilder()
         .setTitle('VSPhone — Mua nhanh')
-        .setDescription(`Account lấy từ pool AutoBuy · **VSPhone ${prices.VSA || 150} xu** · **VSPhone VIP 6h ${prices.VSVIP} xu / 8-11h ${prices.VS11H} xu**`)
+        .setDescription(`**VSPhone ${prices.VSA || 150} xu**`)
         .setColor(0x39F58A);
     if (logos.VS) vsEmbed.setThumbnail(logos.VS);
 
     const paidRow = new ActionRowBuilder().addComponents(
-        regButton(`reg:vmos:${ownerId}`, `VMOS CTVM · ${prices.VM} xu`, ButtonStyle.Success, 'REG_EMOJI_VMOS', '🌐', false),
-        regButton(`reg:vmos-auto:${ownerId}`, `VMOS AutoBuy · ${prices.VM} xu`, ButtonStyle.Success, 'REG_EMOJI_VMOS', '🌐', false),
+        regButton(`reg:vmos:${ownerId}`, `VMOS · ${prices.VM} xu`, ButtonStyle.Success, 'REG_EMOJI_VMOS', '🌐', false),
+        regButton(`reg:vmos-auto:${ownerId}`, `VMOS · ${prices.VM} xu`, ButtonStyle.Success, 'REG_EMOJI_VMOS', '🌐', false),
         regButton(`reg:meows-ug:${ownerId}`, `UGPhone · ${prices.UG} xu`, ButtonStyle.Primary, 'REG_EMOJI_UGPHONE', '🟢', false),
         regButton(`reg:meows-ug2:${ownerId}`, `UGPhone 2 · ${prices.UG2} xu`, ButtonStyle.Primary, 'REG_EMOJI_UGPHONE', '🟢', false),
         regButton(`reg:vsphone:${ownerId}`, `VSPhone · ${prices.VSA || 150} xu`, ButtonStyle.Primary, 'REG_EMOJI_VSVIP', '💎', false)
@@ -1711,13 +1706,24 @@ async function claimVmosFreeForUser(interaction, userId) {
 async function regAutobuyAccount(interaction, userId, provider) {
     const meta = autobuy.PROVIDER_META[provider];
     const cost = autobuy.providerCost(provider, economy.snapshot().deviceCosts);
-    const balance = await db.getCoins(userId);
-    if (balance < cost) return interaction.editReply({ content: `❌ Không đủ xu (cần ${cost}). Số dư: ${balance} xu.` });
 
-    const result = await autobuy.takeAccount(provider);
-    if (!result.ok) return interaction.editReply({ content: `❌ AutoBuy: ${result.message}` });
+    // Trừ xu có điều kiện trước khi gọi provider; hoàn nếu provider lỗi.
+    const debit = await db.tryDebitCoins(userId, cost);
+    if (!debit.ok) return interaction.editReply({ content: `❌ Không đủ xu (cần ${cost}). Số dư: ${debit.balance} xu.` });
 
-    const newBalance = await db.updateCoins(userId, -cost);
+    let result;
+    try {
+        result = await autobuy.takeAccount(provider);
+    } catch (e) {
+        await db.updateCoins(userId, cost).catch(() => {});
+        throw e;
+    }
+    if (!result.ok) {
+        await db.updateCoins(userId, cost).catch(() => {});
+        return interaction.editReply({ content: `❌ ${result.message}` });
+    }
+
+    const newBalance = debit.balance;
     const lines = [`📧 \`${result.account}\``];
     if (provider === 'umo') {
         if (result.userId) lines.push(`🆔 \`${result.userId}\``);
@@ -1735,12 +1741,19 @@ async function regAutobuyAccount(interaction, userId, provider) {
 
 async function regVmos(interaction, userId) {
     const cost = economy.snapshot().deviceCosts.VM;
-    const currentCoins = await db.getCoins(userId);
-    if (currentCoins < cost) {
-        return interaction.editReply({ content: `❌ Bạn không đủ xu (Cần ${cost} xu). Số dư: **${currentCoins} xu**.` });
+    // Trừ xu có điều kiện trước khi gọi provider; hoàn nếu provider lỗi.
+    const debit = await db.tryDebitCoins(userId, cost);
+    if (!debit.ok) {
+        return interaction.editReply({ content: `❌ Bạn không đủ xu (Cần ${cost} xu). Số dư: **${debit.balance} xu**.` });
     }
-    const result = await services.withStockMessage(() => regVmosAccount());
-    const newBalance = await db.updateCoins(userId, -cost);
+    let result;
+    try {
+        result = await services.withStockMessage(() => regVmosAccount());
+    } catch (e) {
+        await db.updateCoins(userId, cost).catch(() => {});
+        throw e;
+    }
+    const newBalance = debit.balance;
     return sendAccountWithCopy(interaction, {
         header: `Tạo VMOS thành công! (Đã trừ ${cost} xu)`,
         copyText: result.copyText,
@@ -1757,13 +1770,20 @@ async function buyMeowsForUser(interaction, userId, provider) {
     const cost = economy.snapshot().deviceCosts[provider];
     if (!cost) return interaction.editReply({ content: '❌ Dịch vụ không hợp lệ.' });
 
-    const balance = await db.getCoins(userId);
-    if (balance < cost) {
-        return interaction.editReply({ content: `❌ Bạn không đủ xu (cần ${cost} xu). Số dư: **${balance} xu**.` });
+    // Trừ xu có điều kiện trước khi gọi provider; hoàn nếu provider lỗi.
+    const debit = await db.tryDebitCoins(userId, cost);
+    if (!debit.ok) {
+        return interaction.editReply({ content: `❌ Bạn không đủ xu (cần ${cost} xu). Số dư: **${debit.balance} xu**.` });
     }
 
-    const result = await services.withStockMessage(() => services.buyMeows(provider, { waitMs: provider === 'UMO' ? 180000 : 0 }));
-    const newBalance = await db.updateCoins(userId, -cost);
+    let result;
+    try {
+        result = await services.withStockMessage(() => services.buyMeows(provider, { waitMs: provider === 'UMO' ? 180000 : 0 }));
+    } catch (e) {
+        await db.updateCoins(userId, cost).catch(() => {});
+        throw e;
+    }
+    const newBalance = debit.balance;
     hook('bot:device:meows', {
         userId, provider, cost, newBalance, source: result.source || null,
     });
@@ -1844,8 +1864,6 @@ async function handleRegButton(interaction) {
         else if (service === 'vmos-auto') await regAutobuyAccount(interaction, userId, 'vm');
         else if (service === 'meows-ug') await buyMeowsForUser(interaction, userId, 'UG');
         else if (service === 'meows-ug2') await buyMeowsForUser(interaction, userId, 'UG2');
-        else if (service === 'meows-vsvip') await buyMeowsForUser(interaction, userId, 'VSVIP');
-        else if (service === 'meows-vs11h') await buyMeowsForUser(interaction, userId, 'VS11H');
         else if (service === 'vsphone') await regAutobuyAccount(interaction, userId, 'vs');
         else await interaction.editReply({ content: '🚧 Dịch vụ này sắp có.' });
         const prices = economy.snapshot().deviceCosts;
@@ -1853,10 +1871,8 @@ async function handleRegButton(interaction) {
             : service === 'vmos-auto' ? autobuy.providerCost('vm', prices)
                 : service === 'meows-ug' ? prices.UG
                     : service === 'meows-ug2' ? prices.UG2
-                        : service === 'meows-vsvip' ? prices.VSVIP
-                        : service === 'meows-vs11h' ? prices.VS11H
-                            : service === 'vsphone' ? autobuy.providerCost('vs', prices)
-                                : prices.VM;
+                        : service === 'vsphone' ? autobuy.providerCost('vs', prices)
+                            : prices.VM;
         hook('bot:device:reg', { service, userId, cost: regCost });
     } catch (error) {
         console.error(`[reg:${service}] lỗi:`, error, error.cause);
@@ -2869,7 +2885,7 @@ async function handleInteractionInner(interaction) {
                 try {
                     info = await meowsShop.getProductInfo(true);
                 } catch (e) {
-                    return interaction.editReply({ content: `❌ Không đọc được tồn kho API Meows: ${e.message}`.slice(0, 1900) });
+                    return interaction.editReply({ content: `❌ Không đọc được tồn kho sản phẩm: ${e.message}`.slice(0, 1900) });
                 }
                 let choice;
                 try {
@@ -3183,7 +3199,7 @@ async function handleInteractionInner(interaction) {
         return interaction.editReply({ content: lines.filter(Boolean).join('\n').slice(0, 1900) });
     }
 
-    // LỆNH /asynctas (alias cũ: /meows) — mua UGPhone / VSPhone VIP.
+    // LỆNH /asynctas (giữ handler alias cũ /meows) — mua UGPhone / UmoCloud.
     if (interaction.commandName === 'asynctas' || interaction.commandName === 'meows') {
         const provider = String(interaction.options.getString('provider') || '').toUpperCase();
         const cost = economy.snapshot().deviceCosts[provider];
@@ -3251,19 +3267,17 @@ async function handleInteractionInner(interaction) {
                 return await interaction.editReply({ content: '⏰ Hôm nay bạn đã nhận quà rồi. Quay lại vào ngày mai (sau 0h giờ VN) nhé!' });
             }
             const baseReward = crypto.randomInt(10, 101); // 10-100 xu
-            // +10% khi chưa tắt ads (cùng trạng thái với web user đã liên kết).
-            const adsInfo = await ads.bonusForDiscord(userId, baseReward);
             await db.increaseDailyLimit(userId, 'daily', today); // đánh dấu đã nhận trước để chống nhận 2 lần
             let newBalance;
             try {
-                newBalance = await db.updateCoins(userId, adsInfo.total);
+                newBalance = await db.updateCoins(userId, baseReward);
             } catch (e) {
                 // Cộng thưởng lỗi: trả lại lượt daily để user nhận lại được.
                 await db.decreaseDailyLimit(userId, 'daily', today).catch(() => {});
                 throw e;
             }
-            hook('bot:daily:claim', { userId, reward: adsInfo.total, adsBonus: adsInfo.bonus, newBalance, date: today });
-            await interaction.editReply({ content: `🎁 Quà hàng ngày: bạn nhận được **${adsInfo.total} xu**${adsInfo.bonus ? ` (+${adsInfo.bonus} xu · +10% ads)` : ''}!\n💰 Số dư: **${newBalance} xu**` });
+            hook('bot:daily:claim', { userId, reward: baseReward, newBalance, date: today });
+            await interaction.editReply({ content: `🎁 Quà hàng ngày: bạn nhận được **${baseReward} xu**!\n💰 Số dư: **${newBalance} xu**` });
         } catch (error) {
             console.error('[daily] lỗi:', error);
             await interaction.editReply({ content: '❌ Lỗi khi nhận quà hàng ngày.' });

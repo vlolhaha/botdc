@@ -73,13 +73,13 @@ async function withStockMessage(fn) {
 }
 
 // Giá mặc định mới (admin chỉnh trong Admin Hub → Kinh tế).
-const DEVICE_COSTS = { VM: 60, VSVIP: 150, VS11H: 400, UMO: 150, UG: 490 };
+const DEVICE_COSTS = { VM: 60, UMO: 150, UG: 490 };
 
 // Dịch vụ mua nhanh qua Meows — cookie được admin lưu trong bảng kv.
-// VSVIP = VSPhone Trial 8h, VS11H = VSPhone Trial 11h, UMO = UmoCloud Trial.
+// UMO = UmoCloud Trial.
 const MEOWS_COOKIE_KEY = 'meows_cookie';
-const MEOWS_COSTS = { UG: 490, UG2: 300, VSVIP: 150, VS11H: 400, UMO: 150 };
-const MEOWS_NAMES = { UG: 'UGPhone', UG2: 'UGPhone 2', VSVIP: 'VSPhone 6h', VS11H: 'VSPhone 8-11h', UMO: 'UmoCloud' };
+const MEOWS_COSTS = { UG: 490, UG2: 300, UMO: 150 };
+const MEOWS_NAMES = { UG: 'UGPhone', UG2: 'UGPhone 2', UMO: 'UmoCloud' };
 const MEOWS_BUY_CONFIG = {
     UG: {
         url: 'https://meows.vn/api/ugphone/redeem/buy',
@@ -91,16 +91,6 @@ const MEOWS_BUY_CONFIG = {
         url: 'https://meows.vn/api/ugphone/redeem/buy',
         referer: 'https://meows.vn/client/ugphone-trial',
         body: { provider: 'ugphone_2' },
-    },
-    VSVIP: {
-        url: 'https://meows.vn/api/vsphone/fast-buy',
-        referer: 'https://meows.vn/client/cloud-manager',
-        body: { sourceId: 'vsphone_fast' },
-    },
-    VS11H: {
-        url: 'https://meows.vn/api/vsphone/11h-buy',
-        referer: 'https://meows.vn/client/cloud-manager',
-        body: { sourceId: 'vsphone_11h' },
     },
     UMO: {
         url: 'https://meows.vn/api/umocloud/buy',
@@ -136,7 +126,7 @@ const HANAMI_WEB_STATUS_SOURCE = 'hanami-web';
 const HANAMI_WEB_COOKIE_KEY = 'hanami_web_cookie';
 
 // VSPhone: API chính chủ bên dưới chỉ đọc tồn PAID nên KHÔNG dùng cho Cloud Status nữa.
-// Status VSPhone lấy Meows như cũ; tài khoản VSPhone chỉ còn bán qua Meows (VSPhone VIP).
+// Status VSPhone lấy Meows như cũ; tài khoản VSPhone bán qua kho tài khoản (AutoBuy).
 const VSPHONE_API_BASE = 'https://api.vsphone.com';
 const VSPHONE_CLOUD_GOODS_PATH = '/vsphone/api/padApi/getCloudGoodList';
 const VSPHONE_CLOUD_ANDROID_VERSION = '13';
@@ -215,7 +205,7 @@ async function buyHanamiOnce(cloudId, server, inputData) {
     } catch (e) {
         console.error(`[buycloud] Hanami trả về không phải JSON (HTTP ${result.status}):`, raw.slice(0, 300));
         const snippet = raw.replace(/<(script|style)[\s\S]*?<\/\1>/gi, ' ').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 200);
-        const message = `Hanami trả về HTML thay vì JSON (HTTP ${result.status}): ${snippet.replace(/`/g, "'")}`;
+        const message = `Dịch vụ máy cloud trả về HTML thay vì JSON (HTTP ${result.status}): ${snippet.replace(/`/g, "'")}`;
         return { ok: false, message, raw, data: null, source: result.source, outOfStock: false, retryable: true, attempts: 1 };
     }
     const outOfStock = isHanamiOutOfStock(data, raw);
@@ -320,7 +310,7 @@ async function claimVmosTrial(inputData, {
     };
     if (!email) return { ...base, message: 'Thiếu tài khoản VMOS. Nhập dạng: email|mật khẩu' };
     const key = apiKey == null ? await getCtvmApiKey() : String(apiKey).trim();
-    if (!key) return { ...base, message: 'Bot chưa cấu hình API key CTVM (Admin → Cookie hoặc env CTVM_API_KEY).' };
+    if (!key) return { ...base, message: 'Bot chưa cấu hình API key VMOS (Admin → Cookie).' };
 
     let response;
     let raw;
@@ -354,7 +344,7 @@ async function claimVmosTrial(inputData, {
     }
 
     if (response.status === 401) {
-        return { ...base, data, raw, message: 'API key CTVM không hợp lệ (HTTP 401 invalid api key).' };
+        return { ...base, data, raw, message: 'API key VMOS không hợp lệ (HTTP 401).' };
     }
 
     const account = String(data.email || email);
@@ -399,7 +389,7 @@ async function getCtvmHealth({
     }
 }
 
-// ==================== MEOWS (UGPhone / VSPhone VIP) ====================
+// ==================== MEOWS (UGPhone / UmoCloud) ====================
 
 /** Chấp nhận token thường, `.COOKIESECURITY=...` hoặc cả header Cookie đầy đủ. */
 function normalizeMeowsCookie(value) {
@@ -580,7 +570,7 @@ function parseUgPurchase(data, raw) {
     const ug = payload ? ugPhoneInfo(payload) : null;
     if (!payload || !ug || !ug.id || !ug.token) {
         const detail = String(raw || '').replace(/\s+/g, ' ').slice(0, 300);
-        throw new Error(`Meows báo mua thành công nhưng không trả Local Storage UGPhone hợp lệ. Response: ${detail}`);
+        throw new Error(`Dịch vụ báo mua thành công nhưng không trả Local Storage UGPhone hợp lệ. Response: ${detail}`);
     }
     return { payload, ug };
 }
@@ -913,35 +903,6 @@ async function buyMeows(provider, { waitMs = 0, request = requestWithFallback } 
         const detail = raw ? ` (body: ${raw.replace(/\s+/g, ' ').slice(0, 200)})` : '';
         const chain = result.failures && result.failures.length ? ` · đã thử: ${result.failures.join('; ')}` : '';
         throw new Error(`${error}${detail} [nguồn: ${result.source}]${chain}`);
-    }
-
-    // VSPhone Fast (6h) và VSPhone 8-11h trả full response có token/userid — parse riêng
-    // để không mất 2 field này.
-    if (key === 'VSVIP' || key === 'VS11H') {
-        const vsp = parseVsphoneFastResponse(data || raw);
-        if (vsp) {
-            const fields = [
-                field('email', vsp.email),
-                field('password', vsp.password),
-                field('token', vsp.token),
-                field('userid', vsp.userId),
-            ];
-            if (vsp.orderId) fields.unshift(field('orderId', vsp.orderId));
-            return {
-                ok: true,
-                kind: key === 'VS11H' ? 'vsphone-11h' : 'vsphone-vip',
-                account: vsp.email,
-                password: vsp.password,
-                token: vsp.token,
-                userId: vsp.userId,
-                orderId: vsp.orderId,
-                copyText: accountCopyText(vsp),
-                fields,
-                details: data || raw,
-                message: (data && (data.message || data.msg)) || 'Mua thành công',
-                source: result.source,
-            };
-        }
     }
 
     // UmoCloud tạo nhiệm vụ chạy nền, chưa trả tài khoản ngay.
@@ -2101,7 +2062,7 @@ function vsphoneConfigSoldOut(config) {
 
 /**
  * Gọi API chính chủ VSPhone Cloud để đọc tồn kho máy.
- * Không đụng Hanami; tài khoản VSPhone chỉ còn bán qua Meows (VSPhone VIP).
+ * Không đụng Hanami; tài khoản VSPhone bán qua kho tài khoản (AutoBuy).
  */
 async function fetchVsphoneCloudStock({
     fetcher = (url, options) => fetch(url, options),

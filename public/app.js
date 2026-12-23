@@ -41,8 +41,6 @@ const DEVICE_LOGOS = {
   ugphone: 'https://img.utdstc.com/icon/48f/fcd/48ffcdcfb167f38e517727e184da795d34418c94094af934298aacc64fceddb6:600',
   // Icon chính thức của https://www.beibeicloud.net/ (favicon trong head).
   bb: 'https://www.beibeicloud.net/assets/bbcloud.ico',
-  // Logo chính thức của https://kingdev.shop/ (favicon trong head).
-  kingdev: 'https://kingdev.shop/assets/storage/images/favicon.ico',
 };
 
 // Logo nhà cung cấp link (API cũng trả p.logo, dùng fallback nếu thiếu).

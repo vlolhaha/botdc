@@ -9,16 +9,13 @@ process.env.LOCAL_DB_FILE = TMP_DB;
 
 const db = require('../database');
 const web = require('../web');
-const kingdev = require('../kingdev');
 const services = require('../services');
 
-const originalBuyCloud = kingdev.buyCloud;
 const originalBuyHanami = services.buyHanami;
 const user = { id: 'debit-user', username: 'DebitUser' };
 const key = `web_${user.id}`;
 
 after(() => {
-    kingdev.buyCloud = originalBuyCloud;
     services.buyHanami = originalBuyHanami;
     try { fs.rmSync(TMP_DB, { force: true }); } catch (e) { /* ignore */ }
 });
@@ -28,31 +25,37 @@ async function setCoins(n) {
     await db.updateCoins(key, n - current);
 }
 
-function buy() {
+function buy(provider = 'UG', backend = 'hanami', inputData = '{"UGPHONE-Token":"t"}') {
     return web.invokeApi('post', '/api/device/buycloud', {
         webUser: user,
-        body: { provider: 'UG', backend: 'kingdev', server: 'SG', inputData: '{"UGPHONE-Token":"t"}' },
+        body: { provider, backend, server: 'SG', inputData },
     });
 }
 
-test('KingDev lỗi: hoàn xu, không mất tiền mà không có máy', async () => {
+test('Hanami lỗi ok:false: hoàn xu, không mất tiền mà không có máy', async () => {
     await setCoins(100);
-    kingdev.buyCloud = async () => {
-        throw new kingdev.KingDevError('Số dư KingDev không đủ', { kind: 'balance', upstream: 'Số dư không đủ' });
-    };
+    services.buyHanami = async () => ({ ok: false, message: 'Hết máy', outOfStock: true });
     await assert.rejects(
         () => buy(),
-        (error) => error.status === 400 && /provider hết tiền/.test(error.message),
+        error => error.status === 400,
     );
     assert.equal(await db.getCoins(key), 100);
 });
 
-test('KingDev thành công: chỉ trừ xu 1 lần', async () => {
+test('Hanami throw/timeout: hoàn xu đúng 1 lần', async () => {
     await setCoins(100);
-    kingdev.buyCloud = async () => ({ ok: true, message: 'Đã tạo máy', requestId: 'CR1', confirmed: true, server: 'SG', mode: 'device' });
+    services.buyHanami = async () => { throw new Error('timeout'); };
+    await assert.rejects(() => buy(), /timeout/);
+    assert.equal(await db.getCoins(key), 100);
+});
+
+test('Hanami thành công: chỉ trừ xu 1 lần', async () => {
+    await setCoins(100);
+    services.buyHanami = async () => ({ ok: true, message: 'Đã tạo máy' });
     const data = await buy();
     assert.equal(data.ok, true);
-    assert.equal(data.requestId, 'CR1');
+    assert.equal(data.provider, 'UGPhone');
+    assert.equal(data.backend, 'hanami');
     assert.equal(await db.getCoins(key), 90);
 });
 
@@ -64,10 +67,7 @@ test('Hanami: trừ xu TRƯỚC khi gọi provider, hoàn đủ nếu lỗi', as
         return { ok: false, message: 'Hết máy' };
     };
     await assert.rejects(
-        () => web.invokeApi('post', '/api/device/buycloud', {
-            webUser: user,
-            body: { provider: 'VM', backend: 'hanami', inputData: 'a@b.c|pass' },
-        }),
+        () => buy('VM', 'hanami', 'a@b.c|pass'),
         error => error.status === 400,
     );
     // Lúc provider chạy, ví đã bị trừ (request khác không tiêu được khoản này nữa).
@@ -83,10 +83,7 @@ test('Hanami thành công: không trừ đè lên số dư đã bị tiêu trong
         await db.updateCoins(key, -now);
         return { ok: true, message: 'Đã tạo máy' };
     };
-    const data = await web.invokeApi('post', '/api/device/buycloud', {
-        webUser: user,
-        body: { provider: 'VM', backend: 'hanami', inputData: 'a@b.c|pass' },
-    });
+    const data = await buy('VM', 'hanami', 'a@b.c|pass');
     assert.equal(data.ok, true);
     // Code cũ trừ thêm 10 sau khi provider xong -> âm ví (-10).
     assert.equal(await db.getCoins(key), 0);

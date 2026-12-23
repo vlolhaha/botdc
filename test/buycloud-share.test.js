@@ -69,19 +69,13 @@ test('Share lỗi 502: máy vẫn mua thành công, giữ status + warning, vẫ
     assert.equal(await db.getCoins(key), 90);
 });
 
-test('Provider UG: bỏ qua share (chỉ VM/VS)', async () => {
-    // UGPhone dùng KingDev; mock để không gọi mạng thật.
-    const kingdev = require('../kingdev');
-    const original = kingdev.buyCloud;
-    kingdev.buyCloud = async () => ({ ok: true, message: 'ok', requestId: 'R1', confirmed: true });
-    try {
-        const data = await buy({ provider: 'UG', backend: 'kingdev', server: 'SG', inputData: '{"UGPHONE-Token":"t"}', share: true });
-        assert.equal(data.ok, true);
-        assert.equal(data.share, null);
-        assert.equal(shareCalls.length, 0);
-    } finally {
-        kingdev.buyCloud = original;
-    }
+test('Provider UG: mua qua Hanami, bỏ qua share (chỉ VM/VS)', async () => {
+    const data = await buy({ provider: 'UG', backend: 'hanami', server: 'SG', inputData: '{"UGPHONE-Token":"t"}', share: true });
+    assert.equal(data.ok, true);
+    assert.equal(data.provider, 'UGPhone');
+    assert.equal(data.backend, 'hanami');
+    assert.equal(data.share.skipped, true);
+    assert.equal(shareCalls.length, 0);
 });
 
 test('/api/device/share: retry không trừ xu, trả link', async () => {

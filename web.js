@@ -39,7 +39,6 @@ const passwordReset = require('./password-reset');
 const discordOAuth = require('./discord-oauth');
 const giftcodeLimits = require('./giftcode-limits');
 const accountBans = require('./account-bans');
-const kingdev = require('./kingdev');
 const bypass = require('./bypass');
 const tempmail = require('./tempmail');
 const hostIp = require('./host-ip');
@@ -2864,45 +2863,6 @@ router.post('/api/device/buycloud', requireAuth, ah(async (req, res) => {
     if (busyUsers.has(key)) return res.status(409).json({ error: 'Bạn đang có thao tác khác, thử lại sau.' });
     busyUsers.add(key);
     try {
-        // UGPhone: KingDev /api/v2/buy-cloud.php (JSON). Lỗi provider (hết tiền,
-        // sai key, IP không whitelist) phải hiện rõ, không nuốt thành lỗi chung.
-        if (provider === 'UG') {
-            // Trừ xu có điều kiện TRƯỚC khi gọi provider (chống 2 request đồng
-            // thời cùng qua bước đọc số dư); hoàn lại nếu KingDev lỗi.
-            const debit = await db.tryDebitCoins(key, cost);
-            if (!debit.ok) return res.status(400).json({ error: `Không đủ xu (cần ${cost}). Số dư: ${debit.balance}.` });
-            let result;
-            try {
-                result = await kingdev.buyCloud({ mode: 'device', server, localstorage: inputData });
-            } catch (error) {
-                await db.updateCoins(key, cost).catch(() => {});
-                if (error instanceof kingdev.KingDevError) {
-                    return res.status(400).json({ error: kingdev.userMessage(error) });
-                }
-                throw error;
-            }
-            const newBalance = debit.balance;
-            await recordDevicePurchase(req.webUser, {
-                itemId: 'cloud-ug',
-                itemName: 'UGPhone cloud claim',
-                price: cost,
-                accounts: result.message,
-            });
-            return res.json({
-                ok: true,
-                message: result.message,
-                provider: 'UGPhone',
-                backend: 'kingdev',
-                server,
-                cost,
-                newBalance,
-                requestId: result.requestId,
-                confirmed: result.confirmed,
-                // UGPhone không có link share AutoBuy: giữ shape nhất quán.
-                share: null,
-            });
-        }
-
         const cloudId = services.hanamiCloudId(provider);
         if (!cloudId) return res.status(400).json({ error: 'Dịch vụ này chưa hỗ trợ provider đã chọn.' });
         // Trừ xu có điều kiện TRƯỚC khi gọi provider; hoàn nếu provider lỗi.
@@ -2922,7 +2882,7 @@ router.post('/api/device/buycloud', requireAuth, ah(async (req, res) => {
         }
 
         const newBalance = debit.balance;
-        const name = provider === 'VM' ? 'VMOS' : 'VSPhone';
+        const name = services.CLOUD_NAMES[provider] || provider;
         await recordDevicePurchase(req.webUser, {
             itemId: `cloud-${provider.toLowerCase()}`,
             itemName: `${name} cloud claim`,

@@ -28,13 +28,13 @@ const STOCK_ERROR_MESSAGE = 'Kho đang hết hàng, vui lòng đợi và thử l
 
 /**
  * Backend hợp lệ cho Buy Device theo provider.
- * Chủ dự án chốt: Buy Device UGPhone dùng KingDev (buy-cloud.php);
- * VMOS/VSPhone vẫn dùng Hanami. CTVM/AutoBuy chỉ dùng cho mua tài khoản.
+ * Chủ dự án chốt: Buy Device VMOS/VSPhone/UGPhone đều dùng Hanami.
+ * CTVM/AutoBuy/KingDev chỉ dùng cho mua tài khoản hoặc code cũ.
  */
 const BUY_CLOUD_BACKENDS = Object.freeze({
     VM: Object.freeze(['hanami']),
     VS: Object.freeze(['hanami']),
-    UG: Object.freeze(['kingdev']),
+    UG: Object.freeze(['hanami']),
 });
 
 /** Chuẩn hoá provider/backend Buy Device; null nếu provider không hỗ trợ. */
@@ -46,10 +46,10 @@ function parseBuyCloudChoice(provider, backend) {
     return { provider: p, backend: allowed.includes(b) ? b : '', allowed };
 }
 
-/** Hanami dùng cho VMOS/VSPhone. UGPhone chuyển sang KingDev. */
+/** Hanami dùng cho cả VMOS/VSPhone/UGPhone; trả cloud_id gửi lên Hanami. */
 function hanamiCloudId(provider) {
     const p = String(provider || '').toUpperCase();
-    return p === 'VM' || p === 'VS' ? p : null;
+    return ['VM', 'VS', 'UG'].includes(p) ? p : null;
 }
 
 /** Server hợp lệ của Hanami cho UGPhone; null nếu provider không cần server. */
@@ -104,8 +104,6 @@ const DEVICE_LOGOS = {
   VM: 'https://encrypted-tbn0.gstatic.com/images?q=tbn:ANd9GcSnEz_zC4ZHJBI8GYKBKoLB4OArt8V9lVet6fX5Ndv83w&s=10',
   // Icon chính thức của https://www.beibeicloud.net/ (favicon trong head).
   BB: 'https://www.beibeicloud.net/assets/bbcloud.ico',
-  // Logo chính thức của https://kingdev.shop/ (favicon trong head).
-  KINGDEV: 'https://kingdev.shop/assets/storage/images/favicon.ico',
 };
 const MEOWS_UA = 'Mozilla/5.0 (Linux; Android 10; S28 Ultra Build/QP1A.190711.020) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/157.0.8103.52 Mobile Safari/537.36';
 

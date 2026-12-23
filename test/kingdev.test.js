@@ -138,14 +138,16 @@ test('fallback stream: không bịa endpoint, chỉ trả hướng dẫn kèm m�
     assert.match(guidance.message, /chưa có API/);
 });
 
-test('mua TÀI KHOẢN UG vẫn qua Meows; Buy Device UG mới dùng KingDev', () => {
+test('mua TÀI KHOẢN UG vẫn qua Meows; Buy Device UG dùng Hanami, không còn KingDev', () => {
     // Mua account: giữ nguyên luồng Meows.
     assert.equal(typeof services.buyMeowsUgTrial, 'function');
     assert.equal(services.MEOWS_COSTS.UG, 490);
-    // Buy Device: UG chuyển sang KingDev.
-    assert.deepEqual([...services.BUY_CLOUD_BACKENDS.UG], ['kingdev']);
-    assert.equal(services.parseBuyCloudChoice('UG', 'kingdev').backend, 'kingdev');
-    assert.equal(services.hanamiCloudId('UG'), null);
+    // Buy Device: UG chuyển sang Hanami (cloud_id "UG").
+    assert.deepEqual([...services.BUY_CLOUD_BACKENDS.UG], ['hanami']);
+    assert.equal(services.parseBuyCloudChoice('UG', 'kingdev').backend, '');
+    assert.equal(services.hanamiCloudId('UG'), 'UG');
+    // Module KingDev vẫn giữ cho code cũ nhưng không còn UI Buy Device.
+    assert.equal(typeof kingdev.buyCloud, 'function');
 });
 
 test('redact: API key không lọt vào lỗi mạng', async () => {

@@ -16,16 +16,16 @@ after(() => {
     try { fs.rmSync(TMP_DB, { force: true }); } catch (e) { /* ignore */ }
 });
 
-test('Buy Device: UG dùng KingDev, VM/VS vẫn Hanami; UMO/BB không còn', () => {
+test('Buy Device: VM/VS/UG đều dùng Hanami; UMO/BB không còn', () => {
     assert.deepEqual([...services.BUY_CLOUD_BACKENDS.VM], ['hanami']);
     assert.deepEqual([...services.BUY_CLOUD_BACKENDS.VS], ['hanami']);
-    assert.deepEqual([...services.BUY_CLOUD_BACKENDS.UG], ['kingdev']);
+    assert.deepEqual([...services.BUY_CLOUD_BACKENDS.UG], ['hanami']);
     assert.equal(services.BUY_CLOUD_BACKENDS.UMO, undefined);
     assert.equal(services.BUY_CLOUD_BACKENDS.BB, undefined);
 
-    assert.equal(services.parseBuyCloudChoice('UG', 'kingdev').provider, 'UG');
-    assert.equal(services.parseBuyCloudChoice('UG', 'kingdev').backend, 'kingdev');
-    assert.equal(services.parseBuyCloudChoice('UG', 'hanami').backend, '');
+    assert.equal(services.parseBuyCloudChoice('UG', 'hanami').provider, 'UG');
+    assert.equal(services.parseBuyCloudChoice('UG', 'hanami').backend, 'hanami');
+    assert.equal(services.parseBuyCloudChoice('UG', 'kingdev').backend, '');
     assert.equal(services.parseBuyCloudChoice('UMO', 'autobuy'), null);
     assert.equal(services.parseBuyCloudChoice('BB', 'autobuy'), null);
     assert.equal(services.parseBuyCloudChoice('', ''), null);
@@ -44,8 +44,8 @@ test('Buy Device: UG dùng KingDev, VM/VS vẫn Hanami; UMO/BB không còn', () 
 
     assert.equal(services.hanamiCloudId('VM'), 'VM');
     assert.equal(services.hanamiCloudId('VS'), 'VS');
-    // UG không còn dùng Hanami ở Buy Device (chuyển sang KingDev).
-    assert.equal(services.hanamiCloudId('UG'), null);
+    // UG cũng dùng Hanami ở Buy Device (cloud_id "UG").
+    assert.equal(services.hanamiCloudId('UG'), 'UG');
     assert.equal(services.hanamiCloudId('UMO'), null);
     assert.equal(services.hanamiCloudId('BB'), null);
 

@@ -6,6 +6,7 @@
  * - vsphone  -> VSPhone (6h / 8-11h / account)
  * - ugphone  -> UGPhone (UG / UGPhone 2)
  * - umocloud -> UmoCloud
+ * - cirroplay -> CirroPlay (chưa có nguồn Cloud Status -> chấm trung tính)
  *
  * Chỉ chặn khi trạng thái CHẮC CHẮN hết máy (hasMachine === false và không phải
  * lỗi tạm thời/chưa cấu hình). Trạng thái lỗi không được làm hỏng việc mua.
@@ -28,6 +29,9 @@
         ug: { statusKey: 'ugphone', label: 'UGPhone' },
         ug2: { statusKey: 'ugphone', label: 'UGPhone' },
         umo: { statusKey: 'umocloud', label: 'UmoCloud' },
+        // CirroPlay chưa có nguồn trạng thái trong Cloud Status: không có dữ liệu
+        // thì chấm ở trạng thái trung tính (unknown), không chặn mua.
+        cp: { statusKey: 'cirroplay', label: 'CirroPlay' },
     };
 
     function providerInfo(provider) {

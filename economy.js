@@ -11,8 +11,9 @@ const RATE_KEY = 'exchange_coin_per_acoin';
 const DEFAULTS = Object.freeze({
     linkRewards: Object.freeze({ link4m: 409, layma: 450, bbmkts: 259, ouo: 250, '2ktraffic': 250 }),
     // BUYCLOUD: giá mua máy cloud (mọi provider) qua /buycloud và form Buy Cloud web.
+    // CP: giá 1 account CirroPlay ở nút Mua nhanh (mặc định 150 xu).
     // UMO và BBCloud đã bỏ khỏi giao diện mua bán (không còn field giá).
-    deviceCosts: Object.freeze({ VM: 60, VS: 100, VSA: 150, VSVIP: 150, VS11H: 400, UG: 490, UG2: 300, BUYCLOUD: 10, BYPASS: 10, TEMPMAIL_CF: 10 }),
+    deviceCosts: Object.freeze({ VM: 60, VS: 100, VSA: 150, VSVIP: 150, VS11H: 400, UG: 490, UG2: 300, CP: 150, BUYCLOUD: 10, BYPASS: 10, TEMPMAIL_CF: 10 }),
     // Bảng mệnh giá cũ chỉ để tương thích config/UI; xu thực tế luôn tính theo topupFees.
     topupCoins: Object.freeze({
         '10000': 8000,

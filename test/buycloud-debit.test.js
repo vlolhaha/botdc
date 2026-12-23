@@ -10,13 +10,16 @@ process.env.LOCAL_DB_FILE = TMP_DB;
 const db = require('../database');
 const web = require('../web');
 const services = require('../services');
+const autobuy = require('../autobuy');
 
 const originalBuyHanami = services.buyHanami;
+const originalClaim = autobuy.claim;
 const user = { id: 'debit-user', username: 'DebitUser' };
 const key = `web_${user.id}`;
 
 after(() => {
     services.buyHanami = originalBuyHanami;
+    autobuy.claim = originalClaim;
     try { fs.rmSync(TMP_DB, { force: true }); } catch (e) { /* ignore */ }
 });
 
@@ -87,4 +90,32 @@ test('Hanami thành công: không trừ đè lên số dư đã bị tiêu trong
     assert.equal(data.ok, true);
     // Code cũ trừ thêm 10 sau khi provider xong -> âm ví (-10).
     assert.equal(await db.getCoins(key), 0);
+});
+
+test('CirroPlay: Buy Device dùng AutoBuy, giá 10 xu, không cần server, không share', async () => {
+    await setCoins(100);
+    let seen = null;
+    autobuy.claim = async payload => {
+        seen = payload;
+        return { ok: true, message: 'CirroPlay claim thành công', account: 'a@b.c', copyText: 'a@b.c|pass' };
+    };
+    const data = await buy('CP', 'autobuy', 'a@b.c|pass');
+    assert.equal(data.ok, true);
+    assert.equal(data.provider, 'CirroPlay');
+    assert.equal(data.backend, 'autobuy');
+    assert.equal(data.server, null);
+    assert.equal(data.cost, 10);
+    assert.equal(data.share, null);
+    assert.deepEqual(seen, { provider: 'cp', account: 'a@b.c|pass' });
+    assert.equal(await db.getCoins(key), 90);
+});
+
+test('CirroPlay lỗi claim: hoàn xu và báo lỗi tiếng Việt', async () => {
+    await setCoins(100);
+    autobuy.claim = async () => ({ ok: false, message: 'Kho tài khoản: pool chưa có account đủ điều kiện.' });
+    await assert.rejects(
+        () => buy('CP', 'autobuy', 'a@b.c|pass'),
+        error => error.status === 400 && /pool chưa có account/.test(error.message),
+    );
+    assert.equal(await db.getCoins(key), 100);
 });

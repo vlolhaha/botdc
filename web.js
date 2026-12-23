@@ -2844,11 +2844,13 @@ function pickVmosBackend() {
 router.post('/api/device/buycloud', requireAuth, ah(async (req, res) => {
     const inputData = String(req.body.inputData || '').trim();
 
-    // Buy Device: UGPhone dùng KingDev; VMOS/VSPhone vẫn dùng Hanami.
+    // Buy Device: UGPhone/VMOS/VSPhone dùng Hanami; CirroPlay (CP) dùng AutoBuy.
     const choice = services.parseBuyCloudChoice(req.body.provider, req.body.backend);
     if (!choice) return res.status(400).json({ error: 'Provider không hợp lệ.' });
     const { provider } = choice;
-    // UGPhone cần server; input là Local Storage nên không đòi dấu |.
+    // CP luôn là AutoBuy; client cũ không gửi backend vẫn mua được.
+    const backend = choice.backend || (provider === 'CP' ? 'autobuy' : 'hanami');
+    // UGPhone cần server; CirroPlay không cần (AutoBuy không chia khu vực).
     const server = services.cloudServerFor(provider, req.body.server);
     if (server === '') return res.status(400).json({ error: 'UGPhone cần chọn server.' });
     if (!inputData) return res.status(400).json({ error: 'Nhập dữ liệu (tài khoản|mật khẩu hoặc Local Storage).' });
@@ -2864,21 +2866,27 @@ router.post('/api/device/buycloud', requireAuth, ah(async (req, res) => {
     busyUsers.add(key);
     try {
         const cloudId = services.hanamiCloudId(provider);
-        if (!cloudId) return res.status(400).json({ error: 'Dịch vụ này chưa hỗ trợ provider đã chọn.' });
+        if (backend !== 'autobuy' && !cloudId) return res.status(400).json({ error: 'Dịch vụ này chưa hỗ trợ provider đã chọn.' });
         // Trừ xu có điều kiện TRƯỚC khi gọi provider; hoàn nếu provider lỗi.
         const debit = await db.tryDebitCoins(key, cost);
         if (!debit.ok) return res.status(400).json({ error: `Không đủ xu (cần ${cost}). Số dư: ${debit.balance}.` });
         let result;
         try {
-            result = await services.buyHanami(cloudId, server, inputData);
+            result = backend === 'autobuy'
+                ? await autobuy.claim({ provider: provider.toLowerCase(), account: inputData })
+                : await services.buyHanami(cloudId, server, inputData);
         } catch (error) {
             await db.updateCoins(key, cost).catch(() => {});
             throw error;
         }
-        // Lỗi provider: hoàn xu, chỉ báo message chung, không lộ chi tiết Hanami.
-        if (!result.ok) {
+        // Lỗi provider: hoàn xu. Hanami chỉ báo message chung, không lộ chi tiết.
+        if (!result || result.ok === false) {
             await db.updateCoins(key, cost).catch(() => {});
-            return res.status(400).json({ error: services.STOCK_ERROR_MESSAGE });
+            return res.status(400).json({
+                error: backend === 'autobuy'
+                    ? (result && result.message) || services.STOCK_ERROR_MESSAGE
+                    : services.STOCK_ERROR_MESSAGE,
+            });
         }
 
         const newBalance = debit.balance;
@@ -2887,12 +2895,13 @@ router.post('/api/device/buycloud', requireAuth, ah(async (req, res) => {
             itemId: `cloud-${provider.toLowerCase()}`,
             itemName: `${name} cloud claim`,
             price: cost,
-            accounts: result.message,
+            accounts: result.copyText || result.message || inputData,
         });
         // Tuỳ chọn "lấy link share" (mặc định BẬT ở form): lỗi share chỉ là
         // cảnh báo, KHÔNG làm hỏng giao dịch mua máy đã thành công.
+        // CirroPlay không hỗ trợ share nên bỏ qua.
         let shareInfo = null;
-        if (cloudShare.parseShareFlag(req.body.share)) {
+        if (backend !== 'autobuy' && cloudShare.parseShareFlag(req.body.share)) {
             shareInfo = await cloudShare.shareAfterPurchase({
                 provider,
                 account: inputData,
@@ -2904,10 +2913,12 @@ router.post('/api/device/buycloud', requireAuth, ah(async (req, res) => {
             ok: true,
             message: result.message,
             provider: name,
-            backend: 'hanami',
+            backend,
             server,
             cost,
             newBalance,
+            account: result.account || '',
+            link: result.link || '',
             share: shareInfo,
         });
     } finally {
@@ -3012,7 +3023,7 @@ router.post('/api/device/reg', requireAuth, ah(async (req, res) => {
     }
 }));
 
-/** Mua account từ pool AutoBuy: vm 60, vs 150, umo 150 (giá lấy từ economy). */
+/** Mua account từ pool AutoBuy: vm 60, vs 150, umo 150, cp 150 (giá lấy từ economy). */
 router.post('/api/device/autobuy', requireAuth, ah(async (req, res) => {
     const provider = autobuy.normalizeProvider(req.body.provider);
     const meta = autobuy.PROVIDER_META[provider];

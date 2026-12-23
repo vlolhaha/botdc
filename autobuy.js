@@ -1,13 +1,15 @@
 /**
- * AutoBuy: gateway hợp nhất claim cloud phone (vm = VMOS, vs = VSPhone, umo = UMOCloud).
+ * AutoBuy: gateway hợp nhất claim cloud phone (vm = VMOS, vs = VSPhone, umo = UMOCloud,
+ * cp = CirroPlay).
  *
  * - Base URL: AUTOBUY_URL (mặc định https://buffer-powdering-around.ngrok-free.dev).
  * - API key: AUTOBUY_API_KEY -> KV `autobuy_api_key` -> mặc định `sk-asynctas` (như docs).
  *   Header `x-api-key`.
  * - Claim máy: POST /claim { provider, account, claimProxies? }.
- * - Lấy account từ pool: GET /reg_vm | /reg_vs | /reg_umo | /reg_bb (response text).
- *   Provider `bb` (BBCloud) là provider mới thêm; README chính có thể vẫn ghi vm|vs|umo
- *   nên phần đọc provider được xử lý linh hoạt.
+ * - Lấy account từ pool: GET /reg_vm | /reg_vs | /reg_umo | /reg_bb | /reg_cp (response text).
+ *   Provider `bb` (BBCloud) và `cp` (CirroPlay) là provider mới thêm; README chính có thể
+ *   vẫn ghi vm|vs|umo nên phần đọc provider được xử lý linh hoạt.
+ *   CirroPlay trial chỉ 3h, pool TTL 1 ngày (POOL_TTL_CP_DAYS phía gateway).
  *
  * Module không tự trừ xu; web.js/server.js kiểm tra số dư và chỉ trừ khi thành công.
  */
@@ -27,10 +29,11 @@ const PROVIDER_META = Object.freeze({
     vs: Object.freeze({ label: 'VSPhone', economyKey: 'VSA' }),
     umo: Object.freeze({ label: 'UmoCloud', economyKey: 'UMO' }),
     bb: Object.freeze({ label: 'BBCloud', economyKey: 'BB' }),
+    cp: Object.freeze({ label: 'CirroPlay', economyKey: 'CP' }),
 });
 
 /** Endpoint pool /reg_* theo provider. */
-const POOL_PATHS = Object.freeze({ vm: '/reg_vm', vs: '/reg_vs', umo: '/reg_umo', bb: '/reg_bb' });
+const POOL_PATHS = Object.freeze({ vm: '/reg_vm', vs: '/reg_vs', umo: '/reg_umo', bb: '/reg_bb', cp: '/reg_cp' });
 
 // Chỉ VM/VS có thể lấy link share từ AutoBuy (UMO/BB không hỗ trợ).
 const SHARE_PROVIDERS = Object.freeze(['vm', 'vs']);
@@ -48,17 +51,18 @@ function normalizeShareHours(value, fallback = SHARE_HOURS_DEFAULT) {
     return Math.min(SHARE_HOURS_MAX, Math.max(1, Math.round(n)));
 }
 
-/** Chuẩn hoá provider: vm/vs/umo, nhận thêm tên hiển thị cũ (VMOS, VSPhone, UMOCloud...). */
+/** Chuẩn hoá provider: vm/vs/umo/bb/cp, nhận thêm tên hiển thị (VMOS, VSPhone, UMOCloud, CirroPlay...). */
 function normalizeProvider(value) {
     const raw = String(value == null ? '' : value).trim().toLowerCase();
     if (raw === 'vm' || raw === 'vmos') return 'vm';
     if (raw === 'vs' || raw === 'vsphone') return 'vs';
     if (raw === 'umo' || raw === 'umocloud' || raw === 'umo cloud') return 'umo';
     if (raw === 'bb' || raw === 'bbcloud' || raw === 'bb cloud') return 'bb';
+    if (raw === 'cp' || raw === 'cirroplay' || raw === 'cirro' || raw === 'cirro play') return 'cp';
     return '';
 }
 
-/** Giá 1 account theo provider từ bảng deviceCosts; fallback 60/150/150. */
+/** Giá 1 account theo provider từ bảng deviceCosts; fallback 60 cho VM, 150 cho provider khác. */
 function providerCost(provider, deviceCosts = {}) {
     const meta = PROVIDER_META[normalizeProvider(provider)];
     if (!meta) return null;
@@ -161,7 +165,7 @@ function parseError(status, data, text) {
 
 /**
  * Parse response text của /reg_*:
- * - vm/vs: `email|password`
+ * - vm/vs/bb/cp: `email|password` (CirroPlay trial chỉ 3h, account vẫn dùng như email|pass)
  * - umo: `email|userId|token`
  * - lỗi: JSON `{ ok:false, error }`.
  */

@@ -25,7 +25,7 @@ const state = {
   shopResumeChecked: false,
   chat: { contacts: [], contactsLoaded: false, contactsLoad: null, with: null, withAdmin: false, messages: [], poll: null, unread: 0, open: false },
   adminReviews: [],
-  deviceCosts: { VM: 60, VSA: 150, VS: 100, UG: 490, UG2: 300 },
+  deviceCosts: { VM: 60, VSA: 150, VS: 100, UG: 490, UG2: 300, CP: 150 },
   googleReward: 2000,
 };
 
@@ -3500,9 +3500,11 @@ function cloudSelection() {
 function syncCloudMode() {
   const { provider } = cloudSelection();
   const isUg = provider === 'UG';
+  // CirroPlay dùng AutoBuy: không có link share, không cần khu vực.
+  const isCp = provider === 'CP';
   $('#cloud-server-wrap')?.classList.toggle('hidden', !isUg);
-  // Chỉ VM/VS mới có link share AutoBuy; UGPhone dùng Local Storage.
-  $('#cloud-share-wrap')?.classList.toggle('hidden', isUg);
+  // Chỉ VM/VS mới có link share AutoBuy; UGPhone dùng Local Storage, CirroPlay không share.
+  $('#cloud-share-wrap')?.classList.toggle('hidden', isUg || isCp);
   const input = $('#cloud-input');
   if (!input) return;
   input.setAttribute('data-i18n-placeholder', isUg ? 'device.localStoragePlaceholder' : 'device.dataPlaceholder');
@@ -3670,13 +3672,18 @@ $$('[data-meows]').forEach(btn => btn.addEventListener('click', async () => {
   finally { btn.disabled = false; }
 }));
 
-// Mua account từ pool AutoBuy (VMOS / VSPhone), giá lấy theo provider.
+// Mua account từ pool AutoBuy (VMOS / VSPhone / CirroPlay), giá lấy theo provider.
+const AUTOBUY_QUICK = {
+  vm: { label: 'VMOS', economyKey: 'VM', fallback: 60 },
+  vs: { label: 'VSPhone', economyKey: 'VSA', fallback: 150 },
+  cp: { label: 'CirroPlay', economyKey: 'CP', fallback: 150 },
+};
 $$('[data-autobuy]').forEach(btn => btn.addEventListener('click', async () => {
   const provider = btn.dataset.autobuy;
   const box = $('#meows-result');
-  const economyKey = provider === 'vm' ? 'VM' : 'VSA';
-  const name = provider === 'vm' ? 'VMOS' : 'VSPhone';
-  const cost = Number((state.deviceCosts || {})[economyKey]) || (provider === 'vm' ? 60 : 150);
+  const quick = AUTOBUY_QUICK[provider] || { label: provider, economyKey: '', fallback: 150 };
+  const name = quick.label;
+  const cost = Number((state.deviceCosts || {})[quick.economyKey]) || quick.fallback;
   if (blockIfOutOfStock(provider, box)) return;
   if (!window.confirm(t('device.confirmQuick', { name, cost: num(cost) }))) return;
   btn.disabled = true;
@@ -5890,6 +5897,7 @@ async function loadAdminEconomy() {
     $('#admin-reward-2ktraffic').value = c.linkRewards['2ktraffic'];
     $('#admin-cost-vm').value = c.deviceCosts.VM;
     $('#admin-cost-vsa').value = c.deviceCosts.VSA;
+    if ($('#admin-cost-cp')) $('#admin-cost-cp').value = c.deviceCosts.CP;
     $('#admin-cost-vs').value = c.deviceCosts.VS;
     $('#admin-cost-ug').value = c.deviceCosts.UG;
     if ($('#admin-cost-ug2')) $('#admin-cost-ug2').value = c.deviceCosts.UG2;
@@ -5927,6 +5935,7 @@ function readEconomyForm() {
     deviceCosts: {
       VM: Math.max(1, Number($('#admin-cost-vm').value) || 60),
       VSA: Math.max(1, Number($('#admin-cost-vsa').value) || 150),
+      CP: Math.max(1, Number($('#admin-cost-cp')?.value) || 150),
       VS: Math.max(1, Number($('#admin-cost-vs').value) || 100),
       UG: Math.max(1, Number($('#admin-cost-ug').value) || 490),
       UG2: Math.max(1, Number($('#admin-cost-ug2')?.value) || 300),

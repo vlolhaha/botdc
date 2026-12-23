@@ -16,7 +16,7 @@ after(() => {
     try { fs.rmSync(TMP_DB, { force: true }); } catch (e) { /* ignore */ }
 });
 
-test('Buy Device: VM/VS/UG đều dùng Hanami; UMO/BB không còn', () => {
+test('Buy Device: VM/VS/UG đều dùng Hanami; CirroPlay dùng AutoBuy; UMO/BB không còn', () => {
     assert.deepEqual([...services.BUY_CLOUD_BACKENDS.VM], ['hanami']);
     assert.deepEqual([...services.BUY_CLOUD_BACKENDS.VS], ['hanami']);
     assert.deepEqual([...services.BUY_CLOUD_BACKENDS.UG], ['hanami']);
@@ -29,6 +29,15 @@ test('Buy Device: VM/VS/UG đều dùng Hanami; UMO/BB không còn', () => {
     assert.equal(services.parseBuyCloudChoice('UMO', 'autobuy'), null);
     assert.equal(services.parseBuyCloudChoice('BB', 'autobuy'), null);
     assert.equal(services.parseBuyCloudChoice('', ''), null);
+
+    // CirroPlay chỉ dùng AutoBuy (không Hanami), không cần server/khu vực.
+    assert.deepEqual([...services.BUY_CLOUD_BACKENDS.CP], ['autobuy']);
+    assert.equal(services.parseBuyCloudChoice('CP', 'autobuy').provider, 'CP');
+    assert.equal(services.parseBuyCloudChoice('CP', 'autobuy').backend, 'autobuy');
+    assert.equal(services.parseBuyCloudChoice('CP', 'hanami').backend, '');
+    assert.equal(services.hanamiCloudId('CP'), null);
+    assert.equal(services.cloudServerFor('CP', 'SG'), null);
+    assert.equal(services.CLOUD_NAMES.CP, 'CirroPlay');
 
     const vm = services.parseBuyCloudChoice('vm', 'HANAMI');
     assert.equal(vm.provider, 'VM');
@@ -57,23 +66,33 @@ test('Buy Device: VM/VS/UG đều dùng Hanami; UMO/BB không còn', () => {
     assert.equal(services.cloudServerFor('VM', 'SG'), null);
 });
 
-test('autobuy module vẫn hỗ trợ vm/vs/bb/umo (bb không còn đường UI)', () => {
-    for (const provider of ['vm', 'vs', 'bb', 'umo']) {
+test('autobuy module vẫn hỗ trợ vm/vs/bb/umo/cp (bb không còn đường UI)', () => {
+    for (const provider of ['vm', 'vs', 'bb', 'umo', 'cp']) {
         assert.equal(autobuy.normalizeProvider(provider), provider);
     }
     assert.equal(autobuy.POOL_PATHS.vm, '/reg_vm');
     assert.equal(autobuy.POOL_PATHS.vs, '/reg_vs');
     assert.equal(autobuy.POOL_PATHS.bb, '/reg_bb');
+    assert.equal(autobuy.POOL_PATHS.cp, '/reg_cp');
     // Giữ support module cho bb, nhưng không còn nút/giá BB trong UI.
     assert.equal(autobuy.providerCost('bb', {}), 150);
+    // CirroPlay: giá mặc định 150 xu, đổi được từ Admin → Kinh tế (deviceCosts.CP).
+    assert.equal(autobuy.providerCost('cp', {}), 150);
+    assert.equal(autobuy.providerCost('cp', { CP: 180 }), 180);
 });
 
-test('Mua nhanh UI không còn BBCloud; economy không còn giá BB', () => {
+test('Mua nhanh UI không còn BBCloud; có CirroPlay; economy lưu giá CP', () => {
     const html = fs.readFileSync(path.join(__dirname, '..', 'public', 'index.html'), 'utf8');
     assert.equal(html.includes('data-autobuy="bb"'), false);
     assert.equal(html.includes('data-device-cost="BB"'), false);
     assert.equal(html.includes('admin-cost-bb'), false);
     assert.equal('BB' in economy.DEFAULTS.deviceCosts, false);
+
+    assert.equal(html.includes('data-autobuy="cp"'), true);
+    assert.equal(html.includes('data-device-cost="CP"'), true);
+    assert.equal(html.includes('data-cloud-provider="CP"'), true);
+    assert.equal(html.includes('admin-cost-cp'), true);
+    assert.equal(economy.DEFAULTS.deviceCosts.CP, 150);
 });
 
 test('giá buy device dùng chung 10 xu cho mọi provider', () => {

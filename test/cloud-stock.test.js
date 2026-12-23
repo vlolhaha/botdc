@@ -40,6 +40,9 @@ test('map provider -> trạng thái chấm xanh/đỏ', () => {
     assert.equal(stock.dotState(STATUS, 'ug'), 'unknown');
     assert.equal(stock.dotState(STATUS, 'ug2'), 'unknown');
     assert.equal(stock.dotState(STATUS, 'umo'), 'unknown');
+    // CirroPlay chưa có nguồn status: chấm trung tính, không chặn mua.
+    assert.equal(stock.dotState(STATUS, 'cp'), 'unknown');
+    assert.equal(stock.isOutOfStock(STATUS, 'cp'), false);
     // Chưa có dữ liệu / provider lạ.
     assert.equal(stock.dotState(null, 'vm'), 'unknown');
     assert.equal(stock.dotState(STATUS, 'khong-ton-tai'), 'unknown');
@@ -56,6 +59,7 @@ test('thông điệp đúng đúng câu quy ước', () => {
     assert.equal(stock.outOfStockMessage('vs'), 'VSPhone hiện đang hết máy trial vui lòng thử lại sau, xem trong cloud status');
     assert.equal(stock.outOfStockMessage('UG2'), 'UGPhone hiện đang hết máy trial vui lòng thử lại sau, xem trong cloud status');
     assert.equal(stock.outOfStockMessage('umo'), 'UmoCloud hiện đang hết máy trial vui lòng thử lại sau, xem trong cloud status');
+    assert.equal(stock.outOfStockMessage('cp'), 'CirroPlay hiện đang hết máy trial vui lòng thử lại sau, xem trong cloud status');
 });
 
 test('mua device (Meows): hết máy thì chặn, KHÔNG gọi provider', async () => {

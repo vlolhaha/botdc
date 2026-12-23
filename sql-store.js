@@ -678,97 +678,6 @@ async function writeCloudStatus(state) {
     return payload;
 }
 
-// ==================== NOTEPAD ====================
-// Metadata + nội dung cùng bảng; list chỉ select cột nhẹ, không kéo content 5MB.
-function noteFromRow(row) {
-    if (!row) return null;
-    return {
-        id: row.id,
-        ownerId: row.owner_id,
-        title: row.title,
-        size: Number(row.size) || 0,
-        createdAt: row.created_at ? new Date(row.created_at).toISOString() : null,
-        updatedAt: row.updated_at ? new Date(row.updated_at).toISOString() : null,
-    };
-}
-
-async function createNote(meta, content) {
-    const res = await query(
-        `INSERT INTO notepad_notes (id, owner_id, title, size, content, created_at, updated_at)
-         VALUES ($1, $2, $3, $4, $5, COALESCE($6, now()), COALESCE($7, now()))
-         RETURNING *`,
-        [
-            String(meta.id), String(meta.ownerId), String(meta.title || 'Ghi chú'),
-            Number(meta.size) || Buffer.byteLength(String(content || ''), 'utf8'), String(content || ''),
-            toDate(meta.createdAt), toDate(meta.updatedAt),
-        ],
-    );
-    return noteFromRow(res.rows[0]);
-}
-
-async function getNoteMeta(ownerId, noteId) {
-    const res = await query(
-        'SELECT id, owner_id, title, size, created_at, updated_at FROM notepad_notes WHERE id = $1 AND owner_id = $2',
-        [String(noteId), String(ownerId)],
-    );
-    return noteFromRow(res.rows[0]);
-}
-
-async function getNote(ownerId, noteId) {
-    const res = await query(
-        'SELECT id, owner_id, title, size, content, created_at, updated_at FROM notepad_notes WHERE id = $1 AND owner_id = $2',
-        [String(noteId), String(ownerId)],
-    );
-    if (!res.rows[0]) return null;
-    return { meta: noteFromRow(res.rows[0]), content: String(res.rows[0].content || '') };
-}
-
-async function listNotes(ownerId) {
-    const res = await query(
-        `SELECT id, owner_id, title, size, created_at, updated_at FROM notepad_notes
-         WHERE owner_id = $1 ORDER BY updated_at DESC NULLS LAST, created_at DESC NULLS LAST`,
-        [String(ownerId)],
-    );
-    return res.rows.map(noteFromRow);
-}
-
-async function updateNote(ownerId, noteId, { title, size, content }) {
-    const res = await query(
-        `UPDATE notepad_notes
-         SET title = $3, size = $4, content = $5, updated_at = now()
-         WHERE id = $1 AND owner_id = $2
-         RETURNING id, owner_id, title, size, created_at, updated_at`,
-        [
-            String(noteId), String(ownerId), String(title || 'Ghi chú'),
-            Number(size) || Buffer.byteLength(String(content || ''), 'utf8'), String(content || ''),
-        ],
-    );
-    return noteFromRow(res.rows[0]);
-}
-
-async function deleteNote(ownerId, noteId) {
-    const res = await query(
-        'DELETE FROM notepad_notes WHERE id = $1 AND owner_id = $2 RETURNING id',
-        [String(noteId), String(ownerId)],
-    );
-    return res.rows[0] ? { id: res.rows[0].id } : null;
-}
-
-/** Chỉ dùng cho script migrate: không đè ghi chú đã có trong SQL. */
-async function importNote(meta, content) {
-    const res = await query(
-        `INSERT INTO notepad_notes (id, owner_id, title, size, content, created_at, updated_at)
-         VALUES ($1, $2, $3, $4, $5, COALESCE($6, now()), COALESCE($7, now()))
-         ON CONFLICT (id) DO NOTHING`,
-        [
-            String(meta.id), String(meta.ownerId), String(meta.title || 'Ghi chú'),
-            Number(meta.size) || Buffer.byteLength(String(content || ''), 'utf8'), String(content || ''),
-            toDate(meta.createdAt), toDate(meta.updatedAt),
-        ],
-    );
-    return res.rowCount > 0;
-}
-
 // ==================== SHOP STOCK ====================
 function parseStockLines(text) {
     return String(text || '')
@@ -931,14 +840,7 @@ module.exports = {
     getOrder,
     upsertOrder,
 
-    // Notepad / shop stock / plugin source / snippet
-    createNote,
-    getNoteMeta,
-    getNote,
-    listNotes,
-    updateNote,
-    deleteNote,
-    importNote,
+    // Shop stock / plugin source / snippet
     getStockLines,
     putStockLines,
     addStockLines,

@@ -20,10 +20,12 @@ test('buildShareAccount: giữ tài khoản|mật khẩu, mật khẩu có dấu
     assert.equal(cloudShare.buildShareAccount(''), '');
 });
 
-test('normalizeShareProvider: chỉ VM/VS', () => {
+test('normalizeShareProvider: VM/VS/CirroPlay', () => {
     assert.equal(cloudShare.normalizeShareProvider('VM'), 'VM');
     assert.equal(cloudShare.normalizeShareProvider('vmos'), 'VM');
     assert.equal(cloudShare.normalizeShareProvider('VSPhone'), 'VS');
+    assert.equal(cloudShare.normalizeShareProvider('CP'), 'CP');
+    assert.equal(cloudShare.normalizeShareProvider('CirroPlay'), 'CP');
     assert.equal(cloudShare.normalizeShareProvider('UG'), '');
     assert.equal(cloudShare.normalizeShareProvider('UMO'), '');
 });

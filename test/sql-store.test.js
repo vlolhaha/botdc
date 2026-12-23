@@ -68,22 +68,10 @@ test('SQL: namespace append/write/prune trên Postgres', { skip: !REMOTE_URL }, 
     }
 });
 
-test('SQL: notepad/shop/plugin dùng bảng riêng', { skip: !REMOTE_URL }, async () => {
-    const owner = `sql-owner-${process.pid}-${Date.now()}`;
+test('SQL: shop/plugin dùng bảng riêng', { skip: !REMOTE_URL }, async () => {
     const itemId = `sql-item-${process.pid}-${Date.now()}`;
     const pluginId = `sql-plugin-${process.pid}-${Date.now()}`;
     try {
-        const meta = await store.createNote({
-            id: 'abcdef123456', ownerId: owner, title: 'T', size: 3,
-            createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(),
-        }, 'xin');
-        assert.equal(meta.ownerId, owner);
-        assert.equal((await store.getNote(owner, 'abcdef123456')).content, 'xin');
-        assert.equal((await store.listNotes(owner)).length, 1);
-        assert.equal((await store.getNote('nguoi-khac', 'abcdef123456')), null, 'không đọc được note người khác');
-        await store.updateNote(owner, 'abcdef123456', { title: 'T2', size: 3, content: 'chào' });
-        assert.equal((await store.getNote(owner, 'abcdef123456')).content, 'chào');
-
         assert.equal(await store.getStockLines(itemId), null);
         await store.putStockLines(itemId, 'a\nb');
         assert.equal(await store.addStockLines(itemId, ['c']), 3);
@@ -94,7 +82,6 @@ test('SQL: notepad/shop/plugin dùng bảng riêng', { skip: !REMOTE_URL }, asyn
         await store.putPluginSource(pluginId, 'p.js', 'console.log(1)');
         assert.equal((await store.getPluginSource(pluginId)).code, 'console.log(1)');
     } finally {
-        await store.deleteNote(owner, 'abcdef123456').catch(() => {});
         await store.deleteStock(itemId).catch(() => {});
         await store.deletePluginSource(pluginId).catch(() => {});
     }

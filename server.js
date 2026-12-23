@@ -1542,8 +1542,8 @@ async function handleBuycloudModal(interaction) {
         const newBalance = debit.balance;
         let content = `✅ **Mua ${CLOUD_NAMES[provider] || provider} thành công!** Đã trừ ${cost} xu (còn ${newBalance} xu).\n${result.message}`;
         // Tuỳ chọn lấy link share: lỗi share chỉ cảnh báo, giao dịch mua vẫn thành công.
-        // CirroPlay (AutoBuy) không hỗ trợ share.
-        if (backend !== 'autobuy' && cloudShare.parseShareFlag(shareRaw)) {
+        // CirroPlay (AutoBuy) dùng chung luồng share với VM/VS; UGPhone thì không.
+        if (cloudShare.isShareableProvider(provider) && cloudShare.parseShareFlag(shareRaw)) {
             const share = await cloudShare.shareAfterPurchase({
                 provider,
                 account: inputData,
@@ -3230,7 +3230,7 @@ async function handleInteractionInner(interaction) {
         }
         const cost = autobuy.cloudBuyCost(economy.snapshot().deviceCosts);
         const usesLocalStorage = provider === 'UG';
-        const wantShare = !usesLocalStorage && provider !== 'CP' && interaction.options.getBoolean('lay_link_share') === true;
+        const wantShare = !usesLocalStorage && interaction.options.getBoolean('lay_link_share') === true;
         const input = new TextInputBuilder()
             .setCustomId('input_data')
             .setLabel(usesLocalStorage ? `Local Storage UGPhone (${cost} xu)` : `Tài khoản|Mật khẩu (${cost} xu)`)

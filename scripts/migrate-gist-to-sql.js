@@ -6,9 +6,9 @@
  * - Namespace gist-store: đánh dấu trong store_migrations, chạy lại sẽ bỏ qua.
  *   Muốn migrate lại 1 namespace: xoá dòng store_migrations tương ứng
  *   (hoặc gọi sqlStore.clearMigration('gist-namespace:<kind>')).
- * - Notepad/shop/plugin: ON CONFLICT/kiểm tra key, không đè dữ liệu đã có trong SQL.
+ * - Shop/plugin: ON CONFLICT/kiểm tra key, không đè dữ liệu đã có trong SQL.
  *
- * Không in nội dung chat/order/note, không in DSN/mật khẩu.
+ * Không in nội dung chat/order, không in DSN/mật khẩu.
  * Dùng: npm run migrate:gist   (hoặc node scripts/migrate-gist-to-sql.js)
  */
 require('dotenv').config();
@@ -23,13 +23,6 @@ const NAME_MAP = {
     gist_links: 'links',
     gist_cloud_status: 'cloudstatus',
 };
-
-function parseMeta(raw) {
-    try {
-        const row = typeof raw === 'string' ? JSON.parse(raw) : raw;
-        return row && row.id && row.ownerId ? row : null;
-    } catch (e) { return null; }
-}
 
 async function alreadyDone(store, marker) {
     return store.useSql() ? await store.migrationDone(marker) : false;
@@ -66,32 +59,6 @@ async function migrateNamespaces({ dbLayer, gh, store, log, summary }) {
         await markDone(store, marker);
         summary.namespaces++;
         log(`  namespace ${kind}: đã chuyển`);
-    }
-}
-
-/** Notepad: metadata KV + nội dung Gist -> bảng notepad_notes. */
-async function migrateNotepad({ dbLayer, gh, store, summary }) {
-    if (!store.useSql()) return;
-    let rows = [];
-    try { rows = await dbLayer.listKv('notepad:'); } catch (e) {
-        summary.errors.push(`đọc KV notepad: ${e.message}`);
-        return;
-    }
-    for (const kv of rows || []) {
-        const meta = parseMeta(kv && kv.value);
-        if (!meta) continue;
-        if (await store.getNoteMeta(meta.ownerId, meta.id)) { summary.skipped++; continue; }
-        let content;
-        try {
-            content = meta.gistId
-                ? await gh.readGistAnyFile(meta.gistId, `note-${meta.id}.txt`)
-                : String(await dbLayer.getKv(`notepad_content:${meta.id}`) || '');
-        } catch (e) {
-            summary.errors.push(`notepad ${meta.id}: ${e.message}`);
-            continue;
-        }
-        if (await store.importNote(meta, content)) summary.notepad++;
-        else summary.skipped++;
     }
 }
 
@@ -149,7 +116,7 @@ async function migratePlugins({ dbLayer, gh, store, summary }) {
  * allowLocal=true chỉ dùng cho test fallback file local.
  */
 async function migrate({ dbLayer = db, github: gh = github, store = storage, log = console.log, allowLocal = false } = {}) {
-    const summary = { namespaces: 0, notepad: 0, shop: 0, plugins: 0, skipped: 0, errors: [] };
+    const summary = { namespaces: 0, shop: 0, plugins: 0, skipped: 0, errors: [] };
     if (!gh.hasToken || !gh.hasToken()) {
         log('Bỏ qua migrate Gist -> SQL: chưa có GITHUB_TOKEN.');
         return summary;
@@ -159,7 +126,6 @@ async function migrate({ dbLayer = db, github: gh = github, store = storage, log
         return summary;
     }
     await migrateNamespaces({ dbLayer, gh, store, log, summary });
-    await migrateNotepad({ dbLayer, gh, store, summary });
     await migrateShop({ dbLayer, gh, store, summary });
     await migratePlugins({ dbLayer, gh, store, summary });
     return summary;
@@ -172,7 +138,7 @@ async function main() {
     }
     await storage.applySchema();
     const summary = await migrate();
-    console.log(`Migrate xong: namespace=${summary.namespaces}, notepad=${summary.notepad}, `
+    console.log(`Migrate xong: namespace=${summary.namespaces}, `
         + `shop=${summary.shop}, plugin=${summary.plugins}, bỏ qua=${summary.skipped}, lỗi=${summary.errors.length}`);
     for (const err of summary.errors.slice(0, 50)) {
         console.error('  -', storage.maskSecrets(err).slice(0, 300));

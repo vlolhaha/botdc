@@ -12,7 +12,7 @@ const web = require('../web');
 const services = require('../services');
 const autobuy = require('../autobuy');
 
-const originals = { buyHanami: services.buyHanami, share: autobuy.share };
+const originals = { buyHanami: services.buyHanami, share: autobuy.share, claim: autobuy.claim };
 const user = { id: 'share-user', username: 'ShareUser' };
 const key = `web_${user.id}`;
 let shareCalls = [];
@@ -20,6 +20,7 @@ let shareCalls = [];
 after(() => {
     services.buyHanami = originals.buyHanami;
     autobuy.share = originals.share;
+    autobuy.claim = originals.claim;
     try { fs.rmSync(TMP_DB, { force: true }); } catch (e) { /* ignore */ }
 });
 
@@ -28,6 +29,7 @@ beforeEach(async () => {
     const current = await db.getCoins(key);
     await db.updateCoins(key, 100 - current);
     services.buyHanami = async () => ({ ok: true, message: 'Máy đã tạo' });
+    autobuy.claim = async (payload) => ({ ok: true, provider: payload.provider, message: `${payload.provider} claim ok`, copyText: payload.account });
     autobuy.share = async (payload) => {
         shareCalls.push(payload);
         return { ok: true, status: 200, provider: payload.provider, service: 'VSPhone', shareHours: payload.shareHours, link: 'https://share.example/abc', message: 'ok' };
@@ -69,7 +71,18 @@ test('Share lỗi 502: máy vẫn mua thành công, giữ status + warning, vẫ
     assert.equal(await db.getCoins(key), 90);
 });
 
-test('Provider UG: mua qua Hanami, bỏ qua share (chỉ VM/VS)', async () => {
+test('CirroPlay (AutoBuy) + share BẬT: claim xong vẫn lấy link share 12h, chỉ trừ xu 1 lần', async () => {
+    const data = await buy({ provider: 'CP', backend: 'autobuy', inputData: 'c@d.e|pass', share: true, shareHours: 12 });
+    assert.equal(data.ok, true);
+    assert.equal(data.backend, 'autobuy');
+    assert.equal(data.provider, 'CirroPlay');
+    assert.equal(data.share.ok, true);
+    assert.equal(data.share.link, 'https://share.example/abc');
+    assert.deepEqual(shareCalls, [{ provider: 'cp', account: 'c@d.e|pass', shareHours: 12 }]);
+    assert.equal(await db.getCoins(key), 90);
+});
+
+test('Provider UG: mua qua Hanami, bỏ qua share (chỉ VM/VS/CirroPlay)', async () => {
     const data = await buy({ provider: 'UG', backend: 'hanami', server: 'SG', inputData: '{"UGPHONE-Token":"t"}', share: true });
     assert.equal(data.ok, true);
     assert.equal(data.provider, 'UGPhone');

@@ -14,7 +14,6 @@
 --   user_notices        -> store_entries (namespace = 'user_notices')
 --   <namespace khác>    -> store_entries (namespace = '<namespace>')
 --   cloudstatus         -> store_docs    (namespace = 'cloudstatus')
---   notepad (metadata + nội dung) -> notepad_notes
 --   shop stock (mỗi item 1 gist) -> shop_stock
 --   plugin source (mỗi plugin 1 gist) -> plugin_sources
 --   script UGPhone tạm (mỗi lần mua 1 gist) -> ug_snippets
@@ -54,22 +53,6 @@ CREATE TABLE IF NOT EXISTS store_migrations (
     name        TEXT PRIMARY KEY,
     applied_at  TIMESTAMPTZ NOT NULL DEFAULT now()
 );
-
--- Notepad: metadata + nội dung trong cùng 1 bảng. List không đọc cột content.
--- CHECK 5MB là lớp bảo vệ thứ 2; notepad.js vẫn validate và trả lỗi 413 rõ ràng.
-CREATE TABLE IF NOT EXISTS notepad_notes (
-    id          TEXT PRIMARY KEY,
-    owner_id    TEXT NOT NULL,
-    title       TEXT NOT NULL,
-    size        BIGINT NOT NULL DEFAULT 0,
-    content     TEXT NOT NULL DEFAULT '',
-    created_at  TIMESTAMPTZ,
-    updated_at  TIMESTAMPTZ,
-    CONSTRAINT notepad_notes_content_max_5mb
-        CHECK (octet_length(content) <= 5242880)
-);
-CREATE INDEX IF NOT EXISTS notepad_notes_owner_updated_idx
-    ON notepad_notes (owner_id, updated_at DESC);
 
 -- Kho shop: mỗi sản phẩm 1 dòng, lines = danh sách tài khoản (mỗi dòng 1 tài khoản).
 CREATE TABLE IF NOT EXISTS shop_stock (

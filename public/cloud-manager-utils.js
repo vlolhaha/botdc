@@ -60,11 +60,12 @@
     return String(sentFingerprint) === cookieFingerprint(currentValue);
   }
 
-  /** Provider share hợp lệ: VM/VS (giữ nguyên chữ hoa để hiển thị). */
+  /** Provider share hợp lệ: VM/VS/CP (giữ nguyên chữ hoa để hiển thị). */
   function normalizeShareProvider(provider) {
     const raw = String(provider == null ? '' : provider).trim().toUpperCase();
     if (raw === 'VM' || raw === 'VMOS' || raw === 'VMOS CLOUD') return 'VM';
     if (raw === 'VS' || raw === 'VSPHONE' || raw === 'VS PHONE') return 'VS';
+    if (raw === 'CP' || raw === 'CIRROPLAY' || raw === 'CIRRO' || raw === 'CIRRO PLAY') return 'CP';
     return '';
   }
 

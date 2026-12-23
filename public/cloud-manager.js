@@ -692,12 +692,18 @@
     }
   }
 
+  /** Tên hiển thị thân thiện cho provider đã lưu (VM/VS/CP...). */
+  function providerLabel(provider) {
+    const raw = String(provider || '').trim().toUpperCase();
+    return ({ VM: 'VMOS', VS: 'VSPhone', CP: 'CirroPlay', UG: 'UGPhone' })[raw] || String(provider || '');
+  }
+
   function vsCardHtml(link) {
     const k = vsKey(link.id);
     const live = liveVsKeys.has(k);
     let host = link.url;
     try { host = new URL(link.url).host; } catch { /* keep raw */ }
-    const label = link.provider ? `${link.provider} share` : 'VSPhone';
+    const label = link.provider ? `${providerLabel(link.provider)} share` : 'VSPhone';
     return `<article class="device-card" data-key="${esc(k)}" data-vs-id="${esc(link.id)}"
       data-provider="vsphone" data-search="${esc(`${link.name} ${link.url} ${link.provider || ''} ${link.account || ''}`.toLowerCase())}" data-online="1">
       <div class="card-screen" data-screen>
@@ -719,7 +725,7 @@
           <b>${esc(link.name)}</b>
           <span>${esc(label)}${link.shareHours ? ` · ${link.shareHours}h` : ''}</span>
         </div>
-        <div class="cookie-chip"><span class="dot"></span><span>${esc(link.provider || 'VSPhone')}</span></div>
+        <div class="cookie-chip"><span class="dot"></span><span>${esc(link.provider ? providerLabel(link.provider) : 'VSPhone')}</span></div>
         <div class="foot-actions">
           <button class="foot-btn" type="button" data-live title="Bật/tắt stream">
             ${icon(live ? 'i-stop' : 'i-play', 13)}<span>${live ? 'Tắt' : 'Stream'}</span>

@@ -35,8 +35,9 @@ const PROVIDER_META = Object.freeze({
 /** Endpoint pool /reg_* theo provider. */
 const POOL_PATHS = Object.freeze({ vm: '/reg_vm', vs: '/reg_vs', umo: '/reg_umo', bb: '/reg_bb', cp: '/reg_cp' });
 
-// Chỉ VM/VS có thể lấy link share từ AutoBuy (UMO/BB không hỗ trợ).
-const SHARE_PROVIDERS = Object.freeze(['vm', 'vs']);
+// Share từ AutoBuy: gateway docs ghi /share hỗ trợ vm|vs|umo|cp.
+// UI hiện bật cho VM/VS/CirroPlay; UMO/BB giữ nguyên hành vi cũ (không có đường UI).
+const SHARE_PROVIDERS = Object.freeze(['vm', 'vs', 'cp']);
 const SHARE_HOURS_DEFAULT = 12;
 const SHARE_HOURS_MAX = 168;
 
@@ -231,14 +232,16 @@ async function claim({ provider, account, claimProxies = '' } = {}) {
 
 /**
  * Lấy link share cho 1 account đã mua: POST /share { provider, account, shareHours }.
- * Chỉ VM/VS hỗ trợ. Response upstream `{ provider, service, ...data }`; link có thể
- * nằm ở field tuỳ ý nên dùng findUrl. Trạng thái HTTP upstream luôn được giữ trong
- * `status` để caller (web/bot) báo đúng 400/401/500/502/504.
+ * Hỗ trợ VM/VS/CirroPlay (gateway docs: vm|vs|umo|cp). Với CirroPlay, gateway
+ * yêu cầu account đã claim thành công (có token) trước khi share. Response upstream
+ * `{ provider, service, ...data }`; link có thể nằm ở field tuỳ ý nên dùng findUrl.
+ * Trạng thái HTTP upstream luôn được giữ trong `status` để caller (web/bot) báo
+ * đúng 400/401/500/502/504.
  */
 async function share({ provider, account, shareHours = SHARE_HOURS_DEFAULT } = {}) {
     const p = normalizeProvider(provider);
     if (!isShareableProvider(p)) {
-        return { ok: false, status: 400, message: 'Kho tài khoản: chỉ VM/VS mới lấy được link share.' };
+        return { ok: false, status: 400, message: 'Kho tài khoản: chỉ VM/VS/CirroPlay mới lấy được link share.' };
     }
     const acc = String(account || '').trim();
     if (!acc) return { ok: false, status: 400, message: 'Thiếu tài khoản để lấy link share.' };

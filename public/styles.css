@@ -3332,18 +3332,6 @@ body.admin-mode .sidebar-brand-texts { display: flex; flex-direction: column; ga
   padding: 7px 9px;
 }
 
-/* ==================== NOTEPAD ==================== */
-#notepad-list { max-height: 420px; overflow-y: auto; }
-.notepad-row { width: 100%; text-align: left; cursor: pointer; font: inherit; color: var(--text); }
-.notepad-row:hover { border-color: var(--border-strong); }
-.notepad-row.active { border-color: var(--accent); background: rgba(57, 245, 138, 0.08); }
-.notepad-row b { overflow-wrap: anywhere; }
-#notepad-content { width: 100%; resize: vertical; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 13px; line-height: 1.5; }
-.notepad-links { display: grid; gap: 6px; margin-top: 10px; }
-.notepad-links .mini-row { padding: 8px 10px; gap: 8px; flex-wrap: wrap; }
-.notepad-links code { overflow-wrap: anywhere; font-size: 12px; flex: 1 1 220px; }
-#notepad-size.over { color: var(--danger, #e74c3c); border-color: var(--danger, #e74c3c); }
-
 /* ==================== DEV API DOCS ==================== */
 .devapi-toc { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 8px; }
 .devapi-toc-card { display: flex; align-items: center; gap: 8px; padding: 8px 10px; border: 1px solid var(--border); border-radius: 7px; background: rgba(255, 255, 255, 0.03); }

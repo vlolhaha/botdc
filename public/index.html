@@ -148,7 +148,6 @@
         <div id="nav-sub-tools" class="nav-sub hidden">
           <button class="nav-subitem" type="button" data-view="bypass" data-i18n="nav.bypass">Bypass link</button>
           <button class="nav-subitem" type="button" data-view="tempmail" data-i18n="nav.tempmail">Tempmail</button>
-          <button class="nav-subitem" type="button" data-view="notepad" data-i18n="nav.notepad">Ghi chú</button>
           <button class="nav-subitem" type="button" data-view="transfer" data-i18n="nav.transfer">Chuyển tiền</button>
         </div>
       </div>
@@ -858,6 +857,7 @@
           <option value="meows:UG2">UGPhone 2</option>
           <option value="autobuy:vs">VSPhone</option>
           <option value="autobuy:vm">VMOS</option>
+          <option value="autobuy:cp">CirroPlay</option>
         </select>
       </label>
       <div class="modal-actions">
@@ -873,6 +873,7 @@
           <option value="VM|hanami">VMOS</option>
           <option value="VS|hanami">VSPhone</option>
           <option value="UG|hanami">UGPhone</option>
+          <option value="CP|autobuy">CirroPlay</option>
         </select>
       </label>
       <label class="field hidden" id="cmBuyCloudServerWrap">
@@ -1349,30 +1350,6 @@
           <div class="card">
             <div class="card-head"><h3><span class="ico" data-icon="orders"></span><span data-i18n="donate.listTitle">Đang gọi donate</span></h3><button id="donate-refresh" class="btn btn-ghost btn-sm" data-i18n="admin.refresh">Làm mới</button></div>
             <div id="donate-list" class="mini-list"></div>
-          </div>
-        </div>
-      </section>
-
-      <!-- NOTEPAD -->
-      <section id="view-notepad" class="view">
-        <div class="grid two-col">
-          <div class="card">
-            <div class="card-head"><h3><span class="ico" data-icon="orders"></span><span data-i18n="notepad.listTitle">Danh sách ghi chú</span></h3><button id="notepad-new" class="btn btn-ghost btn-sm" data-i18n="notepad.new">Ghi chú mới</button></div>
-            <div id="notepad-list" class="mini-list"></div>
-          </div>
-          <div class="card">
-            <div class="card-head"><h3><span class="ico" data-icon="send"></span><span id="notepad-editor-title" data-i18n="notepad.editorTitle">Soạn ghi chú</span></h3><span id="notepad-size" class="pill">0 / 5MB</span></div>
-            <label><span data-i18n="notepad.title">Tiêu đề</span><input id="notepad-title" maxlength="120" /></label>
-            <label><span data-i18n="notepad.content">Nội dung</span><textarea id="notepad-content" rows="14" spellcheck="false" placeholder="Dán ghi chú vào đây..."></textarea></label>
-            <div class="copy-row">
-              <button id="notepad-save" class="btn btn-primary"><span class="ico" data-icon="check"></span><span data-i18n="notepad.save">Lưu</span></button>
-              <button id="notepad-delete" class="btn btn-danger hidden"><span class="ico" data-icon="close"></span><span data-i18n="notepad.delete">Xoá</span></button>
-            </div>
-            <div id="notepad-result" class="result-box hidden"></div>
-            <div id="notepad-links" class="notepad-links hidden">
-              <div class="mini-row"><span data-i18n="notepad.viewLink">Link thường</span><code id="notepad-view-link"></code><button class="btn btn-soft btn-sm" data-copy-notepad="view">Copy</button></div>
-              <div class="mini-row"><span data-i18n="notepad.rawLink">Raw link</span><code id="notepad-raw-link"></code><button class="btn btn-soft btn-sm" data-copy-notepad="raw">Copy</button></div>
-            </div>
           </div>
         </div>
       </section>

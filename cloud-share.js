@@ -1,7 +1,7 @@
 'use strict';
 
 /**
- * Luồng "mua máy Hanami -> lấy link share" (VM/VS).
+ * Luồng "mua máy Hanami/AutoBuy -> lấy link share" (VM/VS/CirroPlay).
  *
  * Tách khỏi web.js/server.js để test được bằng provider giả (share/save inject).
  * Nguyên tắc: lấy link share là TUỲ CHỌN sau khi mua. Mọi lỗi share chỉ trả
@@ -11,11 +11,12 @@
 const SHARE_HOURS_DEFAULT = 12;
 const SHARE_HOURS_MAX = 168;
 
-/** 'VM'/'VS' (hoặc tên cũ) -> 'VM' | 'VS' | ''. */
+/** 'VM'/'VS'/'CP' (hoặc tên cũ) -> 'VM' | 'VS' | 'CP' | ''. */
 function normalizeShareProvider(provider) {
     const raw = String(provider == null ? '' : provider).trim().toUpperCase();
     if (raw === 'VM' || raw === 'VMOS' || raw === 'VMOS CLOUD') return 'VM';
     if (raw === 'VS' || raw === 'VSPHONE' || raw === 'VS PHONE') return 'VS';
+    if (raw === 'CP' || raw === 'CIRROPLAY' || raw === 'CIRRO' || raw === 'CIRRO PLAY') return 'CP';
     return '';
 }
 
@@ -80,7 +81,7 @@ async function shareAfterPurchase({ provider, account, shareHours = SHARE_HOURS_
 
     if (!p) {
         out.skipped = true;
-        out.message = 'Provider này không hỗ trợ lấy link share (chỉ VM/VS).';
+        out.message = 'Provider này không hỗ trợ lấy link share (chỉ VM/VS/CirroPlay).';
         return out;
     }
     const acc = buildShareAccount(account);

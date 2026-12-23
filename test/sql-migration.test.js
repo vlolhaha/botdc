@@ -73,30 +73,18 @@ test('migrate namespace vào SQL: marker chặn chạy lại', { skip: !REMOTE_U
     }
 });
 
-test('migrate notepad/shop/plugin sang bảng SQL', { skip: !REMOTE_URL }, async () => {
+test('migrate shop/plugin sang bảng SQL', { skip: !REMOTE_URL }, async () => {
     const stamp = `${process.pid}-${Date.now()}`;
-    const owner = `mig-owner-${stamp}`;
-    const noteId = 'abcd123456';
     const itemId = `mig-item-${stamp}`;
     const pluginId = `mig-plugin-${stamp}`;
 
     const dbLayer = {
-        listKv: async prefix => {
-            if (prefix === 'gist_') return [];
-            if (prefix === 'notepad:') {
-                return [{
-                    key: `notepad:${owner}:${noteId}`,
-                    value: JSON.stringify({ id: noteId, ownerId: owner, title: 'Mig', size: 5, gistId: 'note-gist' }),
-                }];
-            }
-            return [];
-        },
+        listKv: async () => [],
         getKv: async () => '',
         getShopItems: async () => [{ id: itemId, gist_id: 'shop-gist', gist_filename: 'stock.txt' }],
         getPlugins: async () => [{ id: pluginId, gist_id: 'plugin-gist', gist_filename: 'p.js' }],
     };
     const gh = fakeGithub({
-        'note-gist': 'nội dung',
         'shop-gist': 'acc1\nacc2',
         'plugin-gist': 'console.log(2)',
     });
@@ -104,20 +92,16 @@ test('migrate notepad/shop/plugin sang bảng SQL', { skip: !REMOTE_URL }, async
     try {
         const summary = await migrate({ dbLayer, github: gh, store, log: () => {} });
         assert.equal(summary.errors.length, 0);
-        assert.equal(summary.notepad, 1);
         assert.equal(summary.shop, 1);
         assert.equal(summary.plugins, 1);
-        assert.equal((await store.getNote(owner, noteId)).content, 'nội dung');
         assert.equal(await store.getStockLines(itemId), 'acc1\nacc2');
         assert.equal((await store.getPluginSource(pluginId)).code, 'console.log(2)');
 
         // Chạy lại: mọi thứ đã có -> bỏ qua, không đè.
         const again = await migrate({ dbLayer, github: gh, store, log: () => {} });
-        assert.equal(again.notepad, 0);
         assert.equal(again.shop, 0);
         assert.equal(again.plugins, 0);
     } finally {
-        await store.deleteNote(owner, noteId).catch(() => {});
         await store.deleteStock(itemId).catch(() => {});
         await store.deletePluginSource(pluginId).catch(() => {});
     }

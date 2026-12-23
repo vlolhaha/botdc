@@ -45,7 +45,6 @@ const tempmail = require('./tempmail');
 const hostIp = require('./host-ip');
 const cloudShare = require('./cloud-share');
 const cloudStock = require('./public/cloud-stock');
-const notepad = require('./notepad');
 const profileLimits = require('./profile-limits');
 const { createWindowLimiter } = require('./rate-window');
 const { getTodayString, getWeekString, nextVnMidnightIso, generateUniqueLinkToken, sha256, randomId, hashPassword, verifyPassword } = require('./utils');
@@ -609,20 +608,6 @@ async function cleanupExpiredKv() {
     }
 }
 setInterval(() => { cleanupExpiredKv().catch(() => {}); }, 30 * 60 * 1000).unref?.();
-
-// Notepad cần body tới 5MB trong khi parser chung chỉ 2MB. Parser riêng phải
-// đứng TRƯỚC parser chung (express.json tự bỏ qua khi body đã được parse).
-// Limit 8MB vì JSON còn thêm tiêu đề/escape; giới hạn 5MB thật được kiểm trong notepad.js.
-const notepadJson = express.json({ limit: '8mb' });
-router.use('/api/notepad', (req, res, next) => {
-  notepadJson(req, res, err => {
-    if (!err) return next();
-    if (err.type === 'entity.too.large') {
-      return res.status(413).json({ error: 'Ghi chú tối đa 5MB, hãy chia nhỏ nội dung.' });
-    }
-    return res.status(400).json({ error: 'Dữ liệu ghi chú không hợp lệ.' });
-  });
-});
 
 // Giữ raw body để verify chữ ký webhook nạp coin (HMAC trên chuỗi thô).
 router.use(express.json({
@@ -2150,67 +2135,6 @@ router.post('/api/bypass', requireAuth, ah(async (req, res) => {
     });
 }));
 
-// ==================== NOTEPAD (Ghi chú lưu Gist) ====================
-/** Link thường (mở view trong dashboard) + link raw text của ghi chú. */
-function notepadLinks(req, id) {
-    const host = req.get('host') || process.env.RENDER_DOMAIN || 'localhost';
-    const base = `${String(req.protocol || 'https')}://${String(host).replace(/^https?:\/\//, '').replace(/\/$/, '')}`;
-    const safeId = encodeURIComponent(String(id));
-    return { viewUrl: `${base}/?note=${safeId}#notepad`, rawUrl: `${base}/api/notepad/${safeId}/raw` };
-}
-
-function sendNotepadError(res, error) {
-    if (error && error.status) return res.status(error.status).json({ error: error.message });
-    throw error;
-}
-
-router.get('/api/notepad', requireAuth, ah(async (req, res) => {
-    const notes = await notepad.listNotes(req.webUser.id);
-    res.json({ notes: notes.map(row => ({ ...notepad.publicNote(row), ...notepadLinks(req, row.id) })) });
-}));
-
-router.post('/api/notepad', requireAuth, ah(async (req, res) => {
-    try {
-        const meta = await notepad.createNote(req.webUser.id, req.body || {});
-        hook('web:notepad:created', { id: meta.id, userId: req.webUser.id, size: meta.size });
-        res.status(201).json({ note: { ...notepad.publicNote(meta), ...notepadLinks(req, meta.id) } });
-    } catch (e) { return sendNotepadError(res, e); }
-}));
-
-// Raw text: trình duyệt hiện nội dung thuần, không render HTML của user.
-router.get('/api/notepad/:id/raw', requireAuth, ah(async (req, res) => {
-    try {
-        const note = await notepad.getNote(req.webUser.id, req.params.id);
-        res.set('Content-Type', 'text/plain; charset=utf-8');
-        res.set('X-Content-Type-Options', 'nosniff');
-        res.set('Cache-Control', 'no-store');
-        res.send(note.content);
-    } catch (e) { return sendNotepadError(res, e); }
-}));
-
-router.get('/api/notepad/:id', requireAuth, ah(async (req, res) => {
-    try {
-        const note = await notepad.getNote(req.webUser.id, req.params.id);
-        res.json({ note: { ...note, ...notepadLinks(req, note.id) } });
-    } catch (e) { return sendNotepadError(res, e); }
-}));
-
-router.put('/api/notepad/:id', requireAuth, ah(async (req, res) => {
-    try {
-        const meta = await notepad.updateNote(req.webUser.id, req.params.id, req.body || {});
-        hook('web:notepad:updated', { id: meta.id, userId: req.webUser.id, size: meta.size });
-        res.json({ note: { ...notepad.publicNote(meta), ...notepadLinks(req, meta.id) } });
-    } catch (e) { return sendNotepadError(res, e); }
-}));
-
-router.delete('/api/notepad/:id', requireAuth, ah(async (req, res) => {
-    try {
-        const removed = await notepad.deleteNote(req.webUser.id, req.params.id);
-        hook('web:notepad:deleted', { id: removed.id, userId: req.webUser.id });
-        res.json({ ok: true, id: removed.id });
-    } catch (e) { return sendNotepadError(res, e); }
-}));
-
 // ==================== DONATE (trong mục Chuyển tiền) ====================
 router.get('/api/donate', requireAuth, ah(async (req, res) => {
     const list = await donate.listRequests();
@@ -2900,9 +2824,9 @@ router.post('/api/device/buycloud', requireAuth, ah(async (req, res) => {
         });
         // Tuỳ chọn "lấy link share" (mặc định BẬT ở form): lỗi share chỉ là
         // cảnh báo, KHÔNG làm hỏng giao dịch mua máy đã thành công.
-        // CirroPlay không hỗ trợ share nên bỏ qua.
+        // VM/VS/CirroPlay lấy được link; provider khác (UG...) được shareAfterPurchase bỏ qua.
         let shareInfo = null;
-        if (backend !== 'autobuy' && cloudShare.parseShareFlag(req.body.share)) {
+        if (cloudShare.parseShareFlag(req.body.share)) {
             shareInfo = await cloudShare.shareAfterPurchase({
                 provider,
                 account: inputData,
@@ -2933,7 +2857,7 @@ router.post('/api/device/buycloud', requireAuth, ah(async (req, res) => {
  */
 router.post('/api/device/share', requireAuth, ah(async (req, res) => {
     const provider = cloudShare.normalizeShareProvider(req.body.provider);
-    if (!provider) return res.status(400).json({ error: 'Chỉ VM/VS mới lấy được link share.' });
+    if (!provider) return res.status(400).json({ error: 'Chỉ VM/VS/CirroPlay mới lấy được link share.' });
     const account = cloudShare.buildShareAccount(req.body.account || req.body.inputData);
     if (!account) return res.status(400).json({ error: 'Dữ liệu không đúng dạng tài khoản|mật khẩu để lấy link share.' });
 

@@ -1542,7 +1542,7 @@ function syncSidebar(view) {
   const NAV_GROUPS = {
     tasks: TASK_VIEWS,
     leaderboard: LEADERBOARD_VIEWS,
-    tools: ['bypass', 'tempmail', 'notepad', 'transfer'],
+    tools: ['bypass', 'tempmail', 'transfer'],
     clouds: ['buydevice', 'cloud-manager', 'cloudstatus'],
     wallet: ['topup', 'withdraw'],
   };
@@ -1682,7 +1682,7 @@ const VIEW_TITLE_KEYS = {
   buydevice: 'nav.buydevice', cloudstatus: 'nav.cloudstatus', 'cloud-manager': 'nav.cloudManager', tasks: 'nav.tasks',
   'dev_api': 'nav.devApi',
   google: 'nav.google',
-  giftcode: 'nav.giftcode', invite: 'nav.invite', topup: 'nav.topup', withdraw: 'nav.withdraw', bypass: 'nav.bypass', tempmail: 'tempmail.title', notepad: 'nav.notepad',
+  giftcode: 'nav.giftcode', invite: 'nav.invite', topup: 'nav.topup', withdraw: 'nav.withdraw', bypass: 'nav.bypass', tempmail: 'tempmail.title',
   leaderboard: 'lb.coins', 'topup-leaderboard': 'nav.topupLeaderboard',
   'invite-leaderboard': 'nav.inviteLeaderboard', 'gmail-leaderboard': 'nav.gmailLeaderboard',
   transfer: 'nav.transfer',
@@ -1917,7 +1917,6 @@ function loadView(view) {
   else if (view === 'withdraw') loadWithdraw();
   else if (view === 'bypass') loadBypass();
   else if (view === 'tempmail') loadTempmail();
-  else if (view === 'notepad') loadNotepad();
   else if (LEADERBOARD_VIEWS.includes(view)) loadLeaderboard(view);
   else if (view === 'transfer') { loadTransfers(); loadDonate(); }
   // Admin được nạp trong syncSidebar -> showAdminPanel (tránh fetch trùng).
@@ -3500,11 +3499,9 @@ function cloudSelection() {
 function syncCloudMode() {
   const { provider } = cloudSelection();
   const isUg = provider === 'UG';
-  // CirroPlay dùng AutoBuy: không có link share, không cần khu vực.
-  const isCp = provider === 'CP';
   $('#cloud-server-wrap')?.classList.toggle('hidden', !isUg);
-  // Chỉ VM/VS mới có link share AutoBuy; UGPhone dùng Local Storage, CirroPlay không share.
-  $('#cloud-share-wrap')?.classList.toggle('hidden', isUg || isCp);
+  // VM/VS/CirroPlay đều lấy được link share AutoBuy; UGPhone dùng Local Storage nên không share.
+  $('#cloud-share-wrap')?.classList.toggle('hidden', isUg);
   const input = $('#cloud-input');
   if (!input) return;
   input.setAttribute('data-i18n-placeholder', isUg ? 'device.localStoragePlaceholder' : 'device.dataPlaceholder');
@@ -3574,7 +3571,7 @@ $('#cloud-buy-btn').addEventListener('click', async e => {
   const { provider, backend } = cloudSelection();
   if (blockIfOutOfStock(provider, box)) { btn.disabled = false; return; }
   const inputData = $('#cloud-input').value;
-  const share = provider !== 'UG' && provider !== 'CP' && !!$('#cloud-share')?.checked;
+  const share = provider !== 'UG' && !!$('#cloud-share')?.checked;
   const shareHours = 12;
   try {
     const data = await api('/api/device/buycloud', {
@@ -4889,133 +4886,6 @@ $('#donate-create-btn')?.addEventListener('click', async e => {
   } finally { btn.disabled = false; }
 });
 $('#donate-refresh')?.addEventListener('click', () => loadDonate());
-
-// ==================== NOTEPAD (Ghi chú lưu Gist) ====================
-const NOTEPAD_MAX_BYTES = 5 * 1024 * 1024;
-const notepadState = { notes: [], current: null };
-let pendingNotepadId = '';
-
-function notepadByteLength(text) {
-  try { return new TextEncoder().encode(String(text == null ? '' : text)).length; }
-  catch (e) { return String(text == null ? '' : text).length; }
-}
-
-function formatBytes(bytes) {
-  const n = Number(bytes) || 0;
-  if (n < 1024) return `${n} B`;
-  if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;
-  return `${(n / (1024 * 1024)).toFixed(2)} MB`;
-}
-
-function setNotepadResult(message, error = false) {
-  const box = $('#notepad-result');
-  if (!box) return;
-  box.className = `result-box${error ? ' error' : ''}${message ? '' : ' hidden'}`;
-  setText(box, message || '');
-}
-
-function updateNotepadSize() {
-  const content = $('#notepad-content');
-  const pill = $('#notepad-size');
-  if (!content || !pill) return;
-  const size = notepadByteLength(content.value);
-  pill.textContent = `${formatBytes(size)} / 5MB`;
-  pill.classList.toggle('over', size > NOTEPAD_MAX_BYTES);
-}
-
-/** Link thường (mở ghi chú trong dashboard) + link raw text do server trả. */
-function renderNotepadLinks(note) {
-  const box = $('#notepad-links');
-  if (!box) return;
-  const has = !!(note && note.id);
-  box.classList.toggle('hidden', !has);
-  if (!has) return;
-  const base = location.origin;
-  setText('#notepad-view-link', note.viewUrl || `${base}/?note=${encodeURIComponent(note.id)}#notepad`);
-  setText('#notepad-raw-link', note.rawUrl || `${base}/api/notepad/${encodeURIComponent(note.id)}/raw`);
-}
-
-function renderNotepadList() {
-  const root = $('#notepad-list');
-  if (!root) return;
-  const rows = notepadState.notes || [];
-  root.innerHTML = rows.length ? rows.map(note => `
-    <button type="button" class="mini-row notepad-row${notepadState.current && notepadState.current.id === note.id ? ' active' : ''}" data-note-open="${esc(note.id)}">
-      <span><b>${esc(note.title || t('notepad.untitled'))}</b><br /><small class="muted">${esc(formatBytes(note.size))} · ${esc(String(note.updatedAt || '').slice(0, 16).replace('T', ' '))}</small></span>
-      <span>${icon('link', 14)}</span>
-    </button>`).join('') : `<div class="empty">${esc(t('notepad.empty'))}</div>`;
-  $$('[data-note-open]', root).forEach(btn => btn.addEventListener('click', () => loadNotepad(btn.dataset.noteOpen)));
-}
-
-function fillNotepadEditor(note) {
-  notepadState.current = note || null;
-  const title = $('#notepad-title');
-  const content = $('#notepad-content');
-  if (title) title.value = note ? String(note.title || '') : '';
-  if (content) content.value = note ? String(note.content || '') : '';
-  $('#notepad-delete')?.classList.toggle('hidden', !note);
-  setText('#notepad-editor-title', note ? t('notepad.editingTitle') : t('notepad.editorTitle'));
-  updateNotepadSize();
-  renderNotepadLinks(note);
-  renderNotepadList();
-}
-
-async function loadNotepad(noteId = '') {
-  const wanted = String(noteId || pendingNotepadId || '');
-  pendingNotepadId = '';
-  try {
-    const data = await api('/api/notepad');
-    notepadState.notes = Array.isArray(data.notes) ? data.notes : [];
-    renderNotepadList();
-    if (!wanted) return;
-    const note = await api(`/api/notepad/${encodeURIComponent(wanted)}`);
-    if (note && note.note) fillNotepadEditor(note.note);
-  } catch (err) {
-    setNotepadResult(err.message, true);
-  }
-}
-
-$('#notepad-new')?.addEventListener('click', () => { setNotepadResult(''); fillNotepadEditor(null); $('#notepad-title')?.focus(); });
-$('#notepad-content')?.addEventListener('input', updateNotepadSize);
-$('#notepad-save')?.addEventListener('click', async () => {
-  const btn = $('#notepad-save');
-  const title = $('#notepad-title').value;
-  const content = $('#notepad-content').value;
-  const size = notepadByteLength(content);
-  if (size > NOTEPAD_MAX_BYTES) {
-    return setNotepadResult(t('notepad.tooLarge', { size: formatBytes(size) }), true);
-  }
-  btn.disabled = true;
-  setNotepadResult('');
-  try {
-    const current = notepadState.current;
-    const data = current && current.id
-      ? await api(`/api/notepad/${encodeURIComponent(current.id)}`, { method: 'PUT', body: JSON.stringify({ title, content }) })
-      : await api('/api/notepad', { method: 'POST', body: JSON.stringify({ title, content }) });
-    const note = { ...(data.note || {}), content };
-    fillNotepadEditor(note);
-    setNotepadResult(t('notepad.saved'));
-    await loadNotepad();
-    renderNotepadLinks(note);
-  } catch (err) {
-    setNotepadResult(err.message, true);
-  } finally { btn.disabled = false; }
-});
-$('#notepad-delete')?.addEventListener('click', async () => {
-  const current = notepadState.current;
-  if (!current || !current.id) return;
-  if (!window.confirm(t('notepad.confirmDelete', { title: current.title || current.id }))) return;
-  try {
-    await api(`/api/notepad/${encodeURIComponent(current.id)}`, { method: 'DELETE' });
-    fillNotepadEditor(null);
-    setNotepadResult(t('notepad.deleted'));
-    await loadNotepad();
-  } catch (err) { setNotepadResult(err.message, true); }
-});
-$$('[data-copy-notepad]').forEach(btn => btn.addEventListener('click', () => {
-  const which = btn.dataset.copyNotepad === 'raw' ? '#notepad-raw-link' : '#notepad-view-link';
-  copyText($(which)?.textContent || '', btn);
-}));
 
 // ==================== PROFILE ====================
 $('#copy-token-btn').addEventListener('click', e => copyText(state.user?.linkToken || '', e.currentTarget));
@@ -7663,10 +7533,7 @@ checkAccountLock();
     const user = data && (data.user || data);
     if (!user || !user.id) { showAuth(); return; }
     await enterApp(user);
-    // Link thường của ghi chú: /?note=<id>#notepad
-    const noteParam = new URLSearchParams(location.search).get('note');
-    if (noteParam) { pendingNotepadId = noteParam; switchView('notepad'); }
-    else if (initialView && initialView !== 'dashboard' && VIEW_TITLE_KEYS[initialView]) switchView(initialView);
+    if (initialView && initialView !== 'dashboard' && VIEW_TITLE_KEYS[initialView]) switchView(initialView);
   } catch (e) {
     showAuth();
   }

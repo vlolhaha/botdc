@@ -89,7 +89,7 @@ test('claim: gửi đúng /claim, provider chuẩn hoá, claimProxies và header
     }
 });
 
-test('share: POST /share đúng body/header, chỉ VM/VS, trả link từ response', async () => {
+test('share: POST /share đúng body/header, VM/VS/CP, trả link từ response', async () => {
     const calls = [];
     const original = global.fetch;
     global.fetch = async (url, init) => {
@@ -101,6 +101,8 @@ test('share: POST /share đúng body/header, chỉ VM/VS, trả link từ respon
     try {
         assert.equal(autobuy.isShareableProvider('VSPhone'), true);
         assert.equal(autobuy.isShareableProvider('vm'), true);
+        assert.equal(autobuy.isShareableProvider('CirroPlay'), true);
+        assert.equal(autobuy.isShareableProvider('cp'), true);
         assert.equal(autobuy.isShareableProvider('umo'), false);
         assert.equal(autobuy.normalizeShareHours('12'), 12);
         assert.equal(autobuy.normalizeShareHours(0), 1);
@@ -119,6 +121,13 @@ test('share: POST /share đúng body/header, chỉ VM/VS, trả link từ respon
         assert.equal(calls[0].init.headers['x-api-key'], 'sk-asynctas');
         assert.equal(calls[0].init.headers['Content-Type'], 'application/json');
         assert.deepEqual(JSON.parse(calls[0].init.body), { provider: 'vs', account: 'a@b.c|pass', shareHours: 12 });
+
+        // CirroPlay dùng chung /share với provider 'cp'.
+        const cp = await autobuy.share({ provider: 'CirroPlay', account: 'c@d.e|pass', shareHours: 12 });
+        assert.equal(cp.ok, true);
+        assert.equal(cp.provider, 'cp');
+        assert.equal(calls.length, 2);
+        assert.deepEqual(JSON.parse(calls[1].init.body), { provider: 'cp', account: 'c@d.e|pass', shareHours: 12 });
     } finally {
         global.fetch = original;
     }

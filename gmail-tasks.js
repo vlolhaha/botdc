@@ -7,7 +7,7 @@
  */
 const crypto = require('crypto');
 const db = require('./database');
-const gistStore = require('./gist-store');
+const storage = require('./sql-store');
 const economy = require('./economy');
 const weekly = require('./weekly');
 const { getTodayString, VN_OFFSET_MS } = require('./utils');
@@ -364,7 +364,7 @@ async function reject(id, adminKey, reason) {
         task.reviewedBy = String(adminKey || '');
         await save(task);
         try {
-            await gistStore.addMessage({
+            await storage.addMessage({
                 id: `gmail_reject_${task.id}`,
                 from: SYSTEM_ID,
                 to: task.userId,

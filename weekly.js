@@ -14,7 +14,7 @@
  */
 const crypto = require('crypto');
 const db = require('./database');
-const gistStore = require('./gist-store');
+const storage = require('./sql-store');
 const { vnNow, getTodayString } = require('./utils');
 
 const DEFAULT_REWARDS = [300, 150, 75, 40, 40, 40, 40, 40, 40, 40];
@@ -92,7 +92,7 @@ async function mergedLeaderboard(period, limit = 10, minCount = 0) {
     const min = Math.max(0, parseInt(minCount, 10) || 0);
     const [dbRows, gistRows] = await Promise.all([
         db.getLinkLeaderboard(period, n, minCount),
-        gistStore.aggregateLinkCounts(period).catch(() => []),
+        storage.aggregateLinkCounts(period).catch(() => []),
     ]);
     const map = new Map();
     (dbRows || []).forEach(r => map.set(String(r.user_id), Number(r.count) || 0));
@@ -111,7 +111,7 @@ async function mergedLeaderboard(period, limit = 10, minCount = 0) {
 async function userLinkCount(userId, period) {
     const [dbCount, gistCount] = await Promise.all([
         db.getLinkCount(userId, period).catch(() => 0),
-        gistStore.userLinkCount(userId, period).catch(() => 0),
+        storage.userLinkCount(userId, period).catch(() => 0),
     ]);
     return Math.max(Number(dbCount) || 0, Number(gistCount) || 0);
 }

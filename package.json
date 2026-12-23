@@ -4,17 +4,20 @@
   "main": "server.js",
   "scripts": {
     "start": "node server.js",
-    "test": "rm -f /tmp/opencode/asynctas-test-db.json && LOCAL_DB_FILE=/tmp/opencode/asynctas-test-db.json node --test --test-concurrency=1 \"test/*.test.js\""
+    "test": "rm -f /tmp/opencode/asynctas-test-db.json && NODE_ENV=test LOCAL_DB_FILE=/tmp/opencode/asynctas-test-db.json node --test --test-concurrency=1 \"test/*.test.js\"",
+    "sql:schema": "node scripts/apply-schema.js",
+    "migrate:gist": "node scripts/migrate-gist-to-sql.js"
   },
   "dependencies": {
     "cors": "^2.8.5",
     "discord.js": "^14.14.1",
     "dotenv": "^16.3.1",
     "express": "^4.18.2",
+    "flatbuffers": "^25.9.23",
     "ioredis": "^5.3.2",
     "node-fetch": "^2.7.0",
+    "pg": "^8.23.1",
     "socks-proxy-agent": "^7.0.0",
-    "flatbuffers": "^25.9.23",
     "ws": "^8.23.1"
   }
 }

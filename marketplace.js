@@ -1,7 +1,7 @@
 /**
  * Marketplace user-shop, ACOIN, chat riêng, seller & quản trị đơn hàng.
  *
- * Module này chỉ phụ thuộc vào database/shop/gist-store/plugin-engine để tránh
+ * Module này chỉ phụ thuộc vào database/shop/sql-store/plugin-engine để tránh
  * vòng lặp require với web.js. web.js mount `router` vào router chính.
  */
 const express = require('express');
@@ -10,7 +10,7 @@ const crypto = require('crypto');
 const db = require('./database');
 const shop = require('./shop');
 const github = require('./github');
-const gistStore = require('./gist-store');
+const storage = require('./sql-store');
 const pluginEngine = require('./plugin-engine');
 const adminRoles = require('./admin-roles');
 const badges = require('./badges');
@@ -312,7 +312,7 @@ async function summaryForUser(user) {
         safe(() => db.getAcoin(balanceKey(user)), 0),
         getExchangeRate(),
         safe(() => db.getSeller(user.id), null),
-        safe(() => gistStore.getUnreadCount(user.id), 0),
+        safe(() => storage.getUnreadCount(user.id), 0),
     ]);
     const language = languageRaw === 'en' ? 'en' : 'vi';
     const sellerStatus = seller && SELLER_STATUSES.includes(seller.status) ? seller.status : 'none';
@@ -327,7 +327,7 @@ async function summaryForUser(user) {
 }
 
 async function getUnreadCount(userId, partnerId = null) {
-    return await gistStore.getUnreadCount(userId, partnerId || null);
+    return await storage.getUnreadCount(userId, partnerId || null);
 }
 
 /** Tên hiển thị an toàn cho user (không trả dữ liệu nhạy cảm). */
@@ -341,7 +341,7 @@ async function displayName(userId) {
 }
 
 async function persistOrder(order) {
-    try { await gistStore.upsertOrder(order); } catch (e) { /* lịch sử Gist best-effort */ }
+    try { await storage.upsertOrder(order); } catch (e) { /* lịch sử đơn best-effort, không chặn giao dịch */ }
 }
 
 function publicHistoryOrder(order, viewerId = null) {
@@ -513,7 +513,7 @@ router.post('/api/admin/exchange-rate', requireAdmin, ah(async (req, res) => {
 
 // ==================== LỊCH SỬ ĐƠN (GIST) ====================
 router.get('/api/orders/history', requireAuth, ah(async (req, res) => {
-    const orders = await gistStore.listOrders(req.webUser.id);
+    const orders = await storage.listOrders(req.webUser.id);
     // Gom seller_id 1 lần -> tên + huy hiệu (không N+1 theo từng đơn).
     const sellerIds = [...new Set(orders.map(o => String(o.seller_id || o.sellerId || '')).filter(Boolean))];
     const sellerRows = sellerIds.length ? await db.getWebUsersByIds(sellerIds).catch(() => []) : [];
@@ -539,7 +539,7 @@ function envAdminId() {
 }
 
 router.get('/api/messages/contacts', requireAuth, ah(async (req, res) => {
-    const contacts = await gistStore.listContacts(req.webUser.id, displayName);
+    const contacts = await storage.listContacts(req.webUser.id, displayName);
     const withCrown = await Promise.all(contacts.map(async c => {
         const owner = await safe(() => db.getWebUserById(String(c.userId)), null);
         return { ...c, isAdmin: await isAdminUserKey(c.userId), badge: owner ? await badges.badgeFor(owner) : null };
@@ -586,7 +586,7 @@ router.get('/api/messages/search', requireAuth, ah(async (req, res) => {
 router.get('/api/messages', requireAuth, ah(async (req, res) => {
     const partnerId = String(req.query.with || '');
     if (!partnerId) return res.json({ messages: [] });
-    const messages = await gistStore.listConversation(req.webUser.id, partnerId);
+    const messages = await storage.listConversation(req.webUser.id, partnerId);
     const names = new Map();
     const badgeBySender = new Map();
     for (const id of new Set(messages.map(m => String(m.from)))) {
@@ -598,7 +598,7 @@ router.get('/api/messages', requireAuth, ah(async (req, res) => {
     // Mở hội thoại = đã đọc: đánh dấu tới tin mới nhất vừa hiển thị để unread giảm ngay,
     // không cần chờ user reply (tin mới hơn mốc này vẫn còn unread).
     const newest = messages.reduce((max, m) => Math.max(max, Date.parse(m.createdAt) || 0), 0);
-    const readAt = await gistStore.markConversationRead(req.webUser.id, partnerId, newest || Date.now());
+    const readAt = await storage.markConversationRead(req.webUser.id, partnerId, newest || Date.now());
     res.json({
         readAt,
         messages: messages.map(m => ({
@@ -616,7 +616,7 @@ router.post('/api/messages', requireAuth, ah(async (req, res) => {
     if (to === String(req.webUser.id)) return res.status(400).json({ error: 'Không thể tự nhắn cho chính mình.' });
     if (!content.trim()) return res.status(400).json({ error: 'Nội dung không được rỗng.' });
     if (content.length > 2000) return res.status(400).json({ error: 'Tin nhắn tối đa 2000 ký tự.' });
-    const message = await gistStore.addMessage({
+    const message = await storage.addMessage({
         id: randomId(), from: req.webUser.id, to, content, createdAt: new Date().toISOString(),
     });
     hook('web:message:sent', { id: message.id, from: req.webUser.id, to });
@@ -828,9 +828,10 @@ router.post('/api/seller/shop/:id/product', requireAuth, requireSeller, ah(async
     if (!lines.length) return res.status(400).json({ error: 'Danh sách tài khoản trống.' });
     if (lines.length > maxLines) return res.status(400).json({ error: `Số tài khoản vượt quá ${maxLines} dòng.` });
 
-    const stockInfo = await shop.createStock(name, accountsText);
+    const itemId = randomId();
+    const stockInfo = await shop.createStock(name, accountsText, itemId);
     const item = await db.createShopItem({
-        id: randomId(), name, description, price, price_value: price, currency,
+        id: itemId, name, description, price, price_value: price, currency,
         shop_id: row.id, max_lines: maxLines, line_count: stockInfo.stock,
         logo_url: String(req.body.logoUrl || '').trim() || row.logo_url || '',
         category: 'user-shop', created_by: req.webUser.id,
@@ -903,6 +904,7 @@ router.post('/api/seller/product/:id/toggle', requireAuth, requireSeller, ah(asy
 router.post('/api/seller/product/:id/delete', requireAuth, requireSeller, ah(async (req, res) => {
     const owned = await ownedSellerProduct(req);
     if (!owned.item) return res.status(owned.status).json({ error: owned.error });
+    await shop.deleteStock(owned.item.id);
     await db.deleteShopItem(owned.item.id);
     res.json({ ok: true });
 }));

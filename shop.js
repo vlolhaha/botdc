@@ -1,47 +1,54 @@
 /**
  * Quản lý kho hàng của shop.
  *
- * - Có GITHUB_TOKEN  -> lưu kho vào GitHub Gist (secret), tự trích xuất & xoá
- *   tài khoản đã bán khỏi gist.
- * - Không có token    -> lưu tạm trong cột stock_content của bảng shop_items
- *   (chỉ dùng cho dev/demo).
+ * - Có DATABASE_URL -> kho lưu trong PostgreSQL (bảng shop_stock), mỗi sản phẩm 1 dòng;
+ *   lấy hàng dùng transaction + SELECT ... FOR UPDATE nên nhiều instance không bán trùng.
+ * - Không có        -> lưu trong cột stock_content của bảng shop_items (dev/test),
+ *   giữ nguyên hành vi cũ. Không còn đọc/ghi GitHub Gist lúc chạy.
  */
 const crypto = require('crypto');
 const github = require('./github');
 const db = require('./database');
+const store = require('./sql-store');
 
 const LOCAL_GIST = 'local';
 
+/**
+ * Giữ tên cũ cho web/plugin: true khi kho nằm ngoài DB chính (nay là PostgreSQL).
+ * UI dùng cờ này để hiện nguồn kho "Postgres" thay vì "Gist".
+ */
 function useGist() {
-    return github.hasToken();
+    return store.useSql();
 }
 
 function linesFromText(text) {
     return github.parseLines(text);
 }
 
-/** Tạo kho cho item mới. Trả về thông tin để lưu vào DB. */
-async function createStock(name, accountsText) {
+/** Tạo kho cho item mới. `itemId` bắt buộc khi lưu SQL để key ổn định. */
+async function createStock(name, accountsText, itemId) {
     const lines = linesFromText(accountsText);
     if (!lines.length) throw new Error('Danh sách tài khoản trống.');
-    if (useGist()) {
-        const filename = github.safeFilename(name);
-        const gist = await github.createGist(filename, lines.join('\n'), `ASYNCTAS • ${name}`);
-        return { gist_id: gist.id, gist_filename: gist.filename, stock: lines.length, stock_content: null };
+    if (store.useSql()) {
+        const id = String(itemId || '').trim();
+        if (!id) throw new Error('Thiếu id sản phẩm để lưu kho.');
+        await store.putStockLines(id, lines.join('\n'));
+        return { stock: lines.length };
     }
     return { gist_id: LOCAL_GIST, gist_filename: null, stock: lines.length, stock_content: lines.join('\n') };
 }
 
-/** Thêm tài khoản vào kho hiện có. Trả về { stock, stock_content, gist_id, gist_filename }. */
+/** Thêm tài khoản vào kho hiện có. Trả về field tồn kho để cập nhật DB. */
 async function addStock(item, accountsText) {
     const added = linesFromText(accountsText);
     if (!added.length) throw new Error('Danh sách tài khoản trống.');
 
-    if (useGist() && item.gist_id && item.gist_id !== LOCAL_GIST) {
-        const current = await github.readGistFile(item.gist_id, item.gist_filename);
-        const merged = [...linesFromText(current), ...added];
-        await github.writeGistFile(item.gist_id, item.gist_filename, merged.join('\n'));
-        return { stock: merged.length, gist_id: item.gist_id, gist_filename: item.gist_filename };
+    if (store.useSql()) {
+        return await withStockLock(item.id, async () => {
+            await seedStock(item);
+            const count = await store.addStockLines(item.id, added);
+            return { stock: count };
+        });
     }
 
     const current = linesFromText(item.stock_content || '');
@@ -63,34 +70,39 @@ function withStockLock(key, fn) {
 }
 
 /**
+ * Item tạo trước migration có thể chỉ có stock_content trong DB:
+ * nạp 1 lần vào shop_stock nếu bảng SQL chưa có dòng.
+ */
+async function seedStock(item) {
+    if (!item || !item.id || !item.stock_content) return;
+    const existing = await store.getStockLines(item.id);
+    if (existing === null) await store.putStockLines(item.id, item.stock_content);
+}
+
+/**
  * Lấy ra `quantity` tài khoản và xoá khỏi kho.
  * Trả về { accounts, remaining, stockFields } — stockFields dùng để cập nhật DB.
- * Serialize theo product và kiểm tra tồn trong critical section; item được cập nhật
- * ngay để lần lấy sau thấy tồn mới (gist đã ghi thật, local sửa row trước khi persist).
- * GIỚI HẠN: chỉ trong 1 process; nhiều instance cần khoá DB.
+ * SQL: transaction + row lock của Postgres nên an toàn qua nhiều instance.
  */
 async function takeStock(item, quantity) {
     const qty = Math.max(1, parseInt(quantity, 10) || 1);
-    return await withStockLock(item.gist_id || item.id, async () => {
-        if (useGist() && item.gist_id && item.gist_id !== LOCAL_GIST) {
-            const current = linesFromText(await github.readGistFile(item.gist_id, item.gist_filename));
-            if (current.length < qty) throw new Error(`Kho chỉ còn ${current.length} tài khoản.`);
-            const accounts = current.slice(0, qty);
-            const remaining = current.slice(qty);
-            // GitHub trả 422 missing_field nếu ghi nội dung rỗng. Lưu marker "# HẾT HÀNG"
-            // (parseLines bỏ qua dòng # nên vẫn đọc ra 0 tài khoản).
-            const nextContent = remaining.length ? remaining.join('\n') : '# HẾT HÀNG\n';
-            await github.writeGistFile(item.gist_id, item.gist_filename, nextContent);
-            // User Shop đọc tồn từ line_count, Shop hệ thống đọc từ stock -> cập nhật cả hai.
-            item.stock = remaining.length;
-            item.line_count = remaining.length;
-            return {
-                accounts,
-                remaining: remaining.length,
-                stockFields: { stock: remaining.length, line_count: remaining.length },
-            };
-        }
 
+    if (store.useSql()) {
+        return await withStockLock(item.id, async () => {
+            await seedStock(item);
+            const taken = await store.takeStockLines(item.id, qty);
+            // User Shop đọc tồn từ line_count, Shop hệ thống đọc từ stock -> cập nhật cả hai.
+            item.stock = taken.remaining;
+            item.line_count = taken.remaining;
+            return {
+                accounts: taken.accounts,
+                remaining: taken.remaining,
+                stockFields: { stock: taken.remaining, line_count: taken.remaining },
+            };
+        });
+    }
+
+    return await withStockLock(item.gist_id || item.id, async () => {
         const current = linesFromText(item.stock_content || '');
         if (current.length < qty) throw new Error(`Kho chỉ còn ${current.length} tài khoản.`);
         const accounts = current.slice(0, qty);
@@ -106,7 +118,6 @@ async function takeStock(item, quantity) {
     });
 }
 
-/** Hoàn kho khi giao dịch thất bại giữa chừng (best-effort). */
 /** Trả account về kho; trả field tồn kho mới để caller ghi lại DB (null nếu lỗi). */
 async function restoreStock(item, accounts) {
     if (!accounts || !accounts.length) return null;
@@ -119,4 +130,20 @@ async function persistStock(item, stockFields) {
     await db.updateShopItem(item.id, stockFields);
 }
 
-module.exports = { useGist, createStock, addStock, takeStock, restoreStock, persistStock, LOCAL_GIST, newId: () => crypto.randomUUID() };
+/** Xoá kho khi xoá sản phẩm (chỉ có ý nghĩa ở chế độ SQL). */
+async function deleteStock(itemId) {
+    if (!store.useSql() || !itemId) return;
+    await store.deleteStock(itemId);
+}
+
+module.exports = {
+    useGist,
+    createStock,
+    addStock,
+    takeStock,
+    restoreStock,
+    persistStock,
+    deleteStock,
+    LOCAL_GIST,
+    newId: () => crypto.randomUUID(),
+};

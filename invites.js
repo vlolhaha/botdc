@@ -1,5 +1,5 @@
 /**
- * Acap/Meows Invite — mã mời lưu trên Gist, hoa hồng nạp 5%, BXH và bonus vượt link.
+ * Acap/Meows Invite — mã mời lưu trong SQL store, hoa hồng nạp 5%, BXH và bonus vượt link.
  * - Mỗi user có đúng 1 code; code có dạng MW-XXXXXXXX và link /?invite=CODE.
  * - 1 account chỉ bind 1 code, không bind lại.
  * - Cùng IP + browser fingerprint chỉ được gắn với 1 inviter: các bind sau counted=false.
@@ -8,7 +8,7 @@
 'use strict';
 const crypto = require('crypto');
 const db = require('./database');
-const gistStore = require('./gist-store');
+const storage = require('./sql-store');
 
 const CODE_KIND = 'invites';
 const BIND_KIND = 'invite_bindings';
@@ -37,17 +37,17 @@ function userKeyOf(row) {
 }
 
 async function allCodes() {
-    const rows = await gistStore.readJson(CODE_KIND, []);
+    const rows = await storage.readJson(CODE_KIND, []);
     return Array.isArray(rows) ? rows : [];
 }
 
 async function allBindings() {
-    const rows = await gistStore.readJson(BIND_KIND, []);
+    const rows = await storage.readJson(BIND_KIND, []);
     return Array.isArray(rows) ? rows : [];
 }
 
 async function allLedger() {
-    const rows = await gistStore.readJson(LEDGER_KIND, []);
+    const rows = await storage.readJson(LEDGER_KIND, []);
     return Array.isArray(rows) ? rows : [];
 }
 
@@ -59,7 +59,7 @@ function newCode() {
     return code;
 }
 
-/** Lấy (hoặc tạo) code của 1 user. Code lưu ở Gist, KV chỉ làm cache tra cứu nhanh. */
+/** Lấy (hoặc tạo) code của 1 user. Code lưu ở SQL store, KV chỉ làm cache tra cứu nhanh. */
 async function ensureCode(user) {
     if (!user || !user.id) return null;
     const key = balanceKey(user);
@@ -79,7 +79,7 @@ async function ensureCode(user) {
             username: String(user.username || ''),
             createdAt: new Date().toISOString(),
         };
-        await gistStore.appendJson(CODE_KIND, row);
+        await storage.appendJson(CODE_KIND, row);
     }
     await db.setKv(cacheKey, JSON.stringify(row));
     await db.setKv(`invite_lookup:${row.code}`, JSON.stringify(row));
@@ -168,7 +168,7 @@ async function bindInvite({ invitee, code, ip = '', fingerprint = '', deviceId =
         eligibleAt: new Date(now + COUNT_AFTER_MS).toISOString(),
         createdAt: new Date(now).toISOString(),
     };
-    await gistStore.appendJson(BIND_KIND, binding);
+    await storage.appendJson(BIND_KIND, binding);
     return binding;
 }
 
@@ -242,7 +242,7 @@ async function creditCommission({ sourceId, inviteeKey, coins } = {}) {
         if (commission < 1) return result;
 
         // Ghi ledger trước để webhook replay không cộng lại lần 2.
-        await gistStore.appendJson(LEDGER_KIND, {
+        await storage.appendJson(LEDGER_KIND, {
             sourceId: marker,
             bindingId: binding.id,
             inviterKey: binding.inviterKey,

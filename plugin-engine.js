@@ -1,8 +1,9 @@
 /**
  * Plugin engine — plugin viết bằng JavaScript (CommonJS), chạy trong Node vm sandbox.
  *
- * Admin dán link raw script trong Admin → Plugin. Script được tải về, lưu thành
- * 1 secret Gist, gist_id lưu ở DB. Khi restart/reload, engine đọc lại từ Gist.
+ * Admin dán link raw script trong Admin → Plugin. Script được tải về, lưu vào
+ * bảng plugin_sources (SQL) khi có DATABASE_URL. Khi restart/reload, engine đọc
+ * lại từ đó; không có SQL thì tải lại từ source_url (dev).
  *
  * Ngôn ngữ plugin: JavaScript / CommonJS — không cần build, không dependency.
  *
@@ -20,7 +21,7 @@ const vm = require('vm');
 const express = require('express');
 const crypto = require('crypto');
 const db = require('./database');
-const github = require('./github');
+const storage = require('./sql-store');
 const services = require('./services');
 const economy = require('./economy');
 const weekly = require('./weekly');
@@ -230,13 +231,16 @@ function unload(id) {
 }
 
 // ==================== LOAD ====================
-async function loadPlugin(row) {
+async function loadPlugin(row, { code: providedCode } = {}) {
     const pluginId = String(row.id);
-    let code;
+    let code = providedCode;
     try {
-        code = row.gist_id
-            ? await github.readGistFile(row.gist_id, row.gist_filename)
-            : await fetchScript(row.source_url);
+        if (!code && storage.useSql()) {
+            const saved = await storage.getPluginSource(pluginId);
+            if (saved) code = saved.code;
+        }
+        // Không có bản lưu SQL (dev hoặc plugin cũ chưa migrate) -> tải từ source_url.
+        if (!code) code = await fetchScript(row.source_url);
     } catch (e) {
         await db.updatePlugin(pluginId, { error: e.message }).catch(() => {});
         unload(pluginId);
@@ -686,8 +690,9 @@ function apiFor(pluginId) {
 async function remove(id) {
     const pluginId = String(id);
     unload(pluginId);
-    const row = await db.getPlugin(pluginId);
-    if (row && row.gist_id) await github.deleteGist(row.gist_id);
+    await storage.deletePluginSource(pluginId).catch(e => {
+        console.error(`[plugin:${pluginId}] không xoá được source SQL:`, e.message);
+    });
     await db.deletePlugin(pluginId);
 }
 

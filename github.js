@@ -90,17 +90,30 @@ async function createGist(filename, content, description) {
     throw lastError;
 }
 
-/** Đọc nội dung 1 file trong gist (xử lý cả trường hợp bị truncate). */
-async function readGistFile(gistId, filename) {
-    const gist = await gh(`/gists/${gistId}`);
-    const file = gist.files && gist.files[filename];
-    if (!file) throw new Error(`Không tìm thấy file "${filename}" trong gist.`);
+async function readGistBody(file) {
     if (file.truncated && file.raw_url) {
         const res = await fetch(file.raw_url, { headers: { 'User-Agent': 'asynctas-shop' } });
         if (!res.ok) throw new Error('Không đọc được nội dung gist (raw).');
         return await res.text();
     }
     return file.content || '';
+}
+
+/** Đọc nội dung 1 file trong gist (xử lý cả trường hợp bị truncate). */
+async function readGistFile(gistId, filename) {
+    const gist = await gh(`/gists/${gistId}`);
+    const file = gist.files && gist.files[filename];
+    if (!file) throw new Error(`Không tìm thấy file "${filename}" trong gist.`);
+    return await readGistBody(file);
+}
+
+/** Đọc file ưu tiên, không có thì lấy file đầu tiên (dùng cho script migrate dữ liệu cũ). */
+async function readGistAnyFile(gistId, preferredFilename) {
+    const gist = await gh(`/gists/${gistId}`);
+    const files = (gist && gist.files) || {};
+    const name = files[preferredFilename] ? preferredFilename : Object.keys(files)[0];
+    if (!name) throw new Error('Gist không có file nào.');
+    return await readGistBody(files[name]);
 }
 
 async function writeGistFile(gistId, filename, content) {
@@ -124,4 +137,4 @@ function parseLines(content) {
         .filter(line => line.length > 0 && !line.startsWith('#'));
 }
 
-module.exports = { hasToken, getLastError, safeFilename, createGist, readGistFile, writeGistFile, deleteGist, parseLines };
+module.exports = { hasToken, getLastError, safeFilename, createGist, readGistFile, readGistAnyFile, writeGistFile, deleteGist, parseLines };

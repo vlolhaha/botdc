@@ -9,7 +9,7 @@ const services = require('./services');
 const web = require('./web');
 const cloudManager = require('./cloud-manager/router');
 const weekly = require('./weekly');
-const gistStore = require('./gist-store');
+const storage = require('./sql-store');
 const shop = require('./shop');
 const meowsShop = require('./meows-shop');
 const giftcodes = require('./giftcodes');
@@ -621,7 +621,7 @@ app.post('/redeem/claim', express.json(), async (req, res) => {
         try {
             period = await weekly.getLinkPeriod();
             weeklyCount = await db.incrementLinkCount(user_id, period);
-            await gistStore.recordLink(user_id, provider, period);
+            await storage.recordLink(user_id, provider, period);
         } catch (e) {
             console.error('[WEB] không cập nhật được BXH vượt link:', e.message);
         }

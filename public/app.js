@@ -3574,7 +3574,7 @@ $('#cloud-buy-btn').addEventListener('click', async e => {
   const { provider, backend } = cloudSelection();
   if (blockIfOutOfStock(provider, box)) { btn.disabled = false; return; }
   const inputData = $('#cloud-input').value;
-  const share = provider !== 'UG' && !!$('#cloud-share')?.checked;
+  const share = provider !== 'UG' && provider !== 'CP' && !!$('#cloud-share')?.checked;
   const shareHours = 12;
   try {
     const data = await api('/api/device/buycloud', {
@@ -5302,7 +5302,7 @@ async function loadAdminOverview() {
     <div class="card stat">${icon('users', 20)}<div><b>${num(s.users)}</b><small>${esc(t('admin.userCount', { count: num(s.linked) }))}</small></div></div>
     <div class="card stat">${icon('shop', 20)}<div><b>${num(s.items)}</b><small>${esc(t('admin.products'))}</small></div></div>
     <div class="card stat">${icon('orders', 20)}<div><b>${num(s.purchases)}</b><small>${esc(t('admin.orders'))}</small></div></div>
-    <div class="card stat">${icon('coin', 20)}<div><b>${num(s.revenue)}</b><small>${esc(t('admin.coinSold', { source: s.gistEnabled ? 'Gist' : 'Local' }))}</small></div></div>`;
+    <div class="card stat">${icon('coin', 20)}<div><b>${num(s.revenue)}</b><small>${esc(t('admin.coinSold', { source: s.gistEnabled ? 'Postgres' : 'Local' }))}</small></div></div>`;
   $('#admin-purchases').innerHTML = data.recentPurchases.length
     ? data.recentPurchases.map(p => `<div class="mini-row"><span>${esc(p.itemName)} ×${p.quantity}</span><b>${num(p.totalPrice)} xu</b></div>`).join('')
     : `<div class="empty">${esc(t('admin.noOrders'))}</div>`;

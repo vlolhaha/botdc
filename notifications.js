@@ -4,12 +4,12 @@
  */
 'use strict';
 const db = require('./database');
-const gistStore = require('./gist-store');
+const storage = require('./sql-store');
 
 const KV_KEY = 'admin_notification';
 const DEFAULT_TTL_MS = 10 * 60 * 1000;
 const MAX_MESSAGE_LENGTH = 500;
-// Thông báo riêng cho từng user (vd. được duyệt seller) lưu trong Gist 7 ngày.
+// Thông báo riêng cho từng user (vd. được duyệt seller) lưu trong SQL store 7 ngày.
 const NOTICE_NAMESPACE = 'user_notices';
 const NOTICE_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 
@@ -71,8 +71,8 @@ async function publish({ message, by = '', ttlMs = DEFAULT_TTL_MS } = {}) {
     return { notification, discord };
 }
 
-// Trang web poll /api/notification mỗi 5s/user. Không đọc Gist mỗi lần:
-// cache chung 60s (chỉ 1 request Gist/phút/instance), ghi mới thì xoá cache.
+// Trang web poll /api/notification mỗi 5s/user. Không đọc kho mỗi lần:
+// cache chung 60s (chỉ 1 request kho/phút/instance), ghi mới thì xoá cache.
 const NOTICES_CACHE_MS = 60 * 1000;
 let noticesCache = { at: 0, rows: [] };
 
@@ -80,16 +80,16 @@ async function readNoticeRows() {
     const now = Date.now();
     if (noticesCache.at && now - noticesCache.at < NOTICES_CACHE_MS) return noticesCache.rows;
     try {
-        const loaded = await gistStore.readJson(NOTICE_NAMESPACE, []);
+        const loaded = await storage.readJson(NOTICE_NAMESPACE, []);
         noticesCache = { at: now, rows: Array.isArray(loaded) ? loaded : [] };
     } catch (e) {
-        // Gist lỗi: giữ cache cũ. Trước đây chỗ này ghi cache rỗng 60s nên
+        // Kho lỗi: giữ cache cũ. Trước đây chỗ này ghi cache rỗng 60s nên
         // thông báo còn hạn biến mất tạm thời khỏi menu chuông.
     }
     return noticesCache.rows;
 }
 
-/** Lưu 1 thông báo riêng cho user vào Gist (tồn tại 7 ngày mặc định). */
+/** Lưu 1 thông báo riêng cho user vào SQL store (tồn tại 7 ngày mặc định). */
 async function pushUserNotice(userId, message, { ttlMs = NOTICE_TTL_MS } = {}) {
     const id = String(userId || '').trim();
     if (!id) return null;
@@ -102,8 +102,8 @@ async function pushUserNotice(userId, message, { ttlMs = NOTICE_TTL_MS } = {}) {
         expiresAt: new Date(Date.now() + Math.max(60 * 1000, Number(ttlMs) || NOTICE_TTL_MS)).toISOString(),
     };
     // Không giới hạn theo số lượng: thông báo phải sống đủ 7 ngày, cap 1000
-    // trước đây đẩy thông báo còn hạn ra khỏi Gist. Dòng hết hạn được dọn khi ghi.
-    await gistStore.appendJson(NOTICE_NAMESPACE, entry, 0);
+    // trước đây đẩy thông báo còn hạn ra khỏi kho. Dòng hết hạn được dọn khi ghi.
+    await storage.appendJson(NOTICE_NAMESPACE, entry, 0);
     noticesCache = { at: 0, rows: [] }; // lần đọc sau lấy dữ liệu mới
     return entry;
 }

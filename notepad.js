@@ -1,17 +1,18 @@
 /**
- * Notepad: ghi chú cá nhân lưu nội dung trên GitHub Gist.
+ * Notepad: ghi chú cá nhân.
  *
- * - Mỗi ghi chú = 1 Gist (secret) + metadata nhỏ trong KV
- *   `notepad:<ownerId>:<noteId>` -> JSON { id, ownerId, title, size, gistId, gistUrl, ... }.
- * - List chỉ đọc metadata, không tải toàn bộ nội dung.
- * - Giới hạn 5MB cho MỘT ghi chú (tính theo byte UTF-8 của nội dung).
- * - Không có GITHUB_TOKEN (dev/demo) thì lưu nội dung trong KV `notepad_content:<id>`
- *   giống fallback local của gist-store.
+ * - Có DATABASE_URL -> lưu metadata + nội dung trong bảng `notepad_notes`
+ *   (PostgreSQL / TiDB Cloud), xem migrations/001_gist_to_postgres.sql.
+ * - Không có        -> fallback KV local như trước (dev/test): metadata
+ *   `notepad:<ownerId>:<noteId>` -> JSON, nội dung `notepad_content:<id>`.
+ *
+ * Giới hạn 5MB cho MỘT ghi chú (tính theo byte UTF-8 của nội dung), kiểm ở đây
+ * và thêm CHECK ở DB. Không còn đọc/ghi GitHub Gist lúc chạy.
  */
 'use strict';
 const crypto = require('crypto');
 const db = require('./database');
-const github = require('./github');
+const store = require('./sql-store');
 
 const MAX_NOTE_BYTES = 5 * 1024 * 1024;
 const NOTE_PREFIX = 'notepad:';
@@ -31,14 +32,20 @@ function noteKey(ownerId, noteId) {
     return `${NOTE_PREFIX}${String(ownerId)}:${String(noteId)}`;
 }
 
-function contentFilename(noteId) {
-    return `note-${String(noteId)}.txt`;
+function contentKey(noteId) {
+    return `${CONTENT_PREFIX}${String(noteId)}`;
 }
 
 function httpError(message, status = 400) {
     const err = new Error(message);
     err.status = status;
     return err;
+}
+
+function validNoteId(noteId) {
+    const id = String(noteId || '');
+    if (!ID_RE.test(id)) throw httpError('Ghi chú không hợp lệ.', 400);
+    return id;
 }
 
 /** Chuẩn hoá + kiểm tra input ghi chú; ném lỗi 400/413 rõ ràng. */
@@ -63,7 +70,7 @@ function parseMeta(raw) {
     } catch (e) { return null; }
 }
 
-/** Metadata công khai (không kèm nội dung/Gist ID nội bộ). */
+/** Metadata công khai (không kèm nội dung). */
 function publicNote(row) {
     if (!row) return null;
     return {
@@ -75,29 +82,9 @@ function publicNote(row) {
     };
 }
 
-async function saveContent(meta, content) {
-    if (github.hasToken()) {
-        if (!meta.gistId) {
-            const gist = await github.createGist(contentFilename(meta.id), content, `ASYNCTAS notepad ${meta.id}`);
-            return { gistId: gist.id, gistUrl: gist.url };
-        }
-        await github.writeGistFile(meta.gistId, contentFilename(meta.id), content);
-        return { gistId: meta.gistId, gistUrl: meta.gistUrl };
-    }
-    await db.setKv(`${CONTENT_PREFIX}${meta.id}`, content);
-    return { gistId: null, gistUrl: '' };
-}
-
-async function readContent(meta) {
-    if (meta.gistId && github.hasToken()) {
-        return await github.readGistFile(meta.gistId, contentFilename(meta.id));
-    }
-    return (await db.getKv(`${CONTENT_PREFIX}${meta.id}`)) || '';
-}
-
 async function getMeta(ownerId, noteId) {
-    const id = String(noteId || '');
-    if (!ID_RE.test(id)) throw httpError('Ghi chú không hợp lệ.', 400);
+    const id = validNoteId(noteId);
+    if (store.useSql()) return await store.getNoteMeta(ownerId, id);
     return parseMeta(await db.getKv(noteKey(ownerId, id)));
 }
 
@@ -114,23 +101,18 @@ async function createNote(ownerId, input) {
     const owner = String(ownerId || '').trim();
     if (!owner) throw httpError('Bạn cần đăng nhập.', 401);
     const { title, content, size } = validateNoteInput(input);
-    const meta = {
-        id: newNoteId(),
-        ownerId: owner,
-        title,
-        size,
-        gistId: null,
-        gistUrl: '',
-        createdAt: new Date().toISOString(),
-        updatedAt: new Date().toISOString(),
-    };
-    const saved = await saveContent(meta, content);
-    Object.assign(meta, saved);
+    const now = new Date().toISOString();
+    const meta = { id: newNoteId(), ownerId: owner, title, size, createdAt: now, updatedAt: now };
+
+    if (store.useSql()) return await store.createNote(meta, content);
+
+    await db.setKv(contentKey(meta.id), content);
     await db.setKv(noteKey(owner, meta.id), JSON.stringify(meta));
     return meta;
 }
 
 async function listNotes(ownerId) {
+    if (store.useSql()) return await store.listNotes(ownerId);
     const prefix = `${NOTE_PREFIX}${String(ownerId)}:`;
     const rows = await db.listKv(prefix);
     return rows
@@ -140,8 +122,14 @@ async function listNotes(ownerId) {
 }
 
 async function getNote(ownerId, noteId) {
-    const meta = await requireOwned(ownerId, noteId);
-    const content = await readContent(meta);
+    const id = validNoteId(noteId);
+    if (store.useSql()) {
+        const row = await store.getNote(ownerId, id);
+        if (!row) throw httpError('Không tìm thấy ghi chú.', 404);
+        return { ...publicNote(row.meta), content: row.content };
+    }
+    const meta = await requireOwned(ownerId, id);
+    const content = (await db.getKv(contentKey(meta.id))) || '';
     return { ...publicNote(meta), content };
 }
 
@@ -165,15 +153,15 @@ async function updateNote(ownerId, noteId, input) {
         // Đọc lại metadata TRONG lock để không dùng bản cũ.
         const meta = await requireOwned(ownerId, noteId);
         const { title, content, size } = validateNoteInput(input);
-        const saved = await saveContent(meta, content);
-        const next = {
-            ...meta,
-            title,
-            size,
-            gistId: saved.gistId || meta.gistId || null,
-            gistUrl: saved.gistUrl || meta.gistUrl || '',
-            updatedAt: new Date().toISOString(),
-        };
+
+        if (store.useSql()) {
+            const next = await store.updateNote(ownerId, meta.id, { title, size, content });
+            if (!next) throw httpError('Không tìm thấy ghi chú.', 404);
+            return next;
+        }
+
+        await db.setKv(contentKey(meta.id), content);
+        const next = { ...meta, title, size, updatedAt: new Date().toISOString() };
         await db.setKv(noteKey(ownerId, next.id), JSON.stringify(next));
         return next;
     });
@@ -181,9 +169,11 @@ async function updateNote(ownerId, noteId, input) {
 
 async function deleteNote(ownerId, noteId) {
     const meta = await requireOwned(ownerId, noteId);
-    // Xoá Gist trước; Gist lỗi vẫn cho xoá metadata để user không bị kẹt.
-    if (meta.gistId && github.hasToken()) await github.deleteGist(meta.gistId);
-    await db.deleteKv(`${CONTENT_PREFIX}${meta.id}`);
+    if (store.useSql()) {
+        await store.deleteNote(ownerId, meta.id);
+        return { id: meta.id };
+    }
+    await db.deleteKv(contentKey(meta.id));
     await db.deleteKv(noteKey(ownerId, meta.id));
     return { id: meta.id };
 }

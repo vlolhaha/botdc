@@ -117,9 +117,9 @@ test('chat retention: tin cũ hơn 15 ngày bị prune khi ghi và bị lọc kh
     // Ghi qua addMessage: prune thật khỏi file.
     await gistStore.addMessage(old);
     await gistStore.addMessage(fresh);
-    const stored = JSON.parse(fs.readFileSync(path.join(TMP_DIR, 'gist-chat.json'), 'utf8'));
-    assert.equal(stored.messages.some(m => m.id === 'old-1'), false);
-    assert.equal(stored.messages.some(m => m.id === 'new-1'), true);
+    const stored = await gistStore.readJson('chat');
+    assert.equal(stored.some(m => m.id === 'old-1'), false);
+    assert.equal(stored.some(m => m.id === 'new-1'), true);
 });
 
 // ==================== CHAT: ADMIN ENV LUÔN CÓ TRONG DANH BẠ ====================

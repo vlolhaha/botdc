@@ -5,8 +5,7 @@ const crypto = require('crypto');
 const nodeFetch = require('node-fetch');
 const { SocksProxyAgent } = require('socks-proxy-agent');
 const db = require('./database');
-const github = require('./github');
-const gistStore = require('./gist-store');
+const storage = require('./sql-store');
 
 // Dùng www: host không-www bị Cloudflare trả 403 "Just a moment..." khi gọi
 // từ server, làm mua trial trong Cloud Manager / Buy Device lỗi 403.
@@ -655,24 +654,18 @@ async function buildUgInjectSnippet(ug) {
         ');',
     ].join('\n');
 
-    // Mỗi lần mua tạo 1 gist secret mới chứa đúng script của lần đó.
-    const filename = `asynctas-ugphone-${crypto.randomBytes(6).toString('hex')}.js`;
+    // Mỗi lần mua lưu script vào kho SQL rồi trả URL công khai (id ngẫu nhiên 128-bit)
+    // thay cho gist secret như trước. Không có DATABASE_URL thì trả script inline.
     let rawUrl = null;
     let error = null;
     try {
-        const gist = await github.createGist(filename, content, 'ASYNCTAS UGPhone localStorage import');
-        const gistFile = gist.filename || filename;
-        rawUrl = `${String(gist.url || '').replace('https://gist.github.com/', 'https://gist.githubusercontent.com/').replace(/\/$/, '')}/raw/${gistFile}`;
+        if (!storage.useSql()) throw new Error('Chưa cấu hình DATABASE_URL để lưu script UGPhone.');
+        const base = String(process.env.RENDER_DOMAIN || '').replace(/\/$/, '');
+        if (!base) throw new Error('Chưa cấu hình RENDER_DOMAIN để tạo link script UGPhone.');
+        const id = await storage.putSnippet(content, 7 * 86400000);
+        rawUrl = `${base}/api/ug-inject/${id}`;
     } catch (e) {
         error = e.message;
-        // Thử lại lần 2 với tên file/description đơn giản (GitHub đôi khi trả 422 Validation Failed).
-        try {
-            const gist = await github.createGist('asynctas-ugphone.js', content, 'ASYNCTAS UGPhone');
-            rawUrl = `${String(gist.url || '').replace('https://gist.github.com/', 'https://gist.githubusercontent.com/').replace(/\/$/, '')}/raw/${gist.filename || 'asynctas-ugphone.js'}`;
-            error = null;
-        } catch (e2) {
-            error = `${error} | retry: ${e2.message}`;
-        }
     }
 
     if (rawUrl) {
@@ -684,7 +677,7 @@ async function buildUgInjectSnippet(ug) {
         };
     }
 
-    // Vẫn trả script để có nút Copy ngay cả khi GitHub đang lỗi.
+    // Vẫn trả script để có nút Copy ngay cả khi kho chưa sẵn sàng.
     return {
         snippet: `eval(atob('${Buffer.from(content).toString('base64')}'));`,
         rawUrl: null,
@@ -1873,7 +1866,7 @@ async function getVmosCloudOfficialState({
     webStatusFetcher = fetchHanamiWebStatus,
     toWebState = hanamiWebStatusToState,
     ttlMs = VMOS_STATUS_TTL_MS,
-    store = gistStore,
+    store = storage,
 } = {}) {
     const now = Date.now();
     if (!force && vmosOfficialCache && now - vmosOfficialCache.at < ttlMs) {
@@ -2258,7 +2251,7 @@ async function getVsphoneCloudOfficialState({
     force = false,
     stockFetcher = fetchVsphoneCloudStock,
     ttlMs = VSPHONE_STATUS_TTL_MS,
-    store = gistStore,
+    store = storage,
     enabled = vsphoneOfficialReady(),
 } = {}) {
     if (!enabled) return null;
@@ -2353,7 +2346,7 @@ async function getCloudStatus({
     statusFetcher = fetchMeowsCloudStatus,
     vmosFetcher = fetchVmosTrialAvailability,
     vmosStateFetcher = getVmosCloudOfficialState,
-    store = gistStore,
+    store = storage,
     ttlMs = VMOS_STATUS_TTL_MS,
 } = {}) {
     const now = Date.now();
@@ -2410,7 +2403,7 @@ async function runCloudStatusProbeJob({
     force = true,
     fetcher = fetchVmosTrialAvailability,
     stateFetcher = getVmosCloudOfficialState,
-    store = gistStore,
+    store = storage,
     dbLayer = db,
 } = {}) {
     if (cloudStatusJobPromise) return cloudStatusJobPromise;

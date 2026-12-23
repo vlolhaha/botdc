@@ -11,7 +11,7 @@ Module._load = function (request, parent, isMain) {
     if (request === 'express') {
       return { Router: () => new Proxy({}, { get: () => () => {} }) };
     }
-    if (['./database', './shop', './github', './gist-store', './plugin-engine', './utils'].includes(request)) {
+    if (['./database', './shop', './github', './sql-store', './gist-store', './plugin-engine', './utils'].includes(request)) {
       return {};
     }
   }

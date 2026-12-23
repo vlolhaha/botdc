@@ -2,7 +2,7 @@
  * Web dashboard: API + phục vụ giao diện tĩnh.
  *
  * Đăng ký / đăng nhập tài khoản web riêng, liên kết Discord bằng token 64 ký tự,
- * shop (kho lưu trên GitHub Gist), mua device, nhiệm vụ vượt link, bảng xếp hạng,
+ * shop (kho lưu PostgreSQL khi có DATABASE_URL), mua device, nhiệm vụ vượt link, bảng xếp hạng,
  * chuyển coin, hồ sơ và trang admin.
  */
 const express = require('express');
@@ -19,6 +19,7 @@ const linkProviders = require('./link-providers');
 const economy = require('./economy');
 const card2k = require('./card2k');
 const marketplace = require('./marketplace');
+const sqlStore = require('./sql-store');
 const gmailTasks = require('./gmail-tasks');
 const meowsShop = require('./meows-shop');
 const giftcodes = require('./giftcodes');
@@ -3728,9 +3729,10 @@ router.post('/api/admin/items', requireAdmin, ah(async (req, res) => {
     if (price < 1) return res.status(400).json({ error: 'Giá phải lớn hơn 0.' });
     if (logoUrl && !validHttpUrl(logoUrl)) return res.status(400).json({ error: 'Logo phải là link http(s).' });
 
-    const stockInfo = await shop.createStock(name, accounts);
+    const itemId = randomId();
+    const stockInfo = await shop.createStock(name, accounts, itemId);
     const item = await db.createShopItem({
-        id: randomId(),
+        id: itemId,
         name,
         description,
         price,
@@ -3784,6 +3786,7 @@ router.delete('/api/admin/items/:id', requireAdmin, ah(async (req, res) => {
     if (meowsShop.isApiItemId(req.params.id)) {
         return res.status(400).json({ error: 'Hàng API Meows là hàng hệ thống, chỉ có thể tắt bán (active=false).' });
     }
+    await shop.deleteStock(req.params.id);
     await db.deleteShopItem(req.params.id);
     res.json({ ok: true });
 }));
@@ -4535,18 +4538,17 @@ router.post('/api/admin/plugins', requireAdmin, ah(async (req, res) => {
 
     const code = await pluginEngine.fetchScript(sourceUrl);
     const filename = github.safeFilename(`${name}-plugin`);
-    const gist = await github.createGist(filename, code, `ASYNCTAS plugin • ${name}`);
     const row = await db.createPlugin({
         id: randomId(),
         name,
         source_url: sourceUrl,
-        gist_id: gist.id,
-        gist_filename: gist.filename,
         enabled: true,
     });
-    const meta = await pluginEngine.loadPlugin(row);
+    // Có SQL thì lưu source bền; không có thì engine tải lại từ source_url mỗi lần load.
+    if (sqlStore.useSql()) await sqlStore.putPluginSource(row.id, filename, code);
+    const meta = await pluginEngine.loadPlugin(row, { code });
     hook('web:plugin:installed', { id: row.id, name: row.name, meta });
-    res.json({ ok: true, plugin: { id: row.id, name: row.name, gistUrl: gist.url }, runtime: meta });
+    res.json({ ok: true, plugin: { id: row.id, name: row.name, gistUrl: null, storage: sqlStore.mode() }, runtime: meta });
 }));
 
 router.post('/api/admin/plugins/:id/reload', requireAdmin, ah(async (req, res) => {
@@ -4563,15 +4565,11 @@ router.post('/api/admin/plugins/:id/source', requireAdmin, ah(async (req, res) =
     if (!row) return res.status(404).json({ error: 'Không tìm thấy plugin.' });
     const sourceUrl = String(req.body.url || row.source_url || '').trim();
     const code = await pluginEngine.fetchScript(sourceUrl);
-    if (row.gist_id) {
-        await github.writeGistFile(row.gist_id, row.gist_filename, code);
-    } else {
-        const gist = await github.createGist(github.safeFilename(`${row.name}-plugin`), code, `ASYNCTAS plugin • ${row.name}`);
-        row.gist_id = gist.id;
-        row.gist_filename = gist.filename;
+    if (sqlStore.useSql()) {
+        await sqlStore.putPluginSource(row.id, github.safeFilename(`${row.name}-plugin`), code);
     }
-    await db.updatePlugin(row.id, { source_url: sourceUrl, gist_id: row.gist_id, gist_filename: row.gist_filename });
-    const meta = await pluginEngine.loadPlugin({ ...row, source_url: sourceUrl });
+    await db.updatePlugin(row.id, { source_url: sourceUrl });
+    const meta = await pluginEngine.loadPlugin({ ...row, source_url: sourceUrl }, { code });
     hook('web:plugin:source', { id: row.id, name: row.name, sourceUrl, meta });
     res.json({ ok: true, runtime: meta });
 }));
@@ -5119,31 +5117,42 @@ for (const [method, route] of MARKETPLACE_ALIASES) router[method](route, forward
 // BXH tuần: count >= 5 mới được lên bảng và nhận thưởng.
 router.use(marketplace.router);
 
+// Script nạp localStorage UGPhone: id 128-bit ngẫu nhiên, ai có link mới đọc được.
+// Không cần đăng nhập vì snippet được eval trong console của người mua.
+router.get('/api/ug-inject/:id', ah(async (req, res) => {
+    if (!rateLimit(`ug-inject:${req.ip || 'unknown'}`, 120, 60 * 1000)) {
+        return res.status(429).type('text/plain').send('Quá nhiều lần tải, thử lại sau.');
+    }
+    const id = String(req.params.id || '');
+    if (!/^[a-f0-9]{32}$/.test(id)) return res.status(404).type('text/plain').send('Not found');
+    const content = await sqlStore.getSnippet(id);
+    if (!content) return res.status(404).type('text/plain').send('Not found');
+    res.set('Cache-Control', 'no-store');
+    res.set('X-Content-Type-Options', 'nosniff');
+    res.type('application/javascript').send(content);
+}));
+
 // ==================== DEBUG GITHUB (cần đăng nhập) ====================
 // Tự tạo 1 gist test rồi xóa, trả nguyên response lỗi để xác định đúng nguyên nhân 422.
+// Giữ nguyên path cũ cho FE/bookmark; nay kiểm tra kho SQL thay vì tạo gist test.
 router.get('/api/debug/github', requireAdmin, ah(async (req, res) => {
     if (!rateLimit(`debug:${req.ip || 'unknown'}`, 10, 60 * 1000, isWhitelistedAdminIp(req))) {
         return res.status(429).json({ error: 'Quá nhiều lần gọi debug, thử lại sau.' });
     }
-    const before = github.getLastError();
-    let created = null;
-    let createError = null;
+    let storage = null;
+    let storageError = null;
     try {
-        created = await github.createGist(
-            `asynctas-debug-${Date.now().toString(16)}.js`,
-            '// ASYNCTAS gist debug\nconsole.log("ok");\n',
-            'ASYNCTAS debug',
-        );
+        storage = await sqlStore.diagnose();
     } catch (e) {
-        createError = { message: e.message, raw: github.getLastError() };
+        storageError = { message: e.message };
     }
-    if (created) await github.deleteGist(created.id).catch(() => {});
     res.json({
+        mode: sqlStore.mode(),
+        storage,
+        storageError,
         hasToken: github.hasToken(),
         tokenPrefix: String(process.env.GITHUB_TOKEN || '').trim().slice(0, 4),
-        created,
-        createError,
-        previousError: before,
+        note: 'Gist chỉ còn dùng cho script migrate; runtime dùng PostgreSQL hoặc file local.',
     });
 }));
 
@@ -5178,6 +5187,7 @@ async function invokeApi(method, routePath, options = {}) {
         status(code) { this.statusCode = Number(code) || 200; return this; },
         json(value) { this.body = value; this.sent = true; return this; },
         send(value) { this.body = value; this.sent = true; return this; },
+        type(value) { this.headers['Content-Type'] = String(value); return this; },
         set(key, value) { this.headers[String(key)] = value; return this; },
         setHeader(key, value) { this.headers[String(key)] = value; return this; },
         cookie() { return this; },

@@ -38,6 +38,14 @@
       </div>
     </div>
 
+    <div id="session-restore" class="session-restore">
+      <div class="session-restore-spinner" aria-hidden="true"></div>
+      <div class="session-restore-title" data-i18n="auth.restoringTitle">Đang khôi phục phiên...</div>
+      <p class="muted" data-i18n="auth.restoringHint">Đang kiểm tra đăng nhập, vui lòng chờ một chút.</p>
+    </div>
+
+    <div id="auth-main" class="auth-main hidden">
+
     <div class="auth-tabs">
       <button class="auth-tab active" data-tab="login" data-i18n="auth.login">Đăng nhập</button>
       <button class="auth-tab" data-tab="register" data-i18n="auth.register">Đăng ký</button>
@@ -96,6 +104,7 @@
     </div>
 
     <p class="auth-hint" data-i18n="auth.hint">Tên đăng nhập phải có ít nhất 1 chữ cái. Dùng lệnh /token trong Discord để lấy token có hạn 30 ngày. Nếu đã bật 2FA, nhập thêm mã 6 chữ số (web hoặc lệnh /2fa).</p>
+    </div>
   </div>
 </div>
 
@@ -2477,7 +2486,11 @@ ERRORS: {"error":"..."} với HTTP 4xx/5xx</pre>
     <button id="chat-back" class="chat-back btn btn-ghost btn-sm"><span class="ico" data-icon="back"></span><span data-i18n="chat.back">Danh bạ</span></button>
     <div id="chat-with-label" class="chat-with-label"></div>
     <div id="chat-messages" class="chat-messages"></div>
-    <form id="chat-form" class="chat-form">
+    <div id="chat-attach-preview" class="chat-attach-preview hidden"></div>
+    <form id="chat-form" class="chat-form chat-form-rich">
+      <input id="chat-file" type="file" class="hidden" accept="image/*,audio/*,video/mp4,video/webm,application/pdf,text/plain,.zip" />
+      <button id="chat-attach-btn" class="icon-btn chat-tool-btn" type="button" title="Đính kèm file/ảnh"><span class="ico" data-icon="file"></span></button>
+      <button id="chat-record-btn" class="icon-btn chat-tool-btn" type="button" title="Ghi âm"><span class="ico" data-icon="mic"></span></button>
       <input id="chat-input" data-i18n-placeholder="chat.inputPlaceholder" placeholder="Nhập tin nhắn..." autocomplete="off" />
       <button id="chat-send" class="btn btn-primary" type="submit"><span class="ico" data-icon="send"></span><span data-i18n="chat.send">Gửi</span></button>
     </form>

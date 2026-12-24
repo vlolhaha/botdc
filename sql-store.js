@@ -21,7 +21,8 @@ const SCHEMA_PATH = path.join(__dirname, 'migrations', '001_gist_to_postgres.sql
 const ENTRY_TABLE = 'store_entries';
 
 const KINDS = {
-    chat: { field: 'messages', days: 15, local: 'gist-chat.json' },
+    // Tin nhắn cloud chỉ giữ 7 ngày; khi prune vẫn giữ 1 tin mới nhất / hội thoại (client lưu tiếp).
+    chat: { field: 'messages', days: 7, local: 'gist-chat.json' },
     orders: { field: 'orders', days: 7, local: 'gist-orders.json' },
     links: { field: 'links', days: 7, local: 'gist-links.json' },
     // Trạng thái VMOS + VSPhone do job nền ghi mỗi 5 phút; web/bot chỉ đọc làm fallback.
@@ -468,14 +469,13 @@ async function pruneOld(namespace, dateField = 'createdAt', days = 7) {
 
 // ==================== CHAT ====================
 /**
- * Đọc chat còn hạn (15 ngày). Ghi thì prune thật trong addMessage;
- * đọc chỉ lọc để không phải ghi lại mỗi lần xem.
+ * Đọc chat từ cloud. Cloud chỉ giữ 7 ngày + 1 tin mới nhất / hội thoại (pruneChat);
+ * không lọc thêm theo ngày ở đây để giữ được "tin mới nhất" neo hội thoại.
+ * Tin cũ hơn được lưu phía client (localStorage).
  */
 async function listMessages() {
     const data = await read('chat');
-    const days = config('chat').days;
-    const cutoff = days ? Date.now() - days * 86400000 : 0;
-    const rows = (data.messages || []).filter(m => !cutoff || !timestamp(m) || timestamp(m) >= cutoff);
+    const rows = (data.messages || []).filter(Boolean);
     return rows.slice().sort((a, b) => timestamp(a) - timestamp(b));
 }
 
@@ -487,6 +487,24 @@ async function listConversation(meId, partnerId) {
         (String(m.from) === partner && String(m.to) === me));
 }
 
+// Attachment chat: chỉ metadata + dữ liệu base64 (không có binary thô ngoài SQL).
+// Giới hạn 1MB (raw bytes) để không phình DB.
+const CHAT_ATTACHMENT_MAX_BYTES = 1024 * 1024;
+const CHAT_ATTACHMENT_MIME = /^(image\/[a-z0-9.+-]+|audio\/[a-z0-9.+-]+|video\/mp4|video\/webm|application\/pdf|text\/plain|application\/zip|application\/x-zip-compressed|application\/octet-stream)$/i;
+
+function sanitizeAttachment(att) {
+    if (!att || typeof att !== 'object') return null;
+    const name = String(att.name || 'file').slice(0, 120).replace(/[\r\n\t]/g, ' ').trim() || 'file';
+    const mime = String(att.mime || att.type || 'application/octet-stream').slice(0, 120).trim().toLowerCase();
+    if (!CHAT_ATTACHMENT_MIME.test(mime)) return null;
+    const data = String(att.data || '').replace(/\s+/g, '');
+    // base64 chuẩn (có thể có padding)
+    if (!data || !/^[A-Za-z0-9+/]+=*$/.test(data)) return null;
+    const size = Buffer.byteLength(data, 'base64');
+    if (!Number.isFinite(size) || size <= 0 || size > CHAT_ATTACHMENT_MAX_BYTES) return null;
+    return { name, mime, size, data };
+}
+
 async function addMessage(message) {
     const row = {
         id: message.id,
@@ -495,9 +513,67 @@ async function addMessage(message) {
         content: String(message.content || ''),
         createdAt: message.createdAt || new Date().toISOString(),
     };
+    const att = sanitizeAttachment(message.attachment);
+    if (att) row.attachment = att;
     await appendJson('chat', row, 0);
-    await pruneOld('chat', 'createdAt', config('chat').days);
+    await pruneChat(config('chat').days);
     return row;
+}
+
+/**
+ * Xoá tin > N ngày khỏi cloud, NHƯNG giữ lại 1 tin mới nhất của mỗi hội thoại
+ * (để danh bạ vẫn có mốc). Tin cũ được client lưu riêng.
+ */
+async function pruneChat(days = 7) {
+    const cutoffMs = Date.now() - (Number(days) || 7) * 86400000;
+    if (useSql()) {
+        await withTransaction(async client => {
+            await lockNamespace(client, 'chat');
+            const rows = await client.query(
+                'SELECT id, data, created_at FROM store_entries WHERE namespace = $1 ORDER BY id ASC',
+                ['chat'],
+            );
+            // id tin mới nhất mỗi cặp hội thoại
+            const latestByPair = new Map();
+            for (const r of rows.rows) {
+                const m = r.data || {};
+                const a = String(m.from || '');
+                const b = String(m.to || '');
+                const pair = a < b ? `${a}\t${b}` : `${b}\t${a}`;
+                const t = Date.parse(m.createdAt) || (r.created_at ? r.created_at.getTime() : 0) || 0;
+                const prev = latestByPair.get(pair);
+                if (!prev || t >= prev.t) latestByPair.set(pair, { id: r.id, t });
+            }
+            const keepIds = new Set([...latestByPair.values()].map(v => v.id));
+            const ids = rows.rows.filter(r => {
+                if (keepIds.has(r.id)) return false;
+                const t = Date.parse((r.data && r.data.createdAt)) || (r.created_at ? r.created_at.getTime() : 0);
+                return Number.isFinite(t) && t > 0 && t < cutoffMs;
+            }).map(r => r.id);
+            if (ids.length) {
+                await client.query('DELETE FROM store_entries WHERE id = ANY($1::bigint[])', [ids]);
+            }
+        });
+        return;
+    }
+    const data = normalize('chat', readLocal('chat'));
+    const rows = Array.isArray(data.messages) ? data.messages : [];
+    const latestByPair = new Map();
+    for (const m of rows) {
+        const a = String(m.from || '');
+        const b = String(m.to || '');
+        const pair = a < b ? `${a}\t${b}` : `${b}\t${a}`;
+        const t = Date.parse(m.createdAt) || 0;
+        const prev = latestByPair.get(pair);
+        if (!prev || t >= prev.t) latestByPair.set(pair, { id: m.id, t });
+    }
+    const keepIds = new Set([...latestByPair.values()].map(v => v.id));
+    data.messages = rows.filter(m => {
+        if (keepIds.has(m.id)) return true;
+        const t = Date.parse(m.createdAt) || 0;
+        return !t || t >= cutoffMs;
+    });
+    writeLocal('chat', data);
 }
 
 /**
@@ -835,6 +911,9 @@ module.exports = {
     listMessages,
     listConversation,
     addMessage,
+    pruneChat,
+    sanitizeAttachment,
+    CHAT_ATTACHMENT_MAX_BYTES,
     listContacts,
     listOrders,
     getOrder,

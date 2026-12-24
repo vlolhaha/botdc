@@ -884,10 +884,25 @@ function syncAcapchaForTab(name) {
 function showAuth() {
   $('#auth-screen').classList.remove('hidden');
   $('#app').classList.add('hidden');
+  // Hết giai đoạn khôi phục phiên -> hiện form đăng nhập thật.
+  $('#session-restore')?.classList.add('hidden');
+  $('#auth-main')?.classList.remove('hidden');
   closeChatPanel();
   closeSidebar();
   const active = $('.auth-tab.active');
   syncAcapchaForTab(active && active.dataset.tab ? active.dataset.tab : 'login');
+}
+
+function showSessionRestore(message, hint) {
+  $('#auth-screen').classList.remove('hidden');
+  $('#app').classList.add('hidden');
+  $('#auth-main')?.classList.add('hidden');
+  const box = $('#session-restore');
+  if (box) box.classList.remove('hidden');
+  const title = box?.querySelector('.session-restore-title');
+  const desc = box?.querySelector('p');
+  if (title && message) title.textContent = message;
+  if (desc && hint) desc.textContent = hint;
 }
 
 function showApp() {
@@ -6990,6 +7005,7 @@ $('#chat-toggle').addEventListener('click', e => { e.stopPropagation(); closeAva
 $('#chat-close').addEventListener('click', closeChatPanel);
 $('#chat-back').addEventListener('click', () => {
   state.chat.with = null;
+  clearPendingChatAttachment();
   applyChatBadge(null);
   $('#chat-conversation-view').classList.add('hidden');
   $('#chat-contacts-view').classList.remove('hidden');
@@ -7139,6 +7155,7 @@ function syncChatWith(rerender = true) {
 
 async function openChatWith(userId, display, badge = null) {
   if (!userId) { toast(t('chat.noContacts'), 'error'); return; }
+  clearPendingChatAttachment?.();
   state.chat.with = userId;
   state.chat.display = display || userId;
   // Mở từ đơn hàng/shop ngay sau khi vào trang: danh bạ có thể chưa tải xong.
@@ -7164,16 +7181,73 @@ async function openChatWith(userId, display, badge = null) {
   loadChatMessages();
 }
 
+const CHAT_CLIENT_MAX_AGE_MS = 30 * 86400000;
+const CHAT_CACHE_PREFIX = 'asynctas_chat_v1:';
+
+function chatCacheKey(me, partner) {
+  return CHAT_CACHE_PREFIX + String(me || '') + ':' + String(partner || '');
+}
+
+function pruneChatClientMessages(messages) {
+  const cutoff = Date.now() - CHAT_CLIENT_MAX_AGE_MS;
+  return (Array.isArray(messages) ? messages : []).filter((m) => {
+    const t = Date.parse(m && m.createdAt);
+    return !t || t >= cutoff;
+  });
+}
+
+function readChatCache(me, partner) {
+  try {
+    const raw = localStorage.getItem(chatCacheKey(me, partner));
+    if (!raw) return [];
+    return pruneChatClientMessages(JSON.parse(raw));
+  } catch (e) { return []; }
+}
+
+function writeChatCache(me, partner, messages) {
+  try {
+    const rows = pruneChatClientMessages(messages).slice(-500);
+    localStorage.setItem(chatCacheKey(me, partner), JSON.stringify(rows));
+  } catch (e) { /* quota/private mode: bỏ qua */ }
+}
+
+function mergeChatMessages(serverMessages, cachedMessages) {
+  const map = new Map();
+  for (const m of pruneChatClientMessages(cachedMessages)) {
+    if (m && m.id) map.set(String(m.id), m);
+  }
+  for (const m of pruneChatClientMessages(serverMessages)) {
+    if (m && m.id) map.set(String(m.id), { ...(map.get(String(m.id)) || {}), ...m });
+  }
+  return [...map.values()].sort((a, b) => String(a.createdAt || '').localeCompare(String(b.createdAt || '')));
+}
+
+function mergeCurrentChat(serverMessages) {
+  const me = state.user && (state.user.id || state.user.userId);
+  const partner = state.chat.with;
+  const cached = (me && partner) ? readChatCache(me, partner) : [];
+  const merged = mergeChatMessages(serverMessages, cached);
+  if (me && partner) writeChatCache(me, partner, merged);
+  return merged;
+}
+
 async function loadChatMessages(silent = false) {
   if (!state.chat.with) return;
   const root = $('#chat-messages');
-  if (!silent || !state.chat.messages.length) root.innerHTML = `<div class="empty">${esc(t('common.loading'))}</div>`;
+  const me = state.user && (state.user.id || state.user.userId);
+  // Hiện cache local ngay để không mất tin cũ đã bị cloud xoá (>7 ngày).
+  if (!silent || !state.chat.messages.length) {
+    const cached = (me && state.chat.with) ? readChatCache(me, state.chat.with) : [];
+    if (cached.length) { state.chat.messages = cached; renderChatMessages(); }
+    else root.innerHTML = `<div class="empty">${esc(t('common.loading'))}</div>`;
+  }
   try {
     const data = await api(`/api/messages?with=${encodeURIComponent(state.chat.with)}`);
-    const incoming = (data.messages || []).filter(m =>
+    const serverMessages = data.messages || [];
+    const incoming = serverMessages.filter(m =>
       !isOwnMessage(m) && !state.chat.messages.some(old => String(old.id) === String(m.id)));
     if (silent && incoming.length) playNotificationSound();
-    state.chat.messages = data.messages || [];
+    state.chat.messages = mergeCurrentChat(serverMessages);
     // Đã hiển thị tin nhắn = đã đọc: server vừa đánh dấu read, đồng bộ lại chấm đỏ.
     const contact = state.chat.contacts.find(c => String(c.userId) === String(state.chat.with));
     const cleared = Number(contact?.unread || 0);
@@ -7184,12 +7258,40 @@ async function loadChatMessages(silent = false) {
     syncChatWith(false);
     renderChatMessages();
     root.scrollTop = root.scrollHeight;
-  } catch (err) { if (!silent) { root.innerHTML = `<div class="empty">${esc(err.message)}</div>`; toast(err.message, 'error'); } }
+  } catch (err) {
+    // Mất mạng: giữ tin đã cache.
+    if (!state.chat.messages.length && !silent) { root.innerHTML = `<div class="empty">${esc(err.message)}</div>`; toast(err.message, 'error'); }
+  }
 }
 
 function isOwnMessage(msg) {
   const me = state.user || {};
   return [me.id, me.userId, me.username, me.discordId].some(v => v != null && String(v) === String(msg.from));
+}
+
+function formatBytes(bytes) {
+  const n = Number(bytes) || 0;
+  if (n < 1024) return `${n} B`;
+  if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;
+  return `${(n / (1024 * 1024)).toFixed(2)} MB`;
+}
+
+function chatAttachmentHtml(att) {
+  if (!att || !att.data || !att.mime) return '';
+  const mime = String(att.mime).toLowerCase();
+  const name = String(att.name || 'file');
+  const src = `data:${esc(mime)};base64,${att.data}`;
+  if (mime.startsWith('image/')) {
+    return `<div class="chat-attachment"><a href="${src}" download="${esc(name)}" target="_blank" rel="noopener"><img src="${src}" alt="${esc(name)}" loading="lazy" /></a></div>`;
+  }
+  if (mime.startsWith('audio/')) {
+    return `<div class="chat-attachment"><audio controls preload="none" src="${src}"></audio><div class="muted" style="font-size:11px;margin-top:4px">${esc(name)}</div></div>`;
+  }
+  if (mime.startsWith('video/')) {
+    return `<div class="chat-attachment"><video controls preload="metadata" src="${src}" style="max-width:100%;max-height:220px;border-radius:10px;display:block"></video></div>`;
+  }
+  const size = att.size ? ` (${formatBytes(Number(att.size) || 0)})` : '';
+  return `<div class="chat-attachment"><a class="chat-file-card" href="${src}" download="${esc(name)}"><span class="ico" data-icon="file"></span><span>${esc(name)}${esc(size)}</span></a></div>`;
 }
 
 function renderChatMessages() {
@@ -7206,36 +7308,141 @@ function renderChatMessages() {
     const badgeClasses = utils ? utils.chatClasses(badge) : [];
     const badgeColor = (utils && utils.safeColor(badge && badge.color)) || '';
     const bubbleClass = ['chat-bubble', own ? 'own' : '', ...badgeClasses].filter(Boolean).join(' ');
+    const content = m.content ? `<div>${esc(m.content)}</div>` : '';
     return `
     <div class="${bubbleClass}"${badgeColor ? ` style="--chat-badge-color:${esc(badgeColor)}"` : ''}>
       <div class="chat-sender"><span class="chat-sender-avatar">${identiconHtml(m.from || name, 18)}</span>${esc(name)}${userBadgeHtml({ badge: own ? (state.user && state.user.badge) : (m.fromBadge || state.chat.withBadge) })}</div>
-      <div>${esc(m.content)}</div>
+      ${content}
+      ${chatAttachmentHtml(m.attachment)}
       <small>${time}</small>
     </div>`;
   }).join('');
+  renderIcons(root);
   root.scrollTop = root.scrollHeight;
 }
+
+let pendingChatAttachment = null;
+let chatRecorder = null;
+let chatRecordChunks = [];
+
+function clearPendingChatAttachment() {
+  pendingChatAttachment = null;
+  const box = $('#chat-attach-preview');
+  const file = $('#chat-file');
+  if (file) file.value = '';
+  if (box) { box.classList.add('hidden'); box.innerHTML = ''; }
+}
+
+function showPendingChatAttachment(att) {
+  pendingChatAttachment = att;
+  const box = $('#chat-attach-preview');
+  if (!box) return;
+  const isImage = att && String(att.mime || '').startsWith('image/');
+  const thumb = isImage ? `<img src="data:${esc(att.mime)};base64,${att.data}" alt="preview" />` : `<span class="ico" data-icon="file"></span>`;
+  box.innerHTML = `${thumb}<span class="chat-attach-name">${esc(att.name || 'file')} (${esc(formatBytes(att.size || 0))})</span><button type="button" class="icon-btn" id="chat-attach-clear" title="Bỏ file"><span class="ico" data-icon="close"></span></button>`;
+  box.classList.remove('hidden');
+  renderIcons(box);
+  $('#chat-attach-clear')?.addEventListener('click', clearPendingChatAttachment);
+}
+
+function readFileAsAttachment(file) {
+  return new Promise((resolve, reject) => {
+    if (!file) return reject(new Error('Không có file.'));
+    const max = 1024 * 1024;
+    if (file.size > max) return reject(new Error('File tối đa 1MB.'));
+    const reader = new FileReader();
+    reader.onerror = () => reject(new Error('Không đọc được file.'));
+    reader.onload = () => {
+      const result = String(reader.result || '');
+      const m = result.match(/^data:([^;]+);base64,(.+)$/);
+      if (!m) return reject(new Error('File không hợp lệ.'));
+      resolve({ name: String(file.name || 'file').slice(0, 120), mime: m[1].toLowerCase(), size: file.size, data: m[2] });
+    };
+    reader.readAsDataURL(file);
+  });
+}
+
+async function pickChatFile(file) {
+  try {
+    const att = await readFileAsAttachment(file);
+    showPendingChatAttachment(att);
+  } catch (err) { toast(err.message || 'File không hợp lệ.', 'error'); clearPendingChatAttachment(); }
+}
+
+function stopChatRecording(stream) {
+  try { (stream?.getTracks?.() || []).forEach(t => t.stop()); } catch (e) { /* ignore */ }
+}
+
+async function toggleChatRecording() {
+  const btn = $('#chat-record-btn');
+  if (chatRecorder && chatRecorder.state === 'recording') {
+    chatRecorder.stop();
+    return;
+  }
+  if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === 'undefined') {
+    toast('Trình duyệt không hỗ trợ ghi âm.', 'error');
+    return;
+  }
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    chatRecordChunks = [];
+    const mime = MediaRecorder.isTypeSupported('audio/webm;codecs=opus') ? 'audio/webm;codecs=opus'
+      : (MediaRecorder.isTypeSupported('audio/webm') ? 'audio/webm' : '');
+    chatRecorder = new MediaRecorder(stream, mime ? { mimeType: mime } : undefined);
+    chatRecorder.ondataavailable = (e) => { if (e.data && e.data.size > 0) chatRecordChunks.push(e.data); };
+    chatRecorder.onstop = async () => {
+      btn?.classList.remove('recording');
+      stopChatRecording(stream);
+      const blob = new Blob(chatRecordChunks, { type: chatRecorder?.mimeType || 'audio/webm' });
+      chatRecordChunks = [];
+      if (!blob.size) return;
+      if (blob.size > 1024 * 1024) { toast('Ghi âm tối đa 1MB (hãy ghi ngắn hơn).', 'error'); return; }
+      const ext = (blob.type.includes('ogg') ? 'ogg' : 'webm');
+      const file = new File([blob], `voice-${Date.now()}.${ext}`, { type: blob.type || 'audio/webm' });
+      await pickChatFile(file);
+    };
+    chatRecorder.start();
+    btn?.classList.add('recording');
+    toast('Đang ghi âm... bấm lại để dừng.', 'notice');
+  } catch (err) {
+    toast('Không mở được micro: ' + (err.message || 'bị từ chối'), 'error');
+  }
+}
+
+$('#chat-attach-btn')?.addEventListener('click', () => $('#chat-file')?.click());
+$('#chat-file')?.addEventListener('change', (e) => {
+  const file = e.target.files && e.target.files[0];
+  if (file) pickChatFile(file);
+});
+$('#chat-record-btn')?.addEventListener('click', toggleChatRecording);
 
 async function sendChatMessage() {
   const input = $('#chat-input');
   const content = input.value.trim();
-  if (!content || !state.chat.with) { toast(t('chat.emptyMessage'), 'error'); return; }
+  const attachment = pendingChatAttachment;
+  if ((!content && !attachment) || !state.chat.with) { toast(t('chat.emptyMessage'), 'error'); return; }
   const btn = $('#chat-send');
   btn.disabled = true;
   try {
-    const data = await api('/api/messages', { method: 'POST', body: JSON.stringify({ to: state.chat.with, content }) });
+    const payload = { to: state.chat.with, content };
+    if (attachment) payload.attachment = { name: attachment.name, mime: attachment.mime, data: attachment.data };
+    const data = await api('/api/messages', { method: 'POST', body: JSON.stringify(payload) });
     // Badge chỉ giảm khi thực sự gửi tin nhắn, không giảm khi chỉ mở xem.
     const contact = state.chat.contacts.find(c => c.userId === state.chat.with);
     const cleared = Number(contact?.unread || 0);
     if (contact) {
       contact.unread = 0;
-      contact.lastMessage = content;
+      contact.lastMessage = content || (attachment ? `[${attachment.name}]` : '');
       contact.updatedAt = new Date().toISOString();
     }
     setUnreadCount(Math.max(0, state.chat.unread - cleared));
     input.value = '';
-    if (data.message) state.chat.messages.push(data.message);
-    else state.chat.messages.push({ id: `local-${Date.now()}`, from: state.user.id, to: state.chat.with, content, createdAt: new Date().toISOString() });
+    const me = state.user && (state.user.id || state.user.userId);
+    const msg = data.message || { id: `local-${Date.now()}`, from: me, to: state.chat.with, content, attachment, createdAt: new Date().toISOString() };
+    if (!msg.attachment && attachment) msg.attachment = attachment;
+    state.chat.messages.push(msg);
+    if (me && state.chat.with) writeChatCache(me, state.chat.with, mergeChatMessages(state.chat.messages, readChatCache(me, state.chat.with)));
+    clearPendingChatAttachment();
     renderChatMessages();
     renderChatContacts();
   } catch (err) { toast(err.message || t('chat.sendFailed'), 'error'); }

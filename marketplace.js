@@ -583,6 +583,16 @@ router.get('/api/messages/search', requireAuth, ah(async (req, res) => {
     res.json({ users });
 }));
 
+function attachmentPayload(att) {
+    if (!att || typeof att !== 'object' || !att.data) return null;
+    return {
+        name: String(att.name || 'file').slice(0, 120),
+        mime: String(att.mime || 'application/octet-stream').slice(0, 120),
+        size: Number(att.size) || 0,
+        data: String(att.data),
+    };
+}
+
 router.get('/api/messages', requireAuth, ah(async (req, res) => {
     const partnerId = String(req.query.with || '');
     if (!partnerId) return res.json({ messages: [] });
@@ -605,6 +615,7 @@ router.get('/api/messages', requireAuth, ah(async (req, res) => {
             id: m.id, from: String(m.from), to: String(m.to), content: m.content, createdAt: m.createdAt,
             fromName: names.get(String(m.from)) || '',
             fromBadge: badgeBySender.get(String(m.from)) || null,
+            attachment: attachmentPayload(m.attachment),
         })),
     });
 }));
@@ -612,15 +623,36 @@ router.get('/api/messages', requireAuth, ah(async (req, res) => {
 router.post('/api/messages', requireAuth, ah(async (req, res) => {
     const to = String(req.body.to || '').trim();
     const content = String(req.body.content || '');
+    const rawAtt = req.body && req.body.attachment;
     if (!to) return res.status(400).json({ error: 'Nhập người nhận.' });
     if (to === String(req.webUser.id)) return res.status(400).json({ error: 'Không thể tự nhắn cho chính mình.' });
-    if (!content.trim()) return res.status(400).json({ error: 'Nội dung không được rỗng.' });
+    if (!content.trim() && !rawAtt) return res.status(400).json({ error: 'Nhập nội dung hoặc đính kèm file.' });
     if (content.length > 2000) return res.status(400).json({ error: 'Tin nhắn tối đa 2000 ký tự.' });
+
+    let attachment = null;
+    if (rawAtt) {
+        const bytes = Buffer.byteLength(String(rawAtt.data || '').replace(/\s+/g, ''), 'base64');
+        if (!Number.isFinite(bytes) || bytes <= 0) return res.status(400).json({ error: 'File đính kèm không hợp lệ.' });
+        if (bytes > (storage.CHAT_ATTACHMENT_MAX_BYTES || 1024 * 1024)) {
+            return res.status(400).json({ error: 'File tối đa 1MB.' });
+        }
+        attachment = storage.sanitizeAttachment(rawAtt);
+        if (!attachment) return res.status(400).json({ error: 'File không hợp lệ (chỉ hỗ trợ ảnh/âm thanh/video/pdf/zip/txt, tối đa 1MB).' });
+    }
+
     const message = await storage.addMessage({
-        id: randomId(), from: req.webUser.id, to, content, createdAt: new Date().toISOString(),
+        id: randomId(), from: req.webUser.id, to, content, attachment, createdAt: new Date().toISOString(),
     });
-    hook('web:message:sent', { id: message.id, from: req.webUser.id, to });
-    res.json({ ok: true, message: { ...message, fromName: await displayName(req.webUser.id), fromBadge: await badges.badgeFor(req.webUser).catch(() => null) } });
+    hook('web:message:sent', { id: message.id, from: req.webUser.id, to, hasAttachment: !!attachment });
+    res.json({
+        ok: true,
+        message: {
+            ...message,
+            fromName: await displayName(req.webUser.id),
+            fromBadge: await badges.badgeFor(req.webUser).catch(() => null),
+            attachment: attachmentPayload(message.attachment),
+        },
+    });
 }));
 
 // ==================== SELLER ====================

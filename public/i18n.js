@@ -36,6 +36,8 @@
     'bypass.url': 'URL cần bypass',
     'bypass.submit': 'Bypass',
     'auth.subtitle': 'Coin • Shop • Nhiệm vụ • Device',
+    'auth.restoringTitle': 'Đang khôi phục phiên...',
+    'auth.restoringHint': 'Đang kiểm tra đăng nhập, vui lòng chờ một chút.',
     'auth.login': 'Đăng nhập',
     'auth.register': 'Đăng ký',
     'auth.tokenDiscord': 'Token Discord',
@@ -1124,6 +1126,8 @@
     // app / auth
     'app.title': 'ASYNCTAS — Dashboard',
     'auth.subtitle': 'Coin • Shop • Tasks • Devices',
+    'auth.restoringTitle': 'Restoring session...',
+    'auth.restoringHint': 'Checking your login, please wait a moment.',
     'auth.login': 'Log in',
     'auth.register': 'Register',
     'auth.tokenDiscord': 'Discord Token',

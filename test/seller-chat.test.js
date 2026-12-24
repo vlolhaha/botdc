@@ -102,24 +102,53 @@ test('seller reject: đưa yêu cầu về none + ghi lý do', async () => {
     assert.equal(seller.note, 'hồ sơ chưa đủ');
 });
 
-// ==================== CHAT: GIỮ 15 NGÀY ====================
+// ==================== CHAT: GIỮ 7 NGÀY + NEO TIN MỚI NHẤT ====================
 
-test('chat retention: tin cũ hơn 15 ngày bị prune khi ghi và bị lọc khi đọc', async () => {
-    const old = { id: 'old-1', from: 'a', to: 'b', content: 'cũ', createdAt: new Date(Date.now() - 20 * 86400000).toISOString() };
+test('chat retention: tin >7 ngày bị xoá khỏi cloud nhưng giữ 1 tin mới nhất / hội thoại', async () => {
+    const old1 = { id: 'old-1', from: 'a', to: 'b', content: 'cũ 1', createdAt: new Date(Date.now() - 20 * 86400000).toISOString() };
+    const old2 = { id: 'old-2', from: 'a', to: 'b', content: 'cũ 2', createdAt: new Date(Date.now() - 10 * 86400000).toISOString() };
     const fresh = { id: 'new-1', from: 'a', to: 'b', content: 'mới', createdAt: new Date().toISOString() };
 
-    // Ghi thẳng cả 2 (không prune) rồi đọc: chỉ còn tin trong hạn.
-    await gistStore.writeJson('chat', [old, fresh]);
-    const visible = await gistStore.listMessages();
-    assert.equal(visible.some(m => m.id === 'old-1'), false);
-    assert.equal(visible.some(m => m.id === 'new-1'), true);
+    // Có tin mới trong 7 ngày: chỉ giữ tin mới, tin cũ >7 ngày bị xoá.
+    await gistStore.writeJson('chat', [old1, old2, fresh]);
+    await gistStore.pruneChat(7);
+    const after = await gistStore.readJson('chat');
+    assert.deepEqual(after.map(m => m.id).sort(), ['new-1']);
 
-    // Ghi qua addMessage: prune thật khỏi file.
-    await gistStore.addMessage(old);
-    await gistStore.addMessage(fresh);
-    const stored = await gistStore.readJson('chat');
-    assert.equal(stored.some(m => m.id === 'old-1'), false);
-    assert.equal(stored.some(m => m.id === 'new-1'), true);
+    // Cả hội thoại đều >7 ngày: vẫn giữ đúng 1 tin mới nhất làm mốc.
+    const veryOld = { id: 'old-a', from: 'c', to: 'd', content: 'rất cũ', createdAt: new Date(Date.now() - 40 * 86400000).toISOString() };
+    const newerOld = { id: 'old-b', from: 'c', to: 'd', content: 'cũ hơn chút', createdAt: new Date(Date.now() - 9 * 86400000).toISOString() };
+    await gistStore.writeJson('chat', [veryOld, newerOld]);
+    await gistStore.pruneChat(7);
+    const kept = await gistStore.readJson('chat');
+    assert.deepEqual(kept.map(m => m.id), ['old-b']);
+});
+
+test('chat attachment: lưu file hợp lệ <=1MB, từ chối loại/size sai', async () => {
+    const ok = gistStore.sanitizeAttachment({
+        name: 'note.txt', mime: 'text/plain', data: Buffer.from('hello').toString('base64'),
+    });
+    assert.equal(ok.name, 'note.txt');
+    assert.equal(ok.size, 5);
+
+    const tooBig = gistStore.sanitizeAttachment({
+        name: 'big.bin', mime: 'application/octet-stream', data: Buffer.alloc(1024 * 1024 + 1).toString('base64'),
+    });
+    assert.equal(tooBig, null);
+
+    const badMime = gistStore.sanitizeAttachment({
+        name: 'x.exe', mime: 'application/x-msdownload', data: Buffer.from('MZ').toString('base64'),
+    });
+    assert.equal(badMime, null);
+
+    const msg = await gistStore.addMessage({
+        id: 'att-1', from: 'u1', to: 'u2', content: '', createdAt: new Date().toISOString(),
+        attachment: { name: 'a.txt', mime: 'text/plain', data: Buffer.from('abc').toString('base64') },
+    });
+    assert.equal(msg.attachment.name, 'a.txt');
+    const conv = await gistStore.listConversation('u1', 'u2');
+    const found = conv.find(m => m.id === 'att-1');
+    assert.equal(found.attachment.mime, 'text/plain');
 });
 
 // ==================== CHAT: ADMIN ENV LUÔN CÓ TRONG DANH BẠ ====================

@@ -7734,14 +7734,22 @@ checkAccountLock();
 // Khôi phục phiên khi tải trang: OAuth redirect, F5, mở link trực tiếp.
 // Trước đây thiếu block này nên sau khi Discord phê duyệt xong vẫn đứng ở màn hình login.
 (async function bootSession() {
+  // Hiện khung khôi phục phiên ngay lập tức tránh flash login/throbber trống.
+  showSessionRestore('Đang khôi phục phiên...', 'Đang kiểm tra đăng nhập, vui lòng chờ một chút.');
   const initialView = location.hash.replace('#', '');
   try {
     const data = await api('/api/me');
     const user = data && (data.user || data);
-    if (!user || !user.id) { showAuth(); return; }
-    await enterApp(user);
-    if (initialView && initialView !== 'dashboard' && VIEW_TITLE_KEYS[initialView]) switchView(initialView);
+    // Nếu có user -> vào ứng dụng (hiện tự động ẩn session-restore qua enterApp).
+    if (user && user.id) {
+      await enterApp(user);
+      if (initialView && initialView !== 'dashboard' && VIEW_TITLE_KEYS[initialView]) switchView(initialView);
+    } else {
+      // Không có session hợp lệ -> quay về form đăng nhập.
+      showAuth();
+    }
   } catch (e) {
+    // Mạng lỗi hoặc API lỗi -> quay về form đăng nhập.
     showAuth();
   }
 })();

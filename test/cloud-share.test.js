@@ -99,3 +99,69 @@ test('shareAfterPurchase: lưu thất bại -> vẫn ok, có saveWarning', async
     assert.equal(result.saved, false);
     assert.match(result.saveWarning, /quota/);
 });
+
+test('attemptShare: máy chưa khởi tạo -> lỗi rồi thành công ở lần thử sau', async () => {
+    const sleeps = [];
+    let calls = 0;
+    const result = await cloudShare.shareAfterPurchase({
+        provider: 'CP',
+        account: 'a@b.c|pass',
+        waitMs: 8000,
+        retryDelayMs: 5000,
+        attempts: 3,
+        sleep: async (ms) => { sleeps.push(ms); },
+        share: async () => {
+            calls += 1;
+            if (calls < 3) return { ok: false, status: 500, message: 'account chưa có container' };
+            return { ok: true, status: 200, link: 'https://share.example/late', message: 'ok' };
+        },
+    });
+    assert.equal(result.ok, true);
+    assert.equal(result.link, 'https://share.example/late');
+    assert.equal(result.attempts, 3);
+    assert.equal(calls, 3);
+    // Chờ 8s trước lần 1, 5s giữa các lần.
+    assert.deepEqual(sleeps, [8000, 5000, 5000]);
+});
+
+test('attemptShare: hết lượt thử -> giữ lỗi, báo đã thử N lần', async () => {
+    let calls = 0;
+    const result = await cloudShare.shareAfterPurchase({
+        provider: 'CP',
+        account: 'a@b.c|pass',
+        waitMs: 0,
+        retryDelayMs: 0,
+        attempts: 2,
+        sleep: async () => {},
+        share: async () => {
+            calls += 1;
+            return { ok: false, status: 500, message: 'account chưa có container' };
+        },
+    });
+    assert.equal(result.ok, false);
+    assert.equal(result.attempts, 2);
+    assert.equal(calls, 2);
+    assert.match(result.message, /chưa có container/);
+    assert.match(result.message, /đã thử 2 lần/);
+});
+
+test('attemptShare: share throw ở lần 1 -> vẫn thử lại và lấy được link', async () => {
+    let calls = 0;
+    const result = await cloudShare.attemptShare({
+        provider: 'vs',
+        account: 'a@b.c|pass',
+        waitMs: 0,
+        retryDelayMs: 0,
+        attempts: 3,
+        sleep: async () => {},
+        share: async () => {
+            calls += 1;
+            if (calls === 1) throw new Error('ECONNRESET');
+            return { ok: true, link: 'https://share.example/x', message: 'ok' };
+        },
+    });
+    assert.equal(result.ok, true);
+    assert.equal(result.link, 'https://share.example/x');
+    assert.equal(result.attempts, 2);
+    assert.equal(calls, 2);
+});

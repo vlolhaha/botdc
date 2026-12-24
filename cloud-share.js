@@ -11,6 +11,87 @@
 const SHARE_HOURS_DEFAULT = 12;
 const SHARE_HOURS_MAX = 168;
 
+// Máy cloud cần thời gian khởi tạo sau claim; gọi share ngay có thể lỗi
+// ("chưa có container", "chưa có token"). Thử ngay lần đầu, lỗi thì chờ rồi
+// thử lại tối đa `attempts` lần (mặc định 3 lần, cách nhau 8s).
+const SHARE_WAIT_DEFAULT_MS = 0;
+const SHARE_RETRY_DEFAULT_MS = 8000;
+const SHARE_ATTEMPTS_DEFAULT = 3;
+
+/** Đọc số từ env, không hợp lệ thì dùng fallback. */
+function envNum(name, fallback) {
+    const raw = process.env[name];
+    if (raw == null || raw === '') return fallback;
+    const n = Number(raw);
+    return Number.isFinite(n) && n >= 0 ? n : fallback;
+}
+
+/** Timing share: env SHARE_WAIT_MS / SHARE_RETRY_MS / SHARE_ATTEMPTS; test chạy không chờ. */
+function shareTiming() {
+    const isTest = process.env.NODE_ENV === 'test';
+    return {
+        waitMs: envNum('SHARE_WAIT_MS', isTest ? 0 : SHARE_WAIT_DEFAULT_MS),
+        retryDelayMs: envNum('SHARE_RETRY_MS', isTest ? 0 : SHARE_RETRY_DEFAULT_MS),
+        attempts: Math.max(1, Math.round(envNum('SHARE_ATTEMPTS', SHARE_ATTEMPTS_DEFAULT))),
+    };
+}
+
+function defaultSleep(ms) {
+    return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+/**
+ * Gọi share, chờ máy khởi tạo rồi thử lại khi lỗi (chưa có container/token...).
+ * @param {object} options
+ * @param {string} options.provider    Đã normalize ('vm'|'vs'|'cp').
+ * @param {string} options.account     `tài khoản|mật khẩu`.
+ * @param {number} [options.shareHours]
+ * @param {Function} options.share     async (payload) => { ok, link, ... }
+ * @param {number} [options.waitMs]    Chờ trước lần gọi đầu (mặc định từ env/timing).
+ * @param {number} [options.attempts]  Số lần gọi tối đa (>=1).
+ * @param {number} [options.retryDelayMs] Chờ giữa các lần.
+ * @param {Function} [options.sleep]   Inject cho test.
+ * @returns {Promise<object>} kết quả lần gọi cuối cùng + { attempts, waitedMs }
+ */
+async function attemptShare({
+    provider,
+    account,
+    shareHours = SHARE_HOURS_DEFAULT,
+    share,
+    waitMs,
+    attempts,
+    retryDelayMs,
+    sleep,
+} = {}) {
+    const timing = shareTiming();
+    const wait = waitMs == null ? timing.waitMs : Math.max(0, Number(waitMs) || 0);
+    const delay = retryDelayMs == null ? timing.retryDelayMs : Math.max(0, Number(retryDelayMs) || 0);
+    const max = Math.max(1, attempts == null ? timing.attempts : Math.round(Number(attempts) || 1));
+    const nap = typeof sleep === 'function' ? sleep : defaultSleep;
+
+    if (wait > 0) await nap(wait);
+
+    let result = null;
+    for (let i = 1; i <= max; i += 1) {
+        try {
+            result = await share({ provider, account, shareHours });
+        } catch (error) {
+            result = { ok: false, message: `Không lấy được link share: ${error.message}` };
+        }
+        result = result && typeof result === 'object' ? result : { ok: false, message: 'Không lấy được link share.' };
+        if (result.ok && result.link) {
+            result.attempts = i;
+            result.waitedMs = wait + delay * (i - 1);
+            return result;
+        }
+        if (i < max && delay > 0) await nap(delay);
+    }
+    result = result || { ok: false, message: 'Không lấy được link share.' };
+    result.attempts = max;
+    result.waitedMs = wait + delay * Math.max(0, max - 1);
+    return result;
+}
+
 /** 'VM'/'VS'/'CP' (hoặc tên cũ) -> 'VM' | 'VS' | 'CP' | ''. */
 function normalizeShareProvider(provider) {
     const raw = String(provider == null ? '' : provider).trim().toUpperCase();
@@ -62,9 +143,11 @@ function buildShareAccount(inputData) {
  * @param {number} [options.shareHours=12]
  * @param {Function} options.share    async ({ provider, account, shareHours }) => { ok, status, link, message, data }
  * @param {Function} [options.save]   async (entry) => true | { warning }
- * @returns {Promise<object>} { requested, ok, skipped, provider, link, status, message, saved, saveWarning }
+ * @param {number} [options.waitMs]   Chờ máy khởi tạo trước khi share (mặc định env/timing).
+ * @param {number} [options.attempts] Số lần thử share tối đa (mặc định 3).
+ * @returns {Promise<object>} { requested, ok, skipped, provider, link, status, message, saved, saveWarning, attempts }
  */
-async function shareAfterPurchase({ provider, account, shareHours = SHARE_HOURS_DEFAULT, share, save } = {}) {
+async function shareAfterPurchase({ provider, account, shareHours = SHARE_HOURS_DEFAULT, share, save, waitMs, attempts, retryDelayMs, sleep } = {}) {
     const p = normalizeShareProvider(provider);
     const hours = normalizeShareHours(shareHours);
     const out = {
@@ -96,16 +179,30 @@ async function shareAfterPurchase({ provider, account, shareHours = SHARE_HOURS_
 
     let result;
     try {
-        result = await share({ provider: p.toLowerCase(), account: acc, shareHours: hours });
+        result = await attemptShare({
+            provider: p.toLowerCase(),
+            account: acc,
+            shareHours: hours,
+            share,
+            waitMs,
+            attempts,
+            retryDelayMs,
+            sleep,
+        });
     } catch (error) {
         result = { ok: false, message: `Không lấy được link share: ${error.message}` };
     }
     result = result && typeof result === 'object' ? result : {};
     out.status = result.status == null ? null : result.status;
     out.data = result.data || null;
+    out.attempts = result.attempts == null ? 1 : result.attempts;
+    out.waitedMs = result.waitedMs == null ? 0 : result.waitedMs;
 
     if (!result.ok || !result.link) {
         out.message = result.message || 'Không lấy được link share.';
+        if (out.attempts > 1) {
+            out.message += ` (đã thử ${out.attempts} lần, máy có thể chưa khởi tạo xong — bấm thử lại sau.)`;
+        }
         return out;
     }
 
@@ -140,6 +237,11 @@ function shareWarning(result) {
 module.exports = {
     SHARE_HOURS_DEFAULT,
     SHARE_HOURS_MAX,
+    SHARE_WAIT_DEFAULT_MS,
+    SHARE_RETRY_DEFAULT_MS,
+    SHARE_ATTEMPTS_DEFAULT,
+    shareTiming,
+    attemptShare,
     normalizeShareProvider,
     isShareableProvider,
     parseShareFlag,

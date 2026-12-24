@@ -2868,7 +2868,13 @@ router.post('/api/device/share', requireAuth, ah(async (req, res) => {
     if (busyUsers.has(key)) return res.status(409).json({ error: 'Bạn đang có thao tác khác, thử lại sau.' });
     busyUsers.add(key);
     try {
-        const result = await autobuy.share({ provider: provider.toLowerCase(), account, shareHours: req.body.shareHours });
+        // Chờ máy khởi tạo + retry: mua xong bấm "thử lại" ngay cũng không sợ lỗi.
+        const result = await cloudShare.attemptShare({
+            provider: provider.toLowerCase(),
+            account,
+            shareHours: req.body.shareHours,
+            share: (payload) => autobuy.share(payload),
+        });
         if (!result.ok) {
             // Giữ status upstream (400/401/500/502/504) để client phân loại lỗi.
             // Giữ đúng status upstream (400/401/500/502/504) để client phân loại lỗi.

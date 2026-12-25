@@ -290,11 +290,9 @@ async function enforceAcapcha(req, res, purpose) {
     return false;
 }
 
-/** Hoa hồng invite không được làm webhook nạp tiền thất bại nếu Gist lỗi. */
-async function safeCommission(payload) {
-    try { return await invites.creditCommission(payload); }
-    catch (e) { console.error('[invite] hoa hồng thất bại:', e.message); return { commission: 0, inviterKey: '' }; }
-}
+// Luật ref mới: hoa hồng chỉ còn từ link task (6%), không còn hoa hồng nạp tiền.
+// Việc cộng hoa hồng link nằm ở POST /redeem/claim (server.js) sau khi người được
+// mời nhận xu vượt link thành công — xem invites.creditLinkCommission.
 
 /** 1 device/browser chỉ gắn với 1 tài khoản. Admin được phép chiếm lại device đang test. */
 async function bindDevice(req, res, userId, allowRebind = false) {
@@ -3326,23 +3324,25 @@ router.get('/api/tasks', requireAuth, ah(async (req, res) => {
     const daily = Object.fromEntries(providerIds.map((id, i) => [id, Number(counts[i]) || 0]));
     const linkCountToday = Object.values(daily).reduce((sum, count) => sum + count, 0);
     await linkProviders.loadAdminKeys();
+    // Luật ref mới: người vượt link nhận đủ base reward (không bị trừ, không còn bonus).
+    // Hoa hồng 6% cho người mời được cộng riêng khi claim redeem thành công (server.js).
     const linkRewardInfo = await invites.linkRewardFor(key, linkProviders.rewardFor('link4m'));
-    const bonusRate = linkRewardInfo.rate || 0;
     const providers = Object.values(linkProviders.PROVIDERS).map(p => {
         const used = daily[p.id] || 0;
         return {
             ...p,
             used,
-            reward: Number(p.reward) + Math.floor(Number(p.reward) * bonusRate),
+            reward: Number(p.reward) || 0,
             remaining: Math.max(0, p.dailyMax - used),
             ready: linkProviders.ready(p.id, req),
         };
     });
     const gmail = await gmailTasks.summary(req.webUser.id);
     res.json({
-        reward: linkRewardInfo.reward, // giữ field cũ cho client cũ, đã gồm bonus invite
+        reward: linkRewardInfo.reward,
         dailyMax: linkProviders.dailyMaxFor('link4m'),
         inviteBonus: linkRewardInfo,
+        inviteLinkCommissionRate: invites.LINK_COMMISSION_RATE,
         providers,
         daily,
         weeklyCount,
@@ -4593,12 +4593,11 @@ async function applyCard2kWebhook(data) {
         }
         // Giữ 'processing' nếu bước này lỗi: thà cần admin đối soát còn hơn cộng 2 lần.
         await db.updateCardOrder(order.id, { status: 'success', coins });
-        const commission = await safeCommission({ sourceId: `card:${order.id}`, inviteeKey: order.user_key, coins });
         hook('web:topup:credited', {
             orderId: order.id, requestId: order.request_id, userId: order.user_id,
-            amount: patch.declared_value, coins, newBalance, ...commission,
+            amount: patch.declared_value, coins, newBalance,
         });
-        return { status: 'success', coins, newBalance, ...commission };
+        return { status: 'success', coins, newBalance };
     }
 
     const nextStatus = ['wrong_value', 'invalid', 'failed', 'pending'].includes(status) ? status : 'pending';
@@ -4690,11 +4689,10 @@ async function applyCard2kDeposit(data = {}, eventId = '', event = '') {
         }
         // Giữ 'processing' nếu bước này lỗi để tránh cộng 2 lần.
         await db.updateCardDeposit(deposit.id, { status: 'success', coins });
-        const commission = await safeCommission({ sourceId: `bank:${deposit.id}`, inviteeKey: deposit.user_key, coins });
         hook('web:topup:bank:credited', {
-            depositId: deposit.id, code, userId: deposit.user_id, paid, coins, newBalance, ...commission,
+            depositId: deposit.id, code, userId: deposit.user_id, paid, coins, newBalance,
         });
-        return { status: 'success', coins, newBalance, ...commission };
+        return { status: 'success', coins, newBalance };
     }
 
     const nextStatus = ['pending', 'expired', 'completed', 'needs_review'].includes(status) ? status : 'pending';
@@ -5012,9 +5010,8 @@ router.post('/api/admin/topup/orders/:id/credit', topupAdmin, ah(async (req, res
         throw e;
     }
     await db.updateCardOrder(target.id, { status: 'success', coins, message: 'Admin duyệt cộng xu.', credited_by: 'admin' });
-    const commission = await safeCommission({ sourceId: `admin-card:${target.id}`, inviteeKey: target.user_key, coins });
-    hook('web:admin:topup:credit', { orderId: target.id, coins, newBalance, ...commission });
-    res.json({ ok: true, coins, newBalance, ...commission });
+    hook('web:admin:topup:credit', { orderId: target.id, coins, newBalance });
+    res.json({ ok: true, coins, newBalance });
 }));
 
 // ==================== MARKETPLACE / SELLER / CHAT / ACOIN ====================

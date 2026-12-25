@@ -423,7 +423,8 @@ function escapeInlineScriptJson(value) {
 async function redeemProviderInfo(session) {
     const config = linkProviders.get(session && session.provider);
     const base = config ? config.reward : linkProviders.rewardFor(session && session.provider);
-    // Bonus +5% chỉ áp dụng khi đã mời >15 người hợp lệ (đã quá 24h).
+    // Luật ref mới: người vượt link nhận đủ base reward (không bị trừ để trả hoa hồng).
+    // Hoa hồng 6% cho người mời được cộng thêm riêng sau khi claim thành công.
     const bonus = await invites.linkRewardFor(session && session.user_id, base);
     return {
         reward: bonus.reward,
@@ -627,15 +628,34 @@ app.post('/redeem/claim', express.json(), async (req, res) => {
         }
         await setRedeemMeta(sid, { ...meta, claimed: true });
 
+        // Luật ref mới: người mời nhận hoa hồng 6% từ số xu người được mời vừa nhận
+        // khi vượt link. Khoản này cộng thêm cho người mời, không trừ của người vượt link.
+        // Chỉ link task đi qua /redeem/claim mới tới đây — Google/Gmail task không bị tính.
+        // Lỗi hoa hồng chỉ log, không làm hỏng giao dịch người vừa vượt link đã nhận xu.
+        let commissionInfo = { commission: 0, inviterKey: '' };
+        try {
+            commissionInfo = await invites.creditLinkCommission({
+                sourceId: `link:${sid}`,
+                inviteeKey: user_id,
+                coins: reward,
+            });
+        } catch (e) {
+            console.error('[invite] hoa hồng link task thất bại:', e.message);
+        }
+
         hook('bot:link:redeemed', {
             sid, userKey: user_id, provider, providerName,
             reward, bonus, newBalance, weeklyCount, period,
+            commission: commissionInfo.commission || 0,
+            inviterKey: commissionInfo.inviterKey || '',
         });
-        console.log(`[WEB] User ${user_id} vượt link ${provider}. +${reward} xu (bonus ${bonus}). Số dư: ${newBalance} | tuần này: ${weeklyCount}`);
+        console.log(`[WEB] User ${user_id} vượt link ${provider}. +${reward} xu. Số dư: ${newBalance} | tuần này: ${weeklyCount}${commissionInfo.commission ? ` | hoa hồng người mời ${commissionInfo.inviterKey}: +${commissionInfo.commission} xu` : ''}`);
         return res.json({
             ok: true,
             reward,
             bonus,
+            commission: commissionInfo.commission || 0,
+            inviterKey: commissionInfo.inviterKey || '',
             newBalance,
             weeklyCount,
             providerName,
@@ -2693,7 +2713,7 @@ async function handleInteractionInner(interaction) {
             const embed = new EmbedBuilder()
                 .setColor(provider.color)
                 .setTitle(`🔗 LINK NHẬN XU (${provider.name})`)
-                .setDescription(`Bấm vào link để vượt nhiệm vụ và nhận **${linkReward.reward} xu** (bonus ${linkReward.bonus}).\nBạn còn **${provider.dailyMax - currentCount - 1}** lượt cho hôm nay.`)
+                .setDescription(`Bấm vào link để vượt nhiệm vụ và nhận **${linkReward.reward} xu**.\nBạn còn **${provider.dailyMax - currentCount - 1}** lượt cho hôm nay.`)
                 .addFields({ name: 'Link nhiệm vụ', value: finalUrl });
             await interaction.editReply({ embeds: [embed] });
         } catch (e) {

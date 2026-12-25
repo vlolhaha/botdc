@@ -1,9 +1,12 @@
 /**
- * Acap/Meows Invite — mã mời lưu trong SQL store, hoa hồng nạp 5%, BXH và bonus vượt link.
+ * Acap/Meows Invite — mã mời lưu trong SQL store, hoa hồng 6% từ link task.
  * - Mỗi user có đúng 1 code; code có dạng MW-XXXXXXXX và link /?invite=CODE.
  * - 1 account chỉ bind 1 code, không bind lại.
  * - Cùng IP + browser fingerprint chỉ được gắn với 1 inviter: các bind sau counted=false.
- * - Invite chỉ tính vào BXH/bonus sau 24h kể từ lúc nhập code (không cần online liên tục).
+ * - Luật ref hiện hành: khi người được mời (đã bind mã hợp lệ) hoàn thành link task
+ *   và nhận xu, người mời nhận thêm 6% số xu đó. Người được mời nhận đủ 100% (không bị
+ *   trừ). Chỉ áp dụng link task — KHÔNG áp dụng Google/Gmail task, không áp dụng nạp tiền.
+ * - Invite chỉ tính vào BXH sau 24h kể từ lúc nhập code (không cần online liên tục).
  */
 'use strict';
 const crypto = require('crypto');
@@ -13,8 +16,13 @@ const storage = require('./sql-store');
 const CODE_KIND = 'invites';
 const BIND_KIND = 'invite_bindings';
 const LEDGER_KIND = 'invite_commissions';
-const COMMISSION_RATE = 0.05;
-const BONUS_RATE = 0.05;
+// Hoa hồng link task cho người mời: 6% số xu người được mời nhận khi vượt link.
+// Số xu cộng thêm này được tạo thêm, KHÔNG trừ từ phần thưởng của người được mời.
+const LINK_COMMISSION_RATE = 0.06;
+const COMMISSION_RATE = LINK_COMMISSION_RATE;
+// Bonus cũ (+5% khi tự vượt link nếu mời >15 người) đã bỏ theo luật ref mới.
+// Giữ hằng số để tương thích ngược với client/code cũ, nhưng luôn bằng 0.
+const BONUS_RATE = 0;
 const BONUS_MIN_INVITES = 15;
 const COUNT_AFTER_MS = 24 * 60 * 60 * 1000;
 const CODE_PREFIX = 'MW-';
@@ -115,10 +123,14 @@ async function infoFor(user) {
         code: codeRow ? codeRow.code : '',
         link: codeRow ? `${baseUrl()}/?invite=${encodeURIComponent(codeRow.code)}` : '',
         count,
-        bonusActive: count > BONUS_MIN_INVITES,
-        bonusRate: count > BONUS_MIN_INVITES ? BONUS_RATE : 0,
+        // Bonus cũ đã bỏ: không còn +5% khi tự vượt link dù mời bao nhiêu người.
+        bonusActive: false,
+        bonusRate: 0,
         threshold: BONUS_MIN_INVITES + 1,
-        commissionRate: COMMISSION_RATE,
+        // Luật mới: 6% hoa hồng từ số xu link task của người được mời.
+        commissionRate: LINK_COMMISSION_RATE,
+        linkCommissionRate: LINK_COMMISSION_RATE,
+        commissionType: 'link_task',
         bound: !!mine,
         boundCode: mine ? String(mine.code || '') : '',
         counted: mine ? mine.counted !== false : null,
@@ -207,7 +219,6 @@ async function leaderboard(limit = 10) {
         .slice(0, n);
 }
 
-/** Cộng hoa hồng 5% cho inviter khi invitee nạp thành công. Idempotent theo sourceId. */
 /**
  * Hàng đợi theo sourceId: check ledger + append + cộng xu chạy tuần tự trong process.
  * GIỚI HẠN: nhiều instance vẫn cần khoá/unique index ở nơi lưu ledger.
@@ -224,10 +235,19 @@ function withCommissionLock(marker, fn) {
     });
 }
 
-async function creditCommission({ sourceId, inviteeKey, coins } = {}) {
-    const result = { commission: 0, inviterKey: '' };
+/**
+ * Cộng hoa hồng 6% cho người mời khi người được mời hoàn thành link task.
+ * - Chỉ áp dụng link task: `sourceId` bắt buộc dạng `link:<sid>` (sid của phiên redeem).
+ *   Mọi nguồn khác (nạp tiền, Google/Gmail task...) đều bị bỏ qua, tránh tính nhầm.
+ * - Số xu cộng cho người mời là tiền cộng thêm, KHÔNG trừ từ phần thưởng của người được mời.
+ * - Idempotent theo sourceId: cùng 1 phiên link chỉ cộng hoa hồng 1 lần.
+ * - Bind phải hợp lệ (`counted !== false`): trùng IP+fingerprint đã bị counted=false ở
+ *   bindInvite thì không được hoa hồng. Mốc 24h chỉ còn áp cho BXH/count, không chặn hoa hồng.
+ */
+async function creditLinkCommission({ sourceId, inviteeKey, coins } = {}) {
+    const result = { commission: 0, inviterKey: '', rate: LINK_COMMISSION_RATE, type: 'link_task' };
     const marker = String(sourceId || '');
-    if (!marker || !inviteeKey || !(Number(coins) > 0)) return result;
+    if (!marker.startsWith('link:') || !inviteeKey || !(Number(coins) > 0)) return result;
 
     // Serialize theo sourceId: 2 lần gọi đồng thời không cùng qua bước check ledger.
     return await withCommissionLock(marker, async () => {
@@ -235,15 +255,16 @@ async function creditCommission({ sourceId, inviteeKey, coins } = {}) {
         if (ledger.some(row => String(row.sourceId) === marker)) return result;
 
         const binding = (await allBindings()).find(b => String(b.inviteeKey) === String(inviteeKey));
-        // Hoa hồng chỉ áp dụng cho invite đã hợp lệ (đã quá 24h kể từ lúc nhập mã).
         if (!binding || binding.counted === false || !binding.inviterKey ||
-            Date.now() - Date.parse(binding.boundAt || binding.createdAt || 0) < COUNT_AFTER_MS) return result;
-        const commission = Math.floor(Number(coins) * COMMISSION_RATE);
+            String(binding.inviterKey) === String(inviteeKey)) return result;
+        const commission = Math.floor(Number(coins) * LINK_COMMISSION_RATE);
         if (commission < 1) return result;
 
-        // Ghi ledger trước để webhook replay không cộng lại lần 2.
+        // Ghi ledger trước để replay/retry không cộng lại lần 2.
         await storage.appendJson(LEDGER_KIND, {
             sourceId: marker,
+            type: 'link_task',
+            rate: LINK_COMMISSION_RATE,
             bindingId: binding.id,
             inviterKey: binding.inviterKey,
             inviteeKey: String(inviteeKey),
@@ -258,17 +279,28 @@ async function creditCommission({ sourceId, inviteeKey, coins } = {}) {
     });
 }
 
-/** Reward vượt link sau bonus +5% nếu user đã mời >15 người hợp lệ. */
+/**
+ * @deprecated Giữ để tương thích ngược. Từ luật ref mới, hoa hồng chỉ còn từ link task
+ * nên hàm này chuyển sang gọi thẳng creditLinkCommission (vẫn bắt buộc sourceId `link:`).
+ */
+async function creditCommission(payload) {
+    return creditLinkCommission(payload || {});
+}
+
+/**
+ * Reward vượt link cho người thực hiện: nhận đủ 100% base reward.
+ * Luật cũ (+5% bonus nếu mời >15 người) đã bỏ — người được mời không bị giảm
+ * mà người tự vượt link cũng không còn được cộng thêm bonus theo số invite.
+ */
 async function linkRewardFor(userKey, baseReward) {
     const base = Math.max(0, Number(baseReward) || 0);
     const count = await activeCount(String(userKey || ''));
-    const bonus = count > BONUS_MIN_INVITES ? Math.floor(base * BONUS_RATE) : 0;
-    return { reward: base + bonus, base, bonus, count, rate: bonus ? BONUS_RATE : 0 };
+    return { reward: base, base, bonus: 0, count, rate: 0 };
 }
 
 module.exports = {
     CODE_KIND, BIND_KIND, LEDGER_KIND,
-    COMMISSION_RATE, BONUS_RATE, BONUS_MIN_INVITES, COUNT_AFTER_MS,
+    COMMISSION_RATE, LINK_COMMISSION_RATE, BONUS_RATE, BONUS_MIN_INVITES, COUNT_AFTER_MS,
     balanceKey, ensureCode, resolveCode, infoFor, bindInvite,
-    activeCount, leaderboard, creditCommission, linkRewardFor,
+    activeCount, leaderboard, creditCommission, creditLinkCommission, linkRewardFor,
 };

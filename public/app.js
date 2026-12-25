@@ -1401,11 +1401,13 @@ function renderInviteCard(info) {
   setText('#invite-code', info.code || '—');
   setText('#invite-link', info.link || '—');
   setText('#invite-count', num(info.count));
-  $('#invite-bonus-pill')?.classList.toggle('hidden', !info.bonusActive);
-  const threshold = num(info.threshold || 16);
-  setText('#invite-bonus-note', info.bonusActive
-    ? t('profile.inviteBonusOn', { threshold })
-    : t('profile.inviteThreshold', { threshold, count: num(info.count) }));
+  // Luật ref mới: pill luôn hiện mức hoa hồng link task (6%). Người mời nhận
+  // thêm 6% mỗi khi người được mời vượt link thành công; người được mời không bị trừ.
+  const commissionRate = info.linkCommissionRate != null ? info.linkCommissionRate : info.commissionRate;
+  const commissionPct = Math.round(Number(commissionRate || 0.06) * 100);
+  const pill = $('#invite-bonus-pill');
+  if (pill) { pill.classList.remove('hidden'); pill.textContent = `+${commissionPct}%`; }
+  setText('#invite-bonus-note', t('profile.inviteCommissionNote', { rate: commissionPct, count: num(info.count) }));
   const input = $('#invite-redeem-input');
   const btn = $('#invite-redeem-btn');
   if (input) {

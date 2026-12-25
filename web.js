@@ -2767,13 +2767,11 @@ function pickVmosBackend() {
 router.post('/api/device/buycloud', requireAuth, ah(async (req, res) => {
     const inputData = String(req.body.inputData || '').trim();
 
-    // Buy Device: UGPhone/VMOS/VSPhone dùng Hanami; CirroPlay (CP) dùng AutoBuy.
+    // Buy Device: UGPhone/VMOS/VSPhone đều dùng Hanami.
     const choice = services.parseBuyCloudChoice(req.body.provider, req.body.backend);
     if (!choice) return res.status(400).json({ error: 'Provider không hợp lệ.' });
     const { provider } = choice;
-    // CP luôn là AutoBuy; client cũ không gửi backend vẫn mua được.
-    const backend = choice.backend || (provider === 'CP' ? 'autobuy' : 'hanami');
-    // UGPhone cần server; CirroPlay không cần (AutoBuy không chia khu vực).
+    const backend = choice.backend || 'hanami';
     const server = services.cloudServerFor(provider, req.body.server);
     if (server === '') return res.status(400).json({ error: 'UGPhone cần chọn server.' });
     if (!inputData) return res.status(400).json({ error: 'Nhập dữ liệu (tài khoản|mật khẩu hoặc Local Storage).' });
@@ -2822,7 +2820,7 @@ router.post('/api/device/buycloud', requireAuth, ah(async (req, res) => {
         });
         // Tuỳ chọn "lấy link share" (mặc định BẬT ở form): lỗi share chỉ là
         // cảnh báo, KHÔNG làm hỏng giao dịch mua máy đã thành công.
-        // VM/VS/CirroPlay lấy được link; provider khác (UG...) được shareAfterPurchase bỏ qua.
+        // VM/VS lấy được link; provider khác (UG...) được shareAfterPurchase bỏ qua.
         let shareInfo = null;
         if (cloudShare.parseShareFlag(req.body.share)) {
             shareInfo = await cloudShare.shareAfterPurchase({
@@ -2855,7 +2853,7 @@ router.post('/api/device/buycloud', requireAuth, ah(async (req, res) => {
  */
 router.post('/api/device/share', requireAuth, ah(async (req, res) => {
     const provider = cloudShare.normalizeShareProvider(req.body.provider);
-    if (!provider) return res.status(400).json({ error: 'Chỉ VM/VS/CirroPlay mới lấy được link share.' });
+    if (!provider) return res.status(400).json({ error: 'Chỉ VM/VS mới lấy được link share.' });
     const account = cloudShare.buildShareAccount(req.body.account || req.body.inputData);
     if (!account) return res.status(400).json({ error: 'Dữ liệu không đúng dạng tài khoản|mật khẩu để lấy link share.' });
 

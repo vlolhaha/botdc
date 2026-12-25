@@ -10,7 +10,7 @@ const storage = require('./sql-store');
 // Dùng www: host không-www bị Cloudflare trả 403 "Just a moment..." khi gọi
 // từ server, làm mua trial trong Cloud Manager / Buy Device lỗi 403.
 const HANAMI_URL = 'https://www.hanaminikata.com/dev/buy_device_cloud';
-const CLOUD_NAMES = { UG: 'UGPhone', VM: 'VMOS', VS: 'VSPhone', UMO: 'UmoCloud', BB: 'BBCloud', CP: 'CirroPlay' };
+const CLOUD_NAMES = { UG: 'UGPhone', VM: 'VMOS', VS: 'VSPhone', UMO: 'UmoCloud', BB: 'BBCloud' };
 
 // Chỉ cụm NÀY (xuất hiện trong JSON hoặc response) mới được coi là hết máy.
 // Mọi lỗi khác là lỗi tạm thời khi thực hiện lệnh -> gửi lại, giữ nguyên tài khoản test.
@@ -28,14 +28,12 @@ const STOCK_ERROR_MESSAGE = 'Kho đang hết hàng, vui lòng đợi và thử l
 /**
  * Backend hợp lệ cho Buy Device theo provider.
  * Chủ dự án chốt: Buy Device VMOS/VSPhone/UGPhone đều dùng Hanami.
- * CirroPlay (CP) là ngoại lệ: dùng AutoBuy (claim account|password qua gateway).
  * CTVM/AutoBuy/KingDev chỉ dùng cho mua tài khoản hoặc code cũ.
  */
 const BUY_CLOUD_BACKENDS = Object.freeze({
     VM: Object.freeze(['hanami']),
     VS: Object.freeze(['hanami']),
     UG: Object.freeze(['hanami']),
-    CP: Object.freeze(['autobuy']),
 });
 
 /** Chuẩn hoá provider/backend Buy Device; null nếu provider không hỗ trợ. */

@@ -31,10 +31,10 @@ test('normalizeEntry: cookie -> ug, link share có provider/account -> share, li
     assert.equal(share.provider, 'VS');
     assert.equal(share.account, 'a@b.c|p');
 
-    // Link share CirroPlay cũng vào đúng nhóm 'share' để hiện link/stream như VS.
+    // CirroPlay đã bỏ -> link không còn được gắn provider share.
     const cpShare = utils.normalizeEntry({ id: 's2', url: 'https://share.example/cp', provider: 'CirroPlay', account: 'c@d.e|p' });
-    assert.equal(cpShare.kind, 'share');
-    assert.equal(cpShare.provider, 'CP');
+    assert.equal(cpShare.kind, 'link');
+    assert.equal(cpShare.provider, '');
 
     const link = utils.normalizeEntry({ id: 'l1', url: 'https://cloud.vsphone.com/x' });
     assert.equal(link.kind, 'link');
@@ -86,8 +86,7 @@ test('shareLinkEntry + appendShareLink: tạo entry share, bỏ trùng URL', () 
     const entry = utils.shareLinkEntry({ provider: 'VM', account: 'a@b.c|p', url: 'https://share.example/1', shareHours: 12 });
     assert.equal(entry.provider, 'VM');
     assert.equal(entry.shareHours, 12);
-    const cp = utils.shareLinkEntry({ provider: 'CP', account: 'c@d.e|p', url: 'https://share.example/cp', shareHours: 12 });
-    assert.equal(cp.provider, 'CP');
+    assert.equal(utils.shareLinkEntry({ provider: 'CP', url: 'https://share.example/cp' }), null);
     assert.equal(utils.shareLinkEntry({ provider: 'umo', url: 'https://x' }), null);
 
     const once = utils.appendShareLink([], entry);

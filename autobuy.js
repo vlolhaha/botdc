@@ -1,15 +1,12 @@
 /**
  * AutoBuy: gateway hợp nhất claim cloud phone (vm = VMOS, vs = VSPhone, umo = UMOCloud,
- * cp = CirroPlay).
+ * bb = BBCloud).
  *
  * - Base URL: AUTOBUY_URL (mặc định https://buffer-powdering-around.ngrok-free.dev).
  * - API key: AUTOBUY_API_KEY -> KV `autobuy_api_key` -> mặc định `sk-asynctas` (như docs).
  *   Header `x-api-key`.
  * - Claim máy: POST /claim { provider, account, claimProxies? }.
- * - Lấy account từ pool: GET /reg_vm | /reg_vs | /reg_umo | /reg_bb | /reg_cp (response text).
- *   Provider `bb` (BBCloud) và `cp` (CirroPlay) là provider mới thêm; README chính có thể
- *   vẫn ghi vm|vs|umo nên phần đọc provider được xử lý linh hoạt.
- *   CirroPlay trial chỉ 3h, pool TTL 1 ngày (POOL_TTL_CP_DAYS phía gateway).
+ * - Lấy account từ pool: GET /reg_vm | /reg_vs | /reg_umo | /reg_bb (response text).
  *
  * Module không tự trừ xu; web.js/server.js kiểm tra số dư và chỉ trừ khi thành công.
  */
@@ -29,15 +26,13 @@ const PROVIDER_META = Object.freeze({
     vs: Object.freeze({ label: 'VSPhone', economyKey: 'VSA' }),
     umo: Object.freeze({ label: 'UmoCloud', economyKey: 'UMO' }),
     bb: Object.freeze({ label: 'BBCloud', economyKey: 'BB' }),
-    cp: Object.freeze({ label: 'CirroPlay', economyKey: 'CP' }),
 });
 
 /** Endpoint pool /reg_* theo provider. */
-const POOL_PATHS = Object.freeze({ vm: '/reg_vm', vs: '/reg_vs', umo: '/reg_umo', bb: '/reg_bb', cp: '/reg_cp' });
+const POOL_PATHS = Object.freeze({ vm: '/reg_vm', vs: '/reg_vs', umo: '/reg_umo', bb: '/reg_bb' });
 
-// Share từ AutoBuy: gateway docs ghi /share hỗ trợ vm|vs|umo|cp.
-// UI hiện bật cho VM/VS/CirroPlay; UMO/BB giữ nguyên hành vi cũ (không có đường UI).
-const SHARE_PROVIDERS = Object.freeze(['vm', 'vs', 'cp']);
+// Share từ AutoBuy: UI hiện bật cho VM/VS; UMO/BB giữ nguyên hành vi cũ (không có đường UI).
+const SHARE_PROVIDERS = Object.freeze(['vm', 'vs']);
 const SHARE_HOURS_DEFAULT = 12;
 const SHARE_HOURS_MAX = 168;
 
@@ -52,14 +47,13 @@ function normalizeShareHours(value, fallback = SHARE_HOURS_DEFAULT) {
     return Math.min(SHARE_HOURS_MAX, Math.max(1, Math.round(n)));
 }
 
-/** Chuẩn hoá provider: vm/vs/umo/bb/cp, nhận thêm tên hiển thị (VMOS, VSPhone, UMOCloud, CirroPlay...). */
+/** Chuẩn hoá provider: vm/vs/umo/bb, nhận thêm tên hiển thị (VMOS, VSPhone, UMOCloud, BBCloud). */
 function normalizeProvider(value) {
     const raw = String(value == null ? '' : value).trim().toLowerCase();
     if (raw === 'vm' || raw === 'vmos') return 'vm';
     if (raw === 'vs' || raw === 'vsphone') return 'vs';
     if (raw === 'umo' || raw === 'umocloud' || raw === 'umo cloud') return 'umo';
     if (raw === 'bb' || raw === 'bbcloud' || raw === 'bb cloud') return 'bb';
-    if (raw === 'cp' || raw === 'cirroplay' || raw === 'cirro' || raw === 'cirro play') return 'cp';
     return '';
 }
 
@@ -166,7 +160,7 @@ function parseError(status, data, text) {
 
 /**
  * Parse response text của /reg_*:
- * - vm/vs/bb/cp: `email|password` (CirroPlay trial chỉ 3h, account vẫn dùng như email|pass)
+ * - vm/vs/bb: `email|password`
  * - umo: `email|userId|token`
  * - lỗi: JSON `{ ok:false, error }`.
  */
@@ -232,8 +226,7 @@ async function claim({ provider, account, claimProxies = '' } = {}) {
 
 /**
  * Lấy link share cho 1 account đã mua: POST /share { provider, account, shareHours }.
- * Hỗ trợ VM/VS/CirroPlay (gateway docs: vm|vs|umo|cp). Với CirroPlay, gateway
- * yêu cầu account đã claim thành công (có token) trước khi share. Response upstream
+ * Hỗ trợ VM/VS (gateway docs: vm|vs|umo|cp). Response upstream
  * `{ provider, service, ...data }`; link có thể nằm ở field tuỳ ý nên dùng findUrl.
  * Trạng thái HTTP upstream luôn được giữ trong `status` để caller (web/bot) báo
  * đúng 400/401/500/502/504.
@@ -241,7 +234,7 @@ async function claim({ provider, account, claimProxies = '' } = {}) {
 async function share({ provider, account, shareHours = SHARE_HOURS_DEFAULT } = {}) {
     const p = normalizeProvider(provider);
     if (!isShareableProvider(p)) {
-        return { ok: false, status: 400, message: 'Kho tài khoản: chỉ VM/VS/CirroPlay mới lấy được link share.' };
+        return { ok: false, status: 400, message: 'Kho tài khoản: chỉ VM/VS mới lấy được link share.' };
     }
     const acc = String(account || '').trim();
     if (!acc) return { ok: false, status: 400, message: 'Thiếu tài khoản để lấy link share.' };

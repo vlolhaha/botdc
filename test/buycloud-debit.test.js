@@ -92,30 +92,11 @@ test('Hanami thành công: không trừ đè lên số dư đã bị tiêu trong
     assert.equal(await db.getCoins(key), 0);
 });
 
-test('CirroPlay: Buy Device dùng AutoBuy, giá 10 xu, không cần server, không share', async () => {
+test('CirroPlay đã bỏ: Buy Device từ chối provider CP, không trừ xu', async () => {
     await setCoins(100);
-    let seen = null;
-    autobuy.claim = async payload => {
-        seen = payload;
-        return { ok: true, message: 'CirroPlay claim thành công', account: 'a@b.c', copyText: 'a@b.c|pass' };
-    };
-    const data = await buy('CP', 'autobuy', 'a@b.c|pass');
-    assert.equal(data.ok, true);
-    assert.equal(data.provider, 'CirroPlay');
-    assert.equal(data.backend, 'autobuy');
-    assert.equal(data.server, null);
-    assert.equal(data.cost, 10);
-    assert.equal(data.share, null);
-    assert.deepEqual(seen, { provider: 'cp', account: 'a@b.c|pass' });
-    assert.equal(await db.getCoins(key), 90);
-});
-
-test('CirroPlay lỗi claim: hoàn xu và báo lỗi tiếng Việt', async () => {
-    await setCoins(100);
-    autobuy.claim = async () => ({ ok: false, message: 'Kho tài khoản: pool chưa có account đủ điều kiện.' });
     await assert.rejects(
         () => buy('CP', 'autobuy', 'a@b.c|pass'),
-        error => error.status === 400 && /pool chưa có account/.test(error.message),
+        error => error.status === 400 && /Provider không hợp lệ/.test(error.message),
     );
     assert.equal(await db.getCoins(key), 100);
 });

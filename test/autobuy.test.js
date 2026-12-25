@@ -89,7 +89,7 @@ test('claim: gửi đúng /claim, provider chuẩn hoá, claimProxies và header
     }
 });
 
-test('share: POST /share đúng body/header, VM/VS/CP, trả link từ response', async () => {
+test('share: POST /share đúng body/header, VM/VS, trả link từ response', async () => {
     const calls = [];
     const original = global.fetch;
     global.fetch = async (url, init) => {
@@ -101,8 +101,8 @@ test('share: POST /share đúng body/header, VM/VS/CP, trả link từ response'
     try {
         assert.equal(autobuy.isShareableProvider('VSPhone'), true);
         assert.equal(autobuy.isShareableProvider('vm'), true);
-        assert.equal(autobuy.isShareableProvider('CirroPlay'), true);
-        assert.equal(autobuy.isShareableProvider('cp'), true);
+        assert.equal(autobuy.isShareableProvider('CirroPlay'), false);
+        assert.equal(autobuy.isShareableProvider('cp'), false);
         assert.equal(autobuy.isShareableProvider('umo'), false);
         assert.equal(autobuy.normalizeShareHours('12'), 12);
         assert.equal(autobuy.normalizeShareHours(0), 1);
@@ -122,12 +122,11 @@ test('share: POST /share đúng body/header, VM/VS/CP, trả link từ response'
         assert.equal(calls[0].init.headers['Content-Type'], 'application/json');
         assert.deepEqual(JSON.parse(calls[0].init.body), { provider: 'vs', account: 'a@b.c|pass', shareHours: 12 });
 
-        // CirroPlay dùng chung /share với provider 'cp'.
+        // CirroPlay đã bị bỏ: share bị từ chối, không gọi mạng.
         const cp = await autobuy.share({ provider: 'CirroPlay', account: 'c@d.e|pass', shareHours: 12 });
-        assert.equal(cp.ok, true);
-        assert.equal(cp.provider, 'cp');
-        assert.equal(calls.length, 2);
-        assert.deepEqual(JSON.parse(calls[1].init.body), { provider: 'cp', account: 'c@d.e|pass', shareHours: 12 });
+        assert.equal(cp.ok, false);
+        assert.equal(cp.status, 400);
+        assert.equal(calls.length, 1);
     } finally {
         global.fetch = original;
     }
@@ -248,78 +247,12 @@ test('provider bb: JSON lỗi pool không làm hỏng luồng provider khác', a
     }
 });
 
-test('provider cp: mapping CirroPlay, giá mặc định 150 và endpoint /reg_cp', async () => {
-    assert.equal(autobuy.normalizeProvider('cp'), 'cp');
-    assert.equal(autobuy.normalizeProvider('CirroPlay'), 'cp');
-    assert.equal(autobuy.normalizeProvider('Cirro'), 'cp');
-    assert.equal(autobuy.PROVIDER_META.cp.label, 'CirroPlay');
-    assert.equal(autobuy.PROVIDER_META.cp.economyKey, 'CP');
-    assert.equal(autobuy.POOL_PATHS.cp, '/reg_cp');
-    // Giá mặc định 150 xu (deviceCosts.CP); Admin → Kinh tế có thể đổi.
-    assert.equal(autobuy.providerCost('cp', {}), 150);
-    assert.equal(autobuy.providerCost('CirroPlay', { CP: 175 }), 175);
-    assert.equal(autobuy.providerCost('cp', { CP: 0 }), 150);
-
-    const calls = [];
-    const original = global.fetch;
-    global.fetch = async url => {
-        calls.push(String(url));
-        return new Response('cp@example.com|pass-cp', { status: 200 });
-    };
-    try {
-        const result = await autobuy.takeAccount('cp');
-        assert.equal(calls[0], `${autobuy.DEFAULT_URL}/reg_cp`);
-        assert.equal(result.ok, true);
-        assert.equal(result.provider, 'cp');
-        assert.equal(result.account, 'cp@example.com');
-        assert.equal(result.password, 'pass-cp');
-        assert.equal(result.copyText, 'cp@example.com|pass-cp');
-    } finally {
-        global.fetch = original;
-    }
-});
-
-test('provider cp: JSON pool lỗi không làm hỏng provider khác', async () => {
-    const original = global.fetch;
-    const poolError = '{"ok":false,"error":"pool cp chưa có account đủ điều kiện"}';
-    global.fetch = async url => String(url).endsWith('/reg_cp')
-        ? new Response(poolError, { status: 503 })
-        : new Response('vs@example.com|pass-vs', { status: 200 });
-    try {
-        const cp = await autobuy.takeAccount('cp');
-        assert.equal(cp.ok, false);
-        assert.match(cp.message, /pool chưa có account/);
-
-        // Response 200 nhưng body JSON lỗi cũng được parse thành lỗi pool.
-        const parsed = autobuy.parseAccountText(poolError, 'cp');
-        assert.equal(parsed.ok, false);
-        assert.match(parsed.message, /pool/);
-
-        const vs = await autobuy.takeAccount('vs');
-        assert.equal(vs.ok, true);
-        assert.equal(vs.account, 'vs@example.com');
-    } finally {
-        global.fetch = original;
-    }
-});
-
-test('claim cp: gửi provider "cp" trong body /claim', async () => {
-    const calls = [];
-    const original = global.fetch;
-    global.fetch = async (url, init) => {
-        calls.push({ url: String(url), init });
-        return new Response(JSON.stringify({ provider: 'cp', service: 'CirroPlay', ok: true, email: 'a@b.c' }), { status: 200 });
-    };
-    try {
-        const result = await autobuy.claim({ provider: 'CirroPlay', account: 'a@b.c|pass' });
-        assert.equal(result.ok, true);
-        assert.match(result.message, /CirroPlay/);
-        assert.equal(calls.length, 1);
-        assert.equal(calls[0].url, `${autobuy.DEFAULT_URL}/claim`);
-        assert.equal(calls[0].init.method, 'POST');
-        assert.deepEqual(JSON.parse(calls[0].init.body), { provider: 'cp', account: 'a@b.c|pass' });
-        assert.equal(calls[0].init.headers['x-api-key'], 'sk-asynctas');
-    } finally {
-        global.fetch = original;
-    }
+test('CirroPlay đã bỏ: không còn mapping/pool/claim', () => {
+    assert.equal(autobuy.normalizeProvider('cp'), '');
+    assert.equal(autobuy.normalizeProvider('CirroPlay'), '');
+    assert.equal(autobuy.normalizeProvider('Cirro'), '');
+    assert.equal(autobuy.PROVIDER_META.cp, undefined);
+    assert.equal(autobuy.POOL_PATHS.cp, undefined);
+    assert.equal(autobuy.providerCost('cp', {}), null);
+    assert.equal(autobuy.providerCost('CirroPlay', { CP: 175 }), null);
 });

@@ -20,12 +20,12 @@ test('buildShareAccount: giữ tài khoản|mật khẩu, mật khẩu có dấu
     assert.equal(cloudShare.buildShareAccount(''), '');
 });
 
-test('normalizeShareProvider: VM/VS/CirroPlay', () => {
+test('normalizeShareProvider: VM/VS (CirroPlay đã bỏ)', () => {
     assert.equal(cloudShare.normalizeShareProvider('VM'), 'VM');
     assert.equal(cloudShare.normalizeShareProvider('vmos'), 'VM');
     assert.equal(cloudShare.normalizeShareProvider('VSPhone'), 'VS');
-    assert.equal(cloudShare.normalizeShareProvider('CP'), 'CP');
-    assert.equal(cloudShare.normalizeShareProvider('CirroPlay'), 'CP');
+    assert.equal(cloudShare.normalizeShareProvider('CP'), '');
+    assert.equal(cloudShare.normalizeShareProvider('CirroPlay'), '');
     assert.equal(cloudShare.normalizeShareProvider('UG'), '');
     assert.equal(cloudShare.normalizeShareProvider('UMO'), '');
 });
@@ -104,7 +104,7 @@ test('attemptShare: máy chưa khởi tạo -> lỗi rồi thành công ở lầ
     const sleeps = [];
     let calls = 0;
     const result = await cloudShare.shareAfterPurchase({
-        provider: 'CP',
+        provider: 'VS',
         account: 'a@b.c|pass',
         waitMs: 8000,
         retryDelayMs: 5000,
@@ -127,7 +127,7 @@ test('attemptShare: máy chưa khởi tạo -> lỗi rồi thành công ở lầ
 test('attemptShare: hết lượt thử -> giữ lỗi, báo đã thử N lần', async () => {
     let calls = 0;
     const result = await cloudShare.shareAfterPurchase({
-        provider: 'CP',
+        provider: 'VS',
         account: 'a@b.c|pass',
         waitMs: 0,
         retryDelayMs: 0,

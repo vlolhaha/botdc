@@ -692,10 +692,10 @@
     }
   }
 
-  /** Tên hiển thị thân thiện cho provider đã lưu (VM/VS/CP...). */
+  /** Tên hiển thị thân thiện cho provider đã lưu (VM/VS/UG). */
   function providerLabel(provider) {
     const raw = String(provider || '').trim().toUpperCase();
-    return ({ VM: 'VMOS', VS: 'VSPhone', CP: 'CirroPlay', UG: 'UGPhone' })[raw] || String(provider || '');
+    return ({ VM: 'VMOS', VS: 'VSPhone', UG: 'UGPhone' })[raw] || String(provider || '');
   }
 
   function vsCardHtml(link) {

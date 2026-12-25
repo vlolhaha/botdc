@@ -1294,8 +1294,7 @@ client.once('clientReady', async () => {
                 .addChoices(
                     { name: 'VMOS', value: 'VM_HANAMI' },
                     { name: 'VSPhone', value: 'VS_HANAMI' },
-                    { name: 'UGPhone', value: 'UG' },
-                    { name: 'CirroPlay', value: 'CP_AUTOBUY' }
+                    { name: 'UGPhone', value: 'UG' }
                 ))
             .addStringOption(o => o.setName('server').setDescription('Khu vực (bắt buộc với UGPhone)').setRequired(false)
                 .addChoices(
@@ -1518,12 +1517,11 @@ async function handleBuycloudModal(interaction) {
     const inputData = interaction.fields.getTextInputValue('input_data').trim();
     await interaction.deferReply({ flags: MessageFlags.Ephemeral });
     try {
-        // Buy Device: cả VMOS/VSPhone/UGPhone đều dùng Hanami; CirroPlay dùng AutoBuy.
+        // Buy Device: cả VMOS/VSPhone/UGPhone đều dùng Hanami.
         const choices = {
             VM_HANAMI: { provider: 'VM', backend: 'hanami' },
             VS_HANAMI: { provider: 'VS', backend: 'hanami' },
             UG: { provider: 'UG', backend: 'hanami' },
-            CP_AUTOBUY: { provider: 'CP', backend: 'autobuy' },
         };
         const choice = choices[cloudIdRaw];
         if (!choice) {
@@ -1531,7 +1529,6 @@ async function handleBuycloudModal(interaction) {
         }
         const { provider, backend } = choice;
         // UGPhone bắt buộc server và nhận Local Storage thay vì tài khoản|mật khẩu.
-        // CirroPlay (AutoBuy) không chia khu vực nên không cần server.
         const server = provider === 'UG' ? services.cloudServerFor('UG', serverRaw) : null;
         if (server === '') {
             return await interaction.editReply({ content: '❌ UGPhone cần chọn server (khu vực).' });
@@ -1562,7 +1559,7 @@ async function handleBuycloudModal(interaction) {
         const newBalance = debit.balance;
         let content = `✅ **Mua ${CLOUD_NAMES[provider] || provider} thành công!** Đã trừ ${cost} xu (còn ${newBalance} xu).\n${result.message}`;
         // Tuỳ chọn lấy link share: lỗi share chỉ cảnh báo, giao dịch mua vẫn thành công.
-        // CirroPlay (AutoBuy) dùng chung luồng share với VM/VS; UGPhone thì không.
+        // Chỉ VM/VS lấy được link share; UGPhone thì không.
         if (cloudShare.isShareableProvider(provider) && cloudShare.parseShareFlag(shareRaw)) {
             const share = await cloudShare.shareAfterPurchase({
                 provider,
@@ -1613,7 +1610,6 @@ function buildRegPanel(ownerId) {
             `• UGPhone — ${prices.UG} xu`,
             `• UGPhone 2 — ${prices.UG2} xu`,
             `• VSPhone — ${prices.VSA || 150} xu`,
-            `• CirroPlay — ${prices.CP || 150} xu`,
             '',
             '💰 Chỉ trừ xu khi tạo thành công.',
             '',
@@ -1643,7 +1639,6 @@ function buildRegPanel(ownerId) {
         regButton(`reg:vsphone:${ownerId}`, `VSPhone · ${prices.VSA || 150} xu`, ButtonStyle.Primary, 'REG_EMOJI_VSVIP', '💎', false)
     );
     const freeRow = new ActionRowBuilder().addComponents(
-        regButton(`reg:cirroplay:${ownerId}`, `CirroPlay · ${prices.CP || 150} xu`, ButtonStyle.Primary, 'REG_EMOJI_CP', '🎮', false),
         regButton(`reg:vmos-free:${ownerId}`, 'VMOS Free · 0 xu', ButtonStyle.Secondary, 'REG_EMOJI_VMOS', '🌐', false)
     );
     return { embeds: [main, ugEmbed, vsEmbed], components: [paidRow, freeRow] };
@@ -1710,7 +1705,7 @@ async function claimVmosFreeForUser(interaction, userId) {
     return claimFreeDeviceForUser(interaction, userId);
 }
 
-/** Mua account từ pool AutoBuy (VMOS/VSPhone/UmoCloud/CirroPlay) - chỉ trừ xu khi thành công. */
+/** Mua account từ pool AutoBuy (VMOS/VSPhone/UmoCloud) - chỉ trừ xu khi thành công. */
 async function regAutobuyAccount(interaction, userId, provider) {
     const meta = autobuy.PROVIDER_META[provider];
     const cost = autobuy.providerCost(provider, economy.snapshot().deviceCosts);
@@ -1873,7 +1868,6 @@ async function handleRegButton(interaction) {
         else if (service === 'meows-ug') await buyMeowsForUser(interaction, userId, 'UG');
         else if (service === 'meows-ug2') await buyMeowsForUser(interaction, userId, 'UG2');
         else if (service === 'vsphone') await regAutobuyAccount(interaction, userId, 'vs');
-        else if (service === 'cirroplay') await regAutobuyAccount(interaction, userId, 'cp');
         else await interaction.editReply({ content: '🚧 Dịch vụ này sắp có.' });
         const prices = economy.snapshot().deviceCosts;
         const regCost = service === 'vmos' ? prices.VM
@@ -1881,8 +1875,7 @@ async function handleRegButton(interaction) {
                 : service === 'meows-ug' ? prices.UG
                     : service === 'meows-ug2' ? prices.UG2
                         : service === 'vsphone' ? autobuy.providerCost('vs', prices)
-                            : service === 'cirroplay' ? autobuy.providerCost('cp', prices)
-                                : prices.VM;
+                            : prices.VM;
         hook('bot:device:reg', { service, userId, cost: regCost });
     } catch (error) {
         console.error(`[reg:${service}] lỗi:`, error, error.cause);
@@ -3239,11 +3232,11 @@ async function handleInteractionInner(interaction) {
     // LỆNH /buycloud (mở bảng nhập dữ liệu)
     if (interaction.commandName === 'buycloud') {
         const cloudId = interaction.options.getString('provider');
-        // Buy Device: VM/VS/UG dùng Hanami, CirroPlay dùng AutoBuy.
-        if (!['VM_HANAMI', 'VS_HANAMI', 'UG', 'CP_AUTOBUY'].includes(cloudId)) {
+        // Buy Device: VM/VS/UG đều dùng Hanami.
+        if (!['VM_HANAMI', 'VS_HANAMI', 'UG'].includes(cloudId)) {
             return interaction.reply({ content: '❌ Provider không hợp lệ.', flags: MessageFlags.Ephemeral });
         }
-        const provider = cloudId === 'UG' ? 'UG' : cloudId === 'CP_AUTOBUY' ? 'CP' : cloudId.startsWith('VM') ? 'VM' : 'VS';
+        const provider = cloudId === 'UG' ? 'UG' : cloudId.startsWith('VM') ? 'VM' : 'VS';
         const server = interaction.options.getString('server');
         if (provider === 'UG' && !services.cloudServerFor('UG', server)) {
             return interaction.reply({ content: '❌ UGPhone cần chọn thêm **server** (khu vực).', flags: MessageFlags.Ephemeral });

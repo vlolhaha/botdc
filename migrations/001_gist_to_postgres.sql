@@ -102,3 +102,18 @@ CREATE TABLE IF NOT EXISTS advertisers_tasks (
 );
 CREATE INDEX IF NOT EXISTS advertisers_tasks_expires_idx
     ON advertisers_tasks (expires_at) WHERE expires_at IS NOT NULL;
+
+/* Acapcha challenges: server-generated challenges for pick mode, TTL 90s. */
+CREATE TABLE IF NOT EXISTS acapcha_challenges (
+    token       TEXT PRIMARY KEY,
+    purpose     TEXT NOT NULL,
+    width       INTEGER NOT NULL DEFAULT 300,
+    height      INTEGER NOT NULL DEFAULT 120,
+    prompt      TEXT NOT NULL DEFAULT '',
+    image_data  TEXT NOT NULL DEFAULT '',
+    mode        TEXT NOT NULL DEFAULT 'pick',
+    created_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
+    expires_at  TIMESTAMPTZ NOT NULL
+);
+CREATE INDEX IF NOT EXISTS acapcha_challenges_expires_idx
+    ON acapcha_challenges (expires_at) WHERE expires_at IS NOT NULL;

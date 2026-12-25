@@ -3315,7 +3315,8 @@ router.get('/api/tasks', requireAuth, ah(async (req, res) => {
     const key = balanceKey(req.webUser);
     const today = getTodayString();
     const period = await weekly.getLinkPeriod();
-    const providerIds = Object.keys(linkProviders.PROVIDERS);
+    // Advertisers là phía chạy quảng cáo, không phải nhiệm vụ vượt link cho user.
+    const providerIds = Object.keys(linkProviders.PROVIDERS).filter(id => id !== 'advertisers');
     const [star, weeklyCount, dailyClaimed, freeVmosClaimed, linkCountAllTime, ...counts] = await Promise.all([
         db.checkDailyLimit(key, 'star', today),
         weekly.userLinkCount(key, period),
@@ -3330,16 +3331,19 @@ router.get('/api/tasks', requireAuth, ah(async (req, res) => {
     // Luật ref mới: người vượt link nhận đủ base reward (không bị trừ, không còn bonus).
     // Hoa hồng 6% cho người mời được cộng riêng khi claim redeem thành công (server.js).
     const linkRewardInfo = await invites.linkRewardFor(key, linkProviders.rewardFor('link4m'));
-    const providers = Object.values(linkProviders.PROVIDERS).map(p => {
-        const used = daily[p.id] || 0;
-        return {
-            ...p,
-            used,
-            reward: Number(p.reward) || 0,
-            remaining: Math.max(0, p.dailyMax - used),
-            ready: linkProviders.ready(p.id, req),
-        };
-    });
+    const providers = Object.values(linkProviders.PROVIDERS)
+        .filter(p => p.id !== 'advertisers')
+        .map(p => {
+            const used = daily[p.id] || 0;
+            return {
+                ...p,
+                used,
+                reward: Number(p.reward) || 0,
+                remaining: Math.max(0, p.dailyMax - used),
+                // Publisher không cần shortener ngoài (server tự dựng link), nên luôn sẵn sàng.
+                ready: p.id === 'publisher' ? true : linkProviders.ready(p.id, req),
+            };
+        });
     const gmail = await gmailTasks.summary(req.webUser.id);
     res.json({
         reward: linkRewardInfo.reward,
@@ -3405,7 +3409,8 @@ router.post('/api/tasks/link', requireAuth, ah(async (req, res) => {
 
     let finalUrl;
     try {
-        finalUrl = await linkProviders.shorten(provider.id, targetUrl, req);
+        // Publisher tự dựng link nội bộ (không gọi shortener ngoài).
+        finalUrl = provider.id === 'publisher' ? targetUrl : await linkProviders.shorten(provider.id, targetUrl, req);
     } catch (e) {
         await db.getAndDeleteSession(sid).catch(() => {});
         await db.setKv(`redeem_meta:${sid}`, '').catch(() => {});
@@ -3473,56 +3478,85 @@ router.get('/api/tasks/link-history', requireAuth, ah(async (req, res) => {
     res.json({ history, serverTime: new Date().toISOString() });
 }));
 
-/** POST /api/publisher/check: publisher check user completed link + count */
+// Advertisers trả 1000 Vcoin cho mỗi user hoàn thành traffic.
+const ADVERTISERS_VCOIN_PER_USER = 1000;
+
+/** POST /api/publisher/check: publisher kiểm tra 1 link đã hoàn thành chưa + số lượt hoàn thành. */
 router.post('/api/publisher/check', requireAuth, ah(async (req, res) => {
     const key = balanceKey(req.webUser);
-    const { provider, sid } = req.body || {};
-    if (!provider || !sid) return res.status(400).json({ error: 'Thiếu provider hoặc sid.' });
+    const body = req.body && typeof req.body === 'object' ? req.body : {};
+    const providerId = String(body.provider || 'publisher').toLowerCase();
+    const sid = String(body.sid || '').trim();
+    if (!sid) return res.status(400).json({ error: 'Thiếu sid.' });
+    const provider = linkProviders.get(providerId);
+    if (!provider) return res.status(400).json({ error: 'Dịch vụ không hợp lệ.' });
 
-    // Tìm link historymatching provider+sid cho user này
-    const rows = await db.listLinkHistory({ user_key: key, provider }, 1);
+    // Lấy toàn bộ lịch sử của user cho provider này rồi mới đối chiếu sid.
+    const rows = await db.listLinkHistory({ user_key: key, provider: provider.id }, 500);
     const now = Date.now();
-    let matched = null;
-    let count = 0;
-    for (const row of rows) {
-        if (row.sid === sid && (!row.expires_at || Date.parse(row.expires_at) > now)) {
-            matched = {
-                id: row.id, sid: row.sid, provider: row.provider,
-                providerName: row.provider_name, url: row.url,
-                reward: Number(row.reward) || 0, status: row.status || 'pending',
-                createdAt: row.created_at, expiresAt: row.expires_at,
-                claimedAt: row.claimed_at || null,
-            };
-            // Đếm làCompleted (status = 'claimed' hoặc đã có claimedAt)
-            if (row.status === 'claimed' || row.claimed_at) count++;
-        }
+    const alive = rows.filter(row => !row.expires_at || Date.parse(row.expires_at) > now);
+    const target = alive.find(row => row.sid === sid) || rows.find(row => row.sid === sid) || null;
+    const count = alive.filter(row => row.status === 'claimed' || row.claimed_at).length;
+    if (!target) {
+        return res.json({ ok: true, found: false, completed: false, count, total: alive.length, message: 'hiện tại ko có nhiệm vụ vào' });
     }
-    if (!matched) return res.json({ ok: false, completed: false, count, message: 'hiện tại ko có nhiệm vụ vào' });
-    return res.json({ ok: true, completed: true, matched, count, message: `Đã có ${count} lượt hoàn thành` });
+    const completed = target.status === 'claimed' || !!target.claimed_at;
+    return res.json({
+        ok: true,
+        found: true,
+        completed,
+        count,
+        total: alive.length,
+        matched: {
+            id: target.id, sid: target.sid, provider: target.provider,
+            providerName: target.provider_name, url: target.url,
+            reward: Number(target.reward) || 0, status: target.status || 'pending',
+            createdAt: target.created_at, expiresAt: target.expires_at,
+            claimedAt: target.claimed_at || null,
+        },
+        message: completed ? `Đã hoàn thành. Tổng ${count} lượt hoàn thành.` : 'Link chưa hoàn thành.',
+    });
 }));
 
-/** POST /api/advertisers/create: advertisers tạo link task có giới hạn user */
+/** POST /api/advertisers/create: advertisers tạo task quảng cáo (ảnh + link) có giới hạn user, trả 1000 Vcoin/user. */
 router.post('/api/advertisers/create', requireAuth, ah(async (req, res) => {
     const key = balanceKey(req.webUser);
-    const { targetUrl, imageUrl, userLimit } = req.body || {};
-    if (!targetUrl) return res.status(400).json({ error: 'Thiếu targetUrl.' });
-    if (userLimit === undefined || userLimit === null) userLimit = 1; // mặc định 1 user
+    const body = req.body && typeof req.body === 'object' ? req.body : {};
+    const targetUrl = String(body.targetUrl || body.target_url || body.url || '').trim();
+    const imageUrl = String(body.imageUrl || body.image_url || body.image || '').trim();
+    if (!/^https?:\/\//i.test(targetUrl)) return res.status(400).json({ error: 'targetUrl phải là link http(s).' });
+    if (imageUrl && !/^https?:\/\//i.test(imageUrl)) return res.status(400).json({ error: 'imageUrl phải là link http(s).' });
 
-    // Lưu advertisers link task với TTL 1-15 days (tạm thời)
-    const ttlDays = Math.max(1, Math.min(15, Number(userLimit) || 1));
-    const expiresAt = new Date();
-    expiresAt.setDate(expiresAt.getDate() + ttlDays);
+    const rawLimit = body.userLimit != null ? body.userLimit : body.user_limit;
+    const rawTtl = body.ttlDays != null ? body.ttlDays : body.ttl_days;
+    const userLimit = Math.max(1, Math.min(10000, Math.floor(Number(rawLimit)) || 1));
+    const ttlDays = Math.max(1, Math.min(15, Math.floor(Number(rawTtl)) || 7));
 
+    const cost = ADVERTISERS_VCOIN_PER_USER * userLimit;
+    const debit = await db.tryDebitVcoin(key, cost);
+    if (!debit.ok) {
+        return res.status(400).json({ error: `Không đủ Vcoin (cần ${cost} Vcoin = ${userLimit} user × ${ADVERTISERS_VCOIN_PER_USER}). Số dư: ${debit.vcoin} Vcoin.` });
+    }
+
+    const expiresAt = new Date(Date.now() + ttlDays * 24 * 60 * 60 * 1000);
     const sid = crypto.randomBytes(16).toString('hex');
-    await db.createAdvertisersTask({ id: sid, user_key: key, target_url: targetUrl, image_url: imageUrl || '', user_limit: userLimit, expires_at: expiresAt });
+    try {
+        await db.createAdvertisersTask({
+            id: sid, user_key: key, target_url: targetUrl, image_url: imageUrl,
+            user_limit: userLimit, completed: 0, total_traffic: 0,
+            expires_at: expiresAt.toISOString(),
+        });
+    } catch (e) {
+        await db.updateVcoin(key, cost).catch(() => {});
+        throw e;
+    }
 
     const base = (process.env.RENDER_DOMAIN || `${req.protocol}://${req.get('host')}`).replace(/\/$/, '');
     const finalUrl = `${base}/redeem/advertisers?sid=${sid}`;
-
-    res.json({ ok: true, sid, finalUrl, expiresAt: expiresAt.toISOString(), userLimit: userLimit });
+    res.json({ ok: true, sid, finalUrl, expiresAt: expiresAt.toISOString(), userLimit, ttlDays, cost, vcoin: debit.vcoin });
 }));
 
-/** GET /api/advertisers/dash: publisher dashboard view link stats */
+/** GET /api/advertisers/dash: bảng điều khiển nhiệm vụ quảng cáo của advertiser. */
 router.get('/api/advertisers/dash', requireAuth, ah(async (req, res) => {
     const key = balanceKey(req.webUser);
     const rows = await db.listAdvertisersTasks({ user_key: key }, 100);
@@ -3530,7 +3564,7 @@ router.get('/api/advertisers/dash', requireAuth, ah(async (req, res) => {
     const tasks = rows
         .filter(row => !row.expires_at || Date.parse(row.expires_at) > now)
         .map(row => ({
-            id: row.id, sid: row.sid, targetUrl: row.target_url, imageUrl: row.image_url || '',
+            id: row.id, sid: row.id, targetUrl: row.target_url, imageUrl: row.image_url || '',
             userLimit: row.user_limit, completed: row.completed || 0, totalTraffic: row.total_traffic || 0,
             expiresAt: row.expires_at, createdAt: row.created_at,
         }));
@@ -4507,6 +4541,19 @@ router.post('/api/admin/status-proxy', requireAdmin, ah(async (req, res) => {
 router.delete('/api/admin/status-proxy', requireAdmin, ah(async (req, res) => {
     await db.setKv('meows_status_proxy', '');
     res.json({ ok: true, proxy: '' });
+}));
+
+// Công tắc gọi API dev Hanami qua proxy (KV hanami_use_proxy; chưa đặt thì theo env HANAMI_USE_PROXY).
+router.get('/api/admin/hanami-proxy', requireAdmin, ah(async (req, res) => {
+    res.json({ enabled: await services.getHanamiUseProxy() });
+}));
+
+router.post('/api/admin/hanami-proxy', requireAdmin, ah(async (req, res) => {
+    const raw = req.body && req.body.enabled;
+    const enabled = raw === true || raw === 1 || raw === '1' || raw === 'true' || raw === 'on';
+    await db.setKv(services.HANAMI_USE_PROXY_KV, enabled ? '1' : '0');
+    hook('web:admin:hanami-proxy', { enabled, by: req.webUser.id });
+    res.json({ ok: true, enabled });
 }));
 
 // ==================== ADMIN: PLUGIN ====================

@@ -27,6 +27,7 @@ const giftcodeLimits = require('./giftcode-limits');
 const accountBans = require('./account-bans');
 const cloudShare = require('./cloud-share');
 const bypassApi = require('./bypass');
+const acapcha = require('./acapcha');
 const { chooseAnnouncementTarget, announcementChannelId } = require('./announcement-channel');
 const { generateUniqueLinkToken, nextVnMidnightIso, randomId, hashPassword, sha256, LINK_TOKEN_TTL_MS } = require('./utils');
 
@@ -372,7 +373,7 @@ async function todayFreeLinkCount(userId, today) {
 // ==========================================
 // PHẦN 1: WEB SERVER (NHẬN XU)
 // ==========================================
-const REDEEM_ASSET_VERSION = '20261203a';
+const REDEEM_ASSET_VERSION = '20261225a';
 const BROWSER_COOKIE = 'asynctas_browser';
 
 function escapeHtml(value) {
@@ -420,6 +421,21 @@ function escapeInlineScriptJson(value) {
         .replace(/\u2029/g, '\\u2029');
 }
 
+/** Chọn 1 nhiệm vụ advertisers còn hiệu lực cho link publisher (cũ nhất, chưa đủ user). */
+async function pickActiveAdvertiserTask() {
+    try {
+        if (typeof db.listAdvertisersTasks !== 'function') return null;
+        const rows = await db.listAdvertisersTasks({}, 200);
+        const now = Date.now();
+        return rows
+            .filter(row => (!row.expires_at || Date.parse(row.expires_at) > now)
+                && (Number(row.completed) || 0) < (Number(row.user_limit) || 1))
+            .sort((a, b) => String(a.created_at || '').localeCompare(String(b.created_at || '')))[0] || null;
+    } catch (e) {
+        return null;
+    }
+}
+
 async function redeemProviderInfo(session) {
     const config = linkProviders.get(session && session.provider);
     const base = config ? config.reward : linkProviders.rewardFor(session && session.provider);
@@ -451,6 +467,34 @@ function renderRedeemError(res, msg, { theme = 'bubble', webUrl = 'https://async
 </div></div></body></html>`);
 }
 
+// Trang nhiệm vụ advertisers: hiện ảnh + link đích; hết hạn/đủ user thì báo không có nhiệm vụ.
+app.get('/redeem/advertisers', async (req, res) => {
+    const sid = String(req.query.sid || '').trim();
+    const fallbackWeb = redeemWebBase(req);
+    let task = null;
+    try { task = sid && typeof db.getAdvertisersTask === 'function' ? await db.getAdvertisersTask(sid) : null; } catch (e) { task = null; }
+    const now = Date.now();
+    const active = task
+        && (!task.expires_at || Date.parse(task.expires_at) > now)
+        && (Number(task.completed) || 0) < (Number(task.user_limit) || 1);
+    if (!active) return renderRedeemError(res, 'hiện tại ko có nhiệm vụ vào', { webUrl: fallbackWeb });
+
+    const target = /^https?:\/\//i.test(String(task.target_url || '')) ? String(task.target_url) : '';
+    const img = /^https?:\/\//i.test(String(task.image_url || '')) ? String(task.image_url) : '';
+    res.send(`<!DOCTYPE html>
+<html lang="vi" data-theme="bubble"><head><meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>ASYNCTAS — Nhiệm vụ quảng cáo</title>
+<link rel="stylesheet" href="/styles.css?v=${REDEEM_ASSET_VERSION}" />
+</head><body>
+<div class="redeem-page"><div class="card redeem-card">
+  <div class="redeem-title">Nhiệm vụ quảng cáo</div>
+  ${img ? `<img src="${escapeHtml(img)}" alt="Nhiệm vụ" style="max-width:100%;border-radius:12px;display:block;margin:10px auto" />` : ''}
+  ${target ? `<a class="btn btn-primary" href="${escapeHtml(target)}" target="_blank" rel="noopener">Mở nhiệm vụ</a>` : '<p class="muted">Nhiệm vụ chưa có link đích.</p>'}
+  <div class="redeem-actions"><a class="btn btn-soft" href="${escapeHtml(fallbackWeb)}">Quay lại web</a></div>
+</div></div></body></html>`);
+});
+
 // Trang redeem: render đúng theme đã lưu, chưa cộng xu — chờ xác minh trình duyệt.
 app.get('/redeem', async (req, res) => {
     const sid = String(req.query.sid || '').trim();
@@ -474,6 +518,17 @@ app.get('/redeem', async (req, res) => {
         if (!meta.browserId) await setRedeemMeta(sid, { ...meta, browserId, theme, webUrl });
 
         const { reward, providerName } = await redeemProviderInfo(sessionData);
+        // Link publisher: tự động ghép nhiệm vụ advertisers đang chạy; không có thì báo hết nhiệm vụ.
+        const isPublisher = String(sessionData.provider || '') === 'publisher';
+        let advertiserTask = null;
+        if (isPublisher) {
+            advertiserTask = await pickActiveAdvertiserTask();
+            if (!advertiserTask) return renderRedeemError(res, 'hiện tại ko có nhiệm vụ vào', { webUrl: fallbackWeb });
+            await setRedeemMeta(sid, { ...meta, browserId: meta.browserId || browserId, advertiserTaskId: advertiserTask.id });
+        }
+        const advertiserHtml = isPublisher && advertiserTask
+            ? `<a href="${escapeHtml(advertiserTask.target_url || '#')}" target="_blank" rel="noopener" style="display:block;margin:12px 0;text-align:center;color:var(--accent);font-weight:700">${advertiserTask.image_url && /^https?:\/\//i.test(String(advertiserTask.image_url)) ? `<img src="${escapeHtml(advertiserTask.image_url)}" alt="Nhiệm vụ quảng cáo" style="max-width:100%;border-radius:12px;display:block;margin:0 auto 8px" />` : ''}<span>Mở nhiệm vụ quảng cáo</span></a>`
+            : '';
         // CSP chặt CHỈ cho trang /redeem (không áp dashboard) để chống XSS trên
         // trang có inline script; KHÔNG phải anti-bypass. Inline script dùng nonce.
         const redeemNonce = crypto.randomBytes(16).toString('base64');
@@ -500,7 +555,21 @@ app.get('/redeem', async (req, res) => {
   <div class="redeem-title">${escapeHtml(providerName)}</div>
   <p class="muted">Xác minh đúng trình duyệt đã tạo link để nhận thưởng.</p>
   <div class="redeem-amount" id="redeem-reward">+${reward} xu</div>
+  ${advertiserHtml}
   <p class="redeem-stat">Bước 1 — Xác minh trình duyệt</p>
+  <div class="redeem-cap-gate" id="redeem-cap-gate" role="button" tabindex="0" aria-label="Xác minh Acapcha">
+    <img class="redeem-cap-logo" src="https://i.postimg.cc/gkbfN52c/Logo-asynctas-1x.png" alt="ASYNCTAS" />
+    <span id="redeem-cap-gate-text">Ấn để xác minh không phải robot</span>
+  </div>
+  <div class="redeem-cap-popup hidden" id="redeem-cap-popup" role="dialog" aria-modal="true">
+    <div class="redeem-cap-head"><b id="redeem-cap-title">Acapcha</b><button type="button" class="redeem-cap-x" id="redeem-cap-close" aria-label="Đóng">×</button></div>
+    <div class="redeem-cap-board" id="redeem-cap-board">
+      <img id="redeem-cap-img" alt="Acapcha" />
+      <div class="redeem-cap-grid" id="redeem-cap-grid"></div>
+    </div>
+    <p class="redeem-cap-status" id="redeem-cap-status">Đang tải…</p>
+    <button class="btn btn-primary btn-block" id="redeem-cap-confirm" type="button" disabled>Xác nhận</button>
+  </div>
   <p class="redeem-stat">Bước 2 — Nhận xu vào tài khoản</p>
   <div class="redeem-status" id="redeem-status" aria-live="polite">Sẵn sàng xác minh…</div>
   <div class="redeem-actions">
@@ -522,9 +591,11 @@ app.get('/redeem', async (req, res) => {
     status.textContent = text;
     status.className = 'redeem-status' + (kind ? ' ' + kind : '');
   }
-  async function post(path) {
+  async function post(path, extra) {
+    var payload = { sid: sid };
+    if (extra) for (var k in extra) payload[k] = extra[k];
     var r = await fetch(path, { method:'POST', credentials:'same-origin',
-      headers:{'Content-Type':'application/json'}, body: JSON.stringify({ sid: sid }) });
+      headers:{'Content-Type':'application/json'}, body: JSON.stringify(payload) });
     var d = {}; try { d = await r.json(); } catch (e) {}
     if (!r.ok || !d.ok) throw new Error(d.error || ('Lỗi ' + r.status));
     return d;
@@ -536,7 +607,8 @@ app.get('/redeem', async (req, res) => {
       var d = await post('/redeem/verify');
       setStatus('Xác minh thành công — ' + d.providerName + ' +' + d.reward + ' xu. Bấm nhận xu.', 'ok');
       verifyBtn.classList.add('hidden');
-      claimBtn.classList.remove('hidden');
+      if (cap.proofs.length >= 2) claimBtn.classList.remove('hidden');
+      else setStatus('Xác minh xong. Hãy hoàn tất Acapcha để nhận xu.', 'ok');
     } catch (e) { setStatus(e.message, 'error'); }
     finally { verifyBtn.disabled = false; }
   });
@@ -544,12 +616,106 @@ app.get('/redeem', async (req, res) => {
     claimBtn.disabled = true;
     setStatus('Đang cộng xu…');
     try {
-      var d = await post('/redeem/claim');
+      var d = await post('/redeem/claim', { captchaProofs: cap.proofs });
       document.getElementById('redeem-reward').textContent = '+' + d.reward + ' xu';
       setStatus('Nhận thành công! Số dư: ' + d.newBalance + ' xu · Tuần này: ' + d.weeklyCount + '.', 'ok');
       claimBtn.classList.add('hidden');
     } catch (e) { setStatus(e.message, 'error'); }
     finally { claimBtn.disabled = false; }
+  });
+
+  // ===== Acapcha trên trang redeem: ô nhỏ tự hiện, ấn mở popup, chọn hình 2 lần =====
+  var cap = { token: '', selection: [], proofs: [], busy: false };
+  var capGate = document.getElementById('redeem-cap-gate');
+  var capGateText = document.getElementById('redeem-cap-gate-text');
+  var capPopup = document.getElementById('redeem-cap-popup');
+  var capTitle = document.getElementById('redeem-cap-title');
+  var capImg = document.getElementById('redeem-cap-img');
+  var capGrid = document.getElementById('redeem-cap-grid');
+  var capStatus = document.getElementById('redeem-cap-status');
+  var capConfirm = document.getElementById('redeem-cap-confirm');
+  function capRandomPos() {
+    var vw = window.innerWidth || 360, vh = window.innerHeight || 640;
+    var w = capPopup.offsetWidth || 320, h = capPopup.offsetHeight || 400;
+    var maxX = Math.max(8, vw - w - 8), maxY = Math.max(8, vh - h - 8);
+    var x = Math.round(8 + Math.random() * Math.max(0, maxX - 8));
+    var y = Math.round(8 + Math.random() * Math.max(0, maxY - 8));
+    capPopup.style.left = Math.min(maxX, Math.max(8, x)) + 'px';
+    capPopup.style.top = Math.min(maxY, Math.max(8, y)) + 'px';
+  }
+  function capSetStatus(text, bad) { capStatus.textContent = text; capStatus.className = 'redeem-cap-status' + (bad ? ' error' : ''); }
+  function capRenderGrid() {
+    capGrid.innerHTML = '';
+    for (var i = 0; i < 9; i++) {
+      (function(idx){
+        var b = document.createElement('button');
+        b.type = 'button'; b.className = 'redeem-cap-cell' + (cap.selection.indexOf(idx) >= 0 ? ' selected' : '');
+        b.setAttribute('aria-label', 'Ô ' + (idx + 1));
+        b.addEventListener('click', function(){
+          if (cap.busy || !cap.token) return;
+          var at = cap.selection.indexOf(idx);
+          if (at >= 0) cap.selection.splice(at, 1); else cap.selection.push(idx);
+          capRenderGrid();
+          capConfirm.disabled = cap.selection.length < 1;
+        });
+        capGrid.appendChild(b);
+      })(i);
+    }
+  }
+  async function capNewChallenge() {
+    cap.token = ''; cap.selection = []; capConfirm.disabled = true;
+    capRenderGrid(); capSetStatus('Đang tải…');
+    try {
+      var r = await fetch('/redeem/acapcha/challenge', { method:'POST', credentials:'same-origin', headers:{'Content-Type':'application/json'}, body:'{}' });
+      var d = await r.json();
+      if (!r.ok || !d.ok) throw new Error(d.error || 'Không tạo được Acapcha');
+      cap.token = d.token;
+      capImg.src = d.image || '';
+      capTitle.textContent = 'Lần ' + (cap.proofs.length + 1) + '/2 — ' + (d.prompt || 'Chọn hình theo yêu cầu');
+      capSetStatus(d.prompt || 'Chọn hình theo yêu cầu');
+      capRenderGrid();
+    } catch (e) { capSetStatus(e.message, true); }
+  }
+  function capOpen() {
+    if (cap.proofs.length >= 2) return;
+    capPopup.classList.remove('hidden');
+    capRandomPos();
+    capNewChallenge();
+  }
+  function capClose() { capPopup.classList.add('hidden'); }
+  function capVerifiedUi() {
+    capGate.classList.add('verified');
+    capGateText.textContent = 'Đã xác minh Acapcha';
+    if (!verifyBtn.classList.contains('hidden') || cap.proofs.length >= 2) {
+      if (verifyBtn.classList.contains('hidden')) claimBtn.classList.remove('hidden');
+    }
+  }
+  capGate.addEventListener('click', capOpen);
+  capGate.addEventListener('keydown', function(e){ if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); capOpen(); } });
+  document.getElementById('redeem-cap-close').addEventListener('click', capClose);
+  capConfirm.addEventListener('click', async function(){
+    if (cap.busy || !cap.token) return;
+    cap.busy = true; capConfirm.disabled = true; capSetStatus('Đang kiểm tra…');
+    try {
+      var r = await fetch('/redeem/acapcha/verify', { method:'POST', credentials:'same-origin', headers:{'Content-Type':'application/json'}, body: JSON.stringify({ token: cap.token, selection: cap.selection }) });
+      var d = await r.json();
+      if (!r.ok || !d.ok) throw new Error(d.error || 'Chọn sai, thử lại');
+      cap.proofs.push(d.proof);
+      if (cap.proofs.length < 2) {
+        cap.busy = false;
+        await capNewChallenge();
+        capSetStatus('Đúng! Chọn tiếp lần 2.');
+      } else {
+        capClose(); capVerifiedUi();
+        setStatus('Acapcha xong. ' + (claimBtn.classList.contains('hidden') ? 'Bấm xác minh trình duyệt để nhận xu.' : 'Bấm nhận xu.'), 'ok');
+      }
+    } catch (e) {
+      capSetStatus(e.message, true);
+      capNewChallenge();
+    } finally {
+      cap.busy = false;
+      if (capPopup.classList.contains('hidden') === false && cap.token) capConfirm.disabled = cap.selection.length < 1;
+    }
   });
 })();
 </script>
@@ -579,6 +745,35 @@ app.post('/redeem/verify', express.json(), async (req, res) => {
     }
 });
 
+// Acapcha cho trang /redeem: tạo challenge (mode pick) và xác minh từng lần chọn.
+app.post('/redeem/acapcha/challenge', express.json(), async (req, res) => {
+    try {
+        const challenge = await acapcha.createChallenge({ purpose: 'redeem', ip: req.ip || 'unknown', deviceId: '', mode: 'pick' });
+        res.json({ ok: true, token: challenge.token, image: challenge.image, prompt: challenge.prompt, width: challenge.width, height: challenge.height });
+    } catch (error) {
+        console.error('[redeem] lỗi tạo acapcha:', error);
+        res.status(500).json({ ok: false, error: 'Lỗi Server khi tạo Acapcha.' });
+    }
+});
+
+app.post('/redeem/acapcha/verify', express.json(), async (req, res) => {
+    try {
+        const body = req.body && typeof req.body === 'object' ? req.body : {};
+        const result = await acapcha.verifyChallenge({
+            token: body.token || '',
+            purpose: 'redeem',
+            ip: req.ip || 'unknown',
+            deviceId: '',
+            selection: body.selection,
+        });
+        if (!result.ok) return res.status(400).json({ ok: false, error: `Acapcha: ${result.reason || 'không hợp lệ'}` });
+        res.json({ ok: true, proof: result.proof });
+    } catch (error) {
+        console.error('[redeem] lỗi xác minh acapcha:', error);
+        res.status(500).json({ ok: false, error: 'Lỗi Server khi xác minh Acapcha.' });
+    }
+});
+
 // Bước 2: verify lại rồi mới tiêu session và cộng xu.
 app.post('/redeem/claim', express.json(), async (req, res) => {
     try {
@@ -588,11 +783,30 @@ app.post('/redeem/claim', express.json(), async (req, res) => {
         if (!meta.browserId || !browserId || meta.browserId !== browserId) {
             return res.status(403).json({ ok: false, error: 'Xác minh trình duyệt thất bại. Vui lòng tải lại trang và thử lại.' });
         }
+        // Acapcha: bắt buộc 2 lần xác minh hợp lệ, mỗi proof dùng 1 lần.
+        const proofs = Array.isArray(req.body && req.body.captchaProofs)
+            ? req.body.captchaProofs.map(p => String(p || '')).filter(Boolean)
+            : [];
+        if (proofs.length < 2 || new Set(proofs).size < 2) {
+            return res.status(403).json({ ok: false, error: 'Vui lòng hoàn tất Acapcha 2 lần trước khi nhận xu.', acapchaRequired: true });
+        }
+        for (const proof of proofs) {
+            const payload = await acapcha.verifyToken(proof);
+            if (!payload || String(payload.purpose) !== 'redeem') {
+                return res.status(403).json({ ok: false, error: 'Acapcha không hợp lệ hoặc đã hết hạn. Hãy làm lại.', acapchaRequired: true });
+            }
+        }
         // Kiểm tra session còn hợp lệ/đúng hạn TRƯỚC khi tiêu (db.getSession đã
         // tự từ chối + xoá session hết hạn).
         const preSession = await db.getSession(sid).catch(() => null);
         if (!preSession) {
             return res.status(403).json({ ok: false, error: 'Link này đã được sử dụng hoặc đã hết hạn.' });
+        }
+        for (const proof of proofs) {
+            const consumed = await acapcha.consumeToken(proof);
+            if (!consumed) {
+                return res.status(403).json({ ok: false, error: 'Acapcha đã được dùng. Hãy làm lại.', acapchaRequired: true });
+            }
         }
 
         // Tính thưởng TRƯỚC khi tiêu session: lỗi ở invites không làm mất link.
@@ -627,6 +841,11 @@ app.post('/redeem/claim', express.json(), async (req, res) => {
             console.error('[WEB] không cập nhật được BXH vượt link:', e.message);
         }
         await setRedeemMeta(sid, { ...meta, claimed: true });
+
+        // Link publisher: tính 1 lượt hoàn thành cho nhiệm vụ advertisers đã ghép.
+        if (String(provider) === 'publisher' && meta && meta.advertiserTaskId) {
+            await db.updateAdvertisersTaskCompletion(meta.advertiserTaskId).catch(() => {});
+        }
 
         // Luật ref mới: người mời nhận hoa hồng 6% từ số xu người được mời vừa nhận
         // khi vượt link. Khoản này cộng thêm cho người mời, không trừ của người vượt link.
@@ -1539,24 +1758,24 @@ async function handleBuycloudModal(interaction) {
         // Mọi provider 10 xu (mặc định); trừ có điều kiện trước khi gọi provider.
         const cost = autobuy.cloudBuyCost(economy.snapshot().deviceCosts);
 
-        // Trừ xu có điều kiện trước khi gọi provider; hoàn nếu provider lỗi.
-        const debit = await db.tryDebitCoins(userId, cost);
-        if (!debit.ok) return await interaction.editReply({ content: `❌ Không đủ xu (cần ${cost}). Số dư: ${debit.balance} xu.` });
+        // Trừ xu có điều kiện trước khi gọi provider (Vcoin trước, rồi coin); hoàn đúng ví nếu lỗi.
+        const debit = await db.tryDebitSpendable(userId, cost);
+        if (!debit.ok) return await interaction.editReply({ content: `❌ Không đủ xu (cần ${cost}). Số dư: ${debit.spendable} xu.` });
         let result;
         try {
             result = backend === 'autobuy'
                 ? await autobuy.claim({ provider: provider.toLowerCase(), account: inputData })
                 : await buyHanami(provider, server, inputData);
         } catch (error) {
-            await db.updateCoins(userId, cost).catch(() => {});
+            await db.creditSpent(userId, debit).catch(() => {});
             throw error;
         }
         // Lỗi provider: hoàn xu, chỉ báo message chung như các luồng mua (AutoBuy giữ message tiếng Việt).
         if (!result.ok) {
-            await db.updateCoins(userId, cost).catch(() => {});
+            await db.creditSpent(userId, debit).catch(() => {});
             return await interaction.editReply({ content: `❌ ${backend === 'autobuy' ? (result.message || services.STOCK_ERROR_MESSAGE) : services.STOCK_ERROR_MESSAGE}` });
         }
-        const newBalance = debit.balance;
+        const newBalance = debit.spendable;
         let content = `✅ **Mua ${CLOUD_NAMES[provider] || provider} thành công!** Đã trừ ${cost} xu (còn ${newBalance} xu).\n${result.message}`;
         // Tuỳ chọn lấy link share: lỗi share chỉ cảnh báo, giao dịch mua vẫn thành công.
         // Chỉ VM/VS lấy được link share; UGPhone thì không.
@@ -1710,23 +1929,23 @@ async function regAutobuyAccount(interaction, userId, provider) {
     const meta = autobuy.PROVIDER_META[provider];
     const cost = autobuy.providerCost(provider, economy.snapshot().deviceCosts);
 
-    // Trừ xu có điều kiện trước khi gọi provider; hoàn nếu provider lỗi.
-    const debit = await db.tryDebitCoins(userId, cost);
-    if (!debit.ok) return interaction.editReply({ content: `❌ Không đủ xu (cần ${cost}). Số dư: ${debit.balance} xu.` });
+    // Trừ xu có điều kiện trước khi gọi provider (Vcoin trước, rồi coin); hoàn đúng ví nếu lỗi.
+    const debit = await db.tryDebitSpendable(userId, cost);
+    if (!debit.ok) return interaction.editReply({ content: `❌ Không đủ xu (cần ${cost}). Số dư: ${debit.spendable} xu.` });
 
     let result;
     try {
         result = await autobuy.takeAccount(provider);
     } catch (e) {
-        await db.updateCoins(userId, cost).catch(() => {});
+        await db.creditSpent(userId, debit).catch(() => {});
         throw e;
     }
     if (!result.ok) {
-        await db.updateCoins(userId, cost).catch(() => {});
+        await db.creditSpent(userId, debit).catch(() => {});
         return interaction.editReply({ content: `❌ ${result.message}` });
     }
 
-    const newBalance = debit.balance;
+    const newBalance = debit.spendable;
     const lines = [`📧 \`${result.account}\``];
     if (provider === 'umo') {
         if (result.userId) lines.push(`🆔 \`${result.userId}\``);
@@ -1745,18 +1964,18 @@ async function regAutobuyAccount(interaction, userId, provider) {
 async function regVmos(interaction, userId) {
     const cost = economy.snapshot().deviceCosts.VM;
     // Trừ xu có điều kiện trước khi gọi provider; hoàn nếu provider lỗi.
-    const debit = await db.tryDebitCoins(userId, cost);
+    const debit = await db.tryDebitSpendable(userId, cost);
     if (!debit.ok) {
-        return interaction.editReply({ content: `❌ Bạn không đủ xu (Cần ${cost} xu). Số dư: **${debit.balance} xu**.` });
+        return interaction.editReply({ content: `❌ Bạn không đủ xu (Cần ${cost} xu). Số dư: **${debit.spendable} xu**.` });
     }
     let result;
     try {
         result = await services.withStockMessage(() => regVmosAccount());
     } catch (e) {
-        await db.updateCoins(userId, cost).catch(() => {});
+        await db.creditSpent(userId, debit).catch(() => {});
         throw e;
     }
-    const newBalance = debit.balance;
+    const newBalance = debit.spendable;
     return sendAccountWithCopy(interaction, {
         header: `Tạo VMOS thành công! (Đã trừ ${cost} xu)`,
         copyText: result.copyText,
@@ -1774,19 +1993,19 @@ async function buyMeowsForUser(interaction, userId, provider) {
     if (!cost) return interaction.editReply({ content: '❌ Dịch vụ không hợp lệ.' });
 
     // Trừ xu có điều kiện trước khi gọi provider; hoàn nếu provider lỗi.
-    const debit = await db.tryDebitCoins(userId, cost);
+    const debit = await db.tryDebitSpendable(userId, cost);
     if (!debit.ok) {
-        return interaction.editReply({ content: `❌ Bạn không đủ xu (cần ${cost} xu). Số dư: **${debit.balance} xu**.` });
+        return interaction.editReply({ content: `❌ Bạn không đủ xu (cần ${cost} xu). Số dư: **${debit.spendable} xu**.` });
     }
 
     let result;
     try {
         result = await services.withStockMessage(() => services.buyMeows(provider, { waitMs: provider === 'UMO' ? 180000 : 0 }));
     } catch (e) {
-        await db.updateCoins(userId, cost).catch(() => {});
+        await db.creditSpent(userId, debit).catch(() => {});
         throw e;
     }
-    const newBalance = debit.balance;
+    const newBalance = debit.spendable;
     hook('bot:device:meows', {
         userId, provider, cost, newBalance, source: result.source || null,
     });
@@ -2901,13 +3120,14 @@ async function handleInteractionInner(interaction) {
                 }
 
                 const total = Number(item.price) * quantity;
-                const balance = await db.getCoins(userId);
-                if (balance < total) {
-                    return interaction.editReply({ content: `❌ Bạn không đủ xu (cần **${total}**). Số dư: **${balance} xu**.` });
+                // Trừ Vcoin trước rồi coin; hoàn đúng ví nếu mua thất bại.
+                const debit = await db.tryDebitSpendable(userId, total);
+                if (!debit.ok) {
+                    return interaction.editReply({ content: `❌ Bạn không đủ xu (cần **${total}**). Số dư: **${debit.spendable} xu**.` });
                 }
 
                 const webUser = await ensureWebUserForDiscord(userId, interaction.user);
-                const newBalance = await db.updateCoins(userId, -total);
+                const newBalance = debit.spendable;
                 let result;
                 try {
                     result = await meowsShop.startPurchase({
@@ -2917,7 +3137,7 @@ async function handleInteractionInner(interaction) {
                         timeoutMs: 5000, intervalMs: 1500,
                     });
                 } catch (e) {
-                    await db.updateCoins(userId, total).catch(() => {});
+                    await db.creditSpent(userId, debit).catch(() => {});
                     return interaction.editReply({ content: `❌ Mua hàng thất bại: ${e.message}`.slice(0, 1900) });
                 }
 
@@ -2961,18 +3181,19 @@ async function handleInteractionInner(interaction) {
             if (Number(item.stock) < quantity) return interaction.editReply({ content: `❌ Kho chỉ còn ${item.stock} sản phẩm.` });
 
             const total = Number(item.price) * quantity;
-            const balance = await db.getCoins(userId);
-            if (balance < total) {
-                return interaction.editReply({ content: `❌ Bạn không đủ xu (cần **${total}**). Số dư: **${balance} xu**.` });
-            }
-
             let taken;
             try {
                 taken = await shop.takeStock(item, quantity);
             } catch (e) {
                 return interaction.editReply({ content: `❌ ${e.message}`.slice(0, 1900) });
             }
-            const newBalance = await db.updateCoins(userId, -total);
+            // Trừ Vcoin trước rồi coin; hoàn đúng ví và trả kho nếu lưu đơn thất bại.
+            const debit = await db.tryDebitSpendable(userId, total);
+            if (!debit.ok) {
+                await shop.restoreStock(item, taken.accounts).catch(() => {});
+                return interaction.editReply({ content: `❌ Bạn không đủ xu (cần **${total}**). Số dư: **${debit.spendable} xu**.` });
+            }
+            const newBalance = debit.spendable;
             try {
                 await shop.persistStock(item, taken.stockFields);
                 const webUser = await ensureWebUserForDiscord(userId, interaction.user);
@@ -2987,7 +3208,7 @@ async function handleInteractionInner(interaction) {
                     accounts: taken.accounts.join('\n'),
                 });
             } catch (e) {
-                await db.updateCoins(userId, total).catch(() => {});
+                await db.creditSpent(userId, debit).catch(() => {});
                 await shop.restoreStock(item, taken.accounts);
                 throw e;
             }

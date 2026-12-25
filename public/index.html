@@ -13,7 +13,7 @@
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
 <link rel="icon" type="image/png" href="https://i.postimg.cc/gkbfN52c/Logo-asynctas-1x.png" />
-<link rel="stylesheet" href="/styles.css?v=20261217a" />
+<link rel="stylesheet" href="/styles.css?v=20261225b" />
 <script>
   // Áp theme và ngôn ngữ ngay để không bị flash classic / sai ngôn ngữ.
   try { document.documentElement.dataset.theme = localStorage.getItem('asynctas_theme') || 'bubble'; }
@@ -92,15 +92,12 @@
       <button class="btn btn-primary btn-block" type="submit" data-i18n="auth.loginWithToken">Đăng nhập bằng token</button>
     </form>
 
-    <div id="acapcha-box" class="acapcha-box hidden">
-      <div class="acapcha-head">
-        <span data-i18n="acapcha.title">Acapcha — chọn hình đúng trong ảnh</span>
-        <button id="acapcha-refresh" type="button" class="btn btn-ghost btn-small"><span class="ico" data-icon="refresh"></span><span data-i18n="acapcha.refresh">Đổi thử thách</span></button>
-      </div>
-      <div id="acapcha-board" class="acapcha-board" role="img" aria-label="Acapcha">
-        <canvas id="acapcha-canvas" class="acapcha-canvas"></canvas>
-      </div>
-      <p id="acapcha-status" class="muted" data-i18n="acapcha.hint">Chọn các ô đúng trong ảnh theo hướng dẫn.</p>
+    <div id="acapcha-gate" class="acapcha-gate">
+      <button id="acapcha-gate-btn" type="button" class="acapcha-checkbox" aria-pressed="false">
+        <span class="acapcha-check" aria-hidden="true"></span>
+        <span id="acapcha-gate-label" data-i18n="acapcha.notRobot">Tôi không phải là robot</span>
+      </button>
+      <span class="acapcha-brand">Acapcha</span>
     </div>
 
     <p class="auth-hint" data-i18n="auth.hint">Tên đăng nhập phải có ít nhất 1 chữ cái. Dùng lệnh /token trong Discord để lấy token có hạn 30 ngày. Nếu đã bật 2FA, nhập thêm mã 6 chữ số (web hoặc lệnh /2fa).</p>
@@ -157,6 +154,8 @@
         <div id="nav-sub-tools" class="nav-sub hidden">
           <button class="nav-subitem" type="button" data-view="bypass" data-i18n="nav.bypass">Bypass link</button>
           <button class="nav-subitem" type="button" data-view="tempmail" data-i18n="nav.tempmail">Tempmail</button>
+          <button class="nav-subitem" type="button" data-view="publisher" data-i18n="nav.publisher">Publisher</button>
+          <button class="nav-subitem" type="button" data-view="advertisers" data-i18n="nav.advertisers">Advertisers</button>
           <button class="nav-subitem" type="button" data-view="transfer" data-i18n="nav.transfer">Chuyển tiền</button>
         </div>
       </div>
@@ -1315,6 +1314,68 @@
         </div>
       </section>
 
+      <!-- PUBLISHER -->
+      <section id="view-publisher" class="view">
+        <div class="section-head">
+          <div><h3 data-i18n="publisher.title">Publisher</h3><p class="muted" data-i18n="publisher.desc">Tạo link nhiệm vụ publisher và kiểm tra link đã hoàn thành hay chưa.</p></div>
+        </div>
+        <div class="grid two-col">
+          <div class="card">
+            <div class="card-head"><h3><span class="ico" data-icon="search"></span><span data-i18n="publisher.checkTitle">Kiểm tra link</span></h3><span id="publisher-status-pill" class="pill">—</span></div>
+            <p class="muted" data-i18n="publisher.checkDesc">Nhập mã sid của link publisher để kiểm tra hoàn thành và số lượt hoàn thành.</p>
+            <label><span data-i18n="publisher.sidLabel">Mã sid</span><input id="publisher-check-sid" placeholder="sid..." autocomplete="off" /></label>
+            <button id="publisher-check-btn" class="btn btn-primary btn-block" type="button"><span class="ico" data-icon="search"></span><span data-i18n="publisher.checkBtn">Kiểm tra</span></button>
+            <div id="publisher-check-result" class="result-box hidden"></div>
+          </div>
+          <div class="card">
+            <div class="card-head"><h3><span class="ico" data-icon="chart"></span><span data-i18n="publisher.statsTitle">Thống kê hôm nay</span></h3></div>
+            <div id="publisher-stats" class="admin-items"></div>
+            <p class="muted" data-i18n="publisher.apiNote">API: POST /api/publisher/check với body {"sid":"..."} và token Developer API để kiểm tra tự động.</p>
+          </div>
+        </div>
+        <div class="card">
+          <div class="card-head"><h3><span class="ico" data-icon="orders"></span><span data-i18n="publisher.linksTitle">Link publisher của bạn</span></h3><button id="publisher-refresh" class="btn btn-ghost btn-sm" type="button"><span class="ico" data-icon="refresh"></span><span data-i18n="admin.refresh">Làm mới</span></button></div>
+          <div id="publisher-links" class="mini-list"></div>
+        </div>
+      </section>
+
+      <!-- ADVERTISERS -->
+      <section id="view-advertisers" class="view">
+        <div class="section-head">
+          <div><h3 data-i18n="advertisers.title">Advertisers</h3><p class="muted" data-i18n="advertisers.desc">Thuê traffic: trả 1000 Vcoin cho mỗi user hoàn thành, dữ liệu lưu tạm 1–15 ngày.</p></div>
+        </div>
+        <div class="grid two-col">
+          <div class="card">
+            <div class="card-head"><h3><span class="ico" data-icon="image"></span><span data-i18n="advertisers.createTitle">Tạo quảng cáo</span></h3><span id="advertisers-vcoin-pill" class="pill">—</span></div>
+            <label><span data-i18n="advertisers.imageLabel">Link ảnh web của bạn</span><input id="advertisers-image" placeholder="https://..." autocomplete="off" /></label>
+            <label><span data-i18n="advertisers.targetLabel">Link nhiệm vụ</span><input id="advertisers-target" placeholder="https://..." autocomplete="off" /></label>
+            <div class="grid two-col">
+              <label><span data-i18n="advertisers.userLimitLabel">Số user (giới hạn)</span><input id="advertisers-limit" type="number" min="1" max="10000" value="1" /></label>
+              <label><span data-i18n="advertisers.ttlLabel">Lưu tạm (ngày, 1–15)</span><input id="advertisers-ttl" type="number" min="1" max="15" value="7" /></label>
+            </div>
+            <p class="muted" id="advertisers-cost"></p>
+            <div class="advertisers-getcode-row">
+              <div class="advertisers-getcode-box"><img src="https://i.postimg.cc/gkbfN52c/Logo-asynctas-1x.png" alt="ASYNCTAS" /><span data-i18n="advertisers.codeLabel">Mã nhiệm vụ</span></div>
+              <button id="advertisers-create-btn" class="btn btn-primary" type="button"><span class="ico" data-icon="bolt"></span><span data-i18n="advertisers.getCode">Lấy mã</span></button>
+            </div>
+            <div id="advertisers-result" class="result-box hidden"></div>
+          </div>
+          <div class="card">
+            <div class="card-head"><h3><span class="ico" data-icon="info"></span><span data-i18n="advertisers.guideTitle">Cách hoạt động</span></h3></div>
+            <ul class="reward-list">
+              <li><span data-i18n="advertisers.guide1">User làm nhiệm vụ publisher sẽ tự động nhận nhiệm vụ quảng cáo đang chạy.</span></li>
+              <li><span data-i18n="advertisers.guide2">Mỗi user hoàn thành trừ 1000 Vcoin (trừ trước theo số user đặt).</span></li>
+              <li><span data-i18n="advertisers.guide3">Task hết hạn sau 1–15 ngày hoặc đủ số user thì ngừng.</span></li>
+              <li><span data-i18n="advertisers.guide4">Hết nhiệm vụ, user sẽ thấy thông báo "hiện tại ko có nhiệm vụ vào".</span></li>
+            </ul>
+          </div>
+        </div>
+        <div class="card">
+          <div class="card-head"><h3><span class="ico" data-icon="orders"></span><span data-i18n="advertisers.listTitle">Quảng cáo của tôi</span></h3><button id="advertisers-refresh" class="btn btn-ghost btn-sm" type="button"><span class="ico" data-icon="refresh"></span><span data-i18n="admin.refresh">Làm mới</span></button></div>
+          <div id="advertisers-list" class="mini-list"></div>
+        </div>
+      </section>
+
       <!-- LEADERBOARD -->
       <section id="view-leaderboard" class="view">
         <div class="tabs">
@@ -2215,6 +2276,10 @@ ERRORS: {"error":"..."} với HTTP 4xx/5xx</pre>
               <p class="muted" data-i18n="admin.proxyDesc">Dùng chung cho Cloud Status, Mua nhanh và mua UGPhone. Biến môi trường proxy ưu tiên hơn ô này.</p>
               <p class="muted" id="admin-host-ip">IP public máy chủ: —</p>
               <label><span data-i18n="admin.proxyUrl">Proxy URL / SOCKS5</span><input id="admin-status-proxy" placeholder="https://worker.example.com/status" autocomplete="off" /></label>
+              <label class="switch-row admin-switch-row" for="admin-hanami-proxy-toggle">
+                <span class="switch-text"><b data-i18n="admin.hanamiProxyToggle">Gọi API dev Hanami qua proxy</b><small data-i18n="admin.hanamiProxyToggleHint">Bật: lệnh mua máy / kiểm tra đơn Hanami đi qua proxy ở trên.</small></span>
+                <span class="switch"><input id="admin-hanami-proxy-toggle" type="checkbox" /><span class="switch-track"></span></span>
+              </label>
               <div class="device-actions">
                 <button id="admin-status-proxy-save-btn" class="btn btn-primary"><span class="ico" data-icon="check"></span><span data-i18n="admin.saveProxy">Lưu proxy</span></button>
                 <button id="admin-status-proxy-clear-btn" class="btn btn-danger"><span class="ico" data-icon="close"></span><span data-i18n="admin.clear">Xoá</span></button>
@@ -2533,15 +2598,33 @@ ERRORS: {"error":"..."} với HTTP 4xx/5xx</pre>
   </div>
 </div>
 
+<!-- Acapcha popup: sinh vị trí ngẫu nhiên trong màn hình khi bấm "Tôi không phải là robot". -->
+<div id="acapcha-box" class="acapcha-box acapcha-popup hidden" role="dialog" aria-modal="false" aria-labelledby="acapcha-title">
+  <div class="acapcha-head">
+    <span id="acapcha-title" data-i18n="acapcha.title">Acapcha — chọn hình đúng trong ảnh</span>
+    <span class="acapcha-head-actions">
+      <button id="acapcha-refresh" type="button" class="btn btn-ghost btn-small" data-i18n-aria-label="acapcha.refresh" title="Đổi thử thách"><span class="ico" data-icon="refresh"></span></button>
+      <button id="acapcha-close" type="button" class="btn btn-ghost btn-small" data-i18n-aria-label="acapcha.close" title="Đóng"><span class="ico" data-icon="close"></span></button>
+    </span>
+  </div>
+  <div id="acapcha-board" class="acapcha-board" role="img" aria-label="Acapcha">
+    <canvas id="acapcha-canvas" class="acapcha-canvas"></canvas>
+  </div>
+  <p id="acapcha-status" class="muted" data-i18n="acapcha.hint">Chọn các ô đúng trong ảnh theo hướng dẫn.</p>
+  <div class="acapcha-actions">
+    <button id="acapcha-confirm" type="button" class="btn btn-primary btn-block" data-i18n="acapcha.confirm">Xác nhận</button>
+  </div>
+</div>
+
 <script src="/icons.js?v=20261217a"></script>
-<script src="/i18n.js?v=20261217a"></script>
+<script src="/i18n.js?v=20261225b"></script>
 <script src="/badge-utils.js?v=20261220a"></script>
 <script src="/nav-utils.js?v=20261222a"></script>
 <script src="/cloud-stock.js?v=20261222a"></script>
 <script src="/identicon.js?v=20261222a"></script>
 <script src="/qrcode.js?v=20261222a"></script>
 <script src="/terminal-token.js?v=20261219a"></script>
-<script src="/app.js?v=20261217a"></script>
+<script src="/app.js?v=20261225b"></script>
 <script src="/cloud-manager-utils.js?v=20261220a"></script>
 <script src="/cloud-manager.js?v=20261217a"></script>
 </body>

@@ -175,7 +175,7 @@ function getBrowserFingerprint() {
 }
 
 // ==================== ACAPCHA ====================
-const acapchaState = { purpose: 'login', challenge: null, trace: [], selection: [], cursor: 4, drawing: false, done: false, keyKid: '', clockSkew: 0 };
+const acapchaState = { purpose: 'login', challenge: null, trace: [], selection: [], cursor: 4, drawing: false, done: false, verified: false, keyKid: '', clockSkew: 0 };
 /** Proof HMAC ngắn hạn sau khi captcha đúng: giữ trong bộ nhớ, gửi qua header X-Captcha-Proof. */
 let acapchaProof = '';
 let acapchaProofAt = 0;
@@ -424,7 +424,6 @@ function renderAcapchaTargets() {
 
 async function prepareAcapcha(purpose) {
   const box = $('#acapcha-box');
-  if (!box || box.classList.contains('hidden')) return;
   acapchaState.purpose = purpose === 'register' ? 'register' : 'login';
   acapchaState.challenge = null;
   acapchaState.trace = [];
@@ -432,7 +431,15 @@ async function prepareAcapcha(purpose) {
   acapchaState.cursor = 4;
   acapchaState.drawing = false;
   acapchaState.done = false;
+  acapchaState.verified = false;
   acapchaState.clockSkew = 0;
+  renderAcapchaGate();
+  updateAcapchaConfirm();
+  // Popup chưa mở: chỉ reset trạng thái, đợi người dùng bấm ô "Tôi không phải là robot".
+  if (!box || box.classList.contains('hidden')) {
+    drawAcapcha();
+    return;
+  }
   setAcapchaImage('');
   setAcapchaStatus(t('acapcha.hint'));
   renderAcapchaTargets();
@@ -513,9 +520,9 @@ function acapchaComplete() {
 }
 
 async function acapchaPayload() {
-  if (!acapchaState.done || !acapchaState.challenge) {
+  if (!acapchaState.done || !acapchaState.verified || !acapchaState.challenge) {
     toast(t('acapcha.required'), 'error');
-    await prepareAcapcha(acapchaState.purpose);
+    await openAcapchaPopup(acapchaState.purpose);
     return null;
   }
   return {
@@ -558,20 +565,39 @@ function acapchaToggleCell(index) {
   const at = acapchaState.selection.indexOf(i);
   if (at >= 0) acapchaState.selection.splice(at, 1);
   else acapchaState.selection.push(i);
-  acapchaState.done = acapchaState.selection.length > 0;
+  acapchaState.done = false;
   const prompt = acapchaState.challenge && acapchaState.challenge.prompt;
-  setAcapchaStatus(acapchaState.done ? t('acapcha.done') : (prompt || t('acapcha.retry')));
+  const count = acapchaState.selection.length;
+  setAcapchaStatus(count ? t('acapcha.picked', { n: count }) : (prompt || t('acapcha.pickHint')));
+  updateAcapchaConfirm();
   drawAcapcha();
 }
 
 /** Enter/Space: thả mảnh; giữ trail nếu chưa đủ dài để người dùng đi tiếp. */
 function acapchaKeyboardDrop() {
   if (acapchaComplete()) {
-    acapchaState.done = true;
-    setAcapchaStatus(t('acapcha.done'));
+    setAcapchaStatus(t('acapcha.ready'));
+    updateAcapchaConfirm();
   } else {
     setAcapchaStatus('Kéo thêm một chút rồi nhấn Enter để thả.', true);
   }
+}
+
+function renderAcapchaGate() {
+  const gate = $('#acapcha-gate');
+  const btn = $('#acapcha-gate-btn');
+  const label = $('#acapcha-gate-label');
+  if (!gate || !btn) return;
+  const verified = !!acapchaState.verified;
+  gate.classList.toggle('is-verified', verified);
+  btn.setAttribute('aria-pressed', verified ? 'true' : 'false');
+  btn.disabled = verified;
+  if (label) setText(label, t(verified ? 'acapcha.verified' : 'acapcha.notRobot'));
+}
+
+function updateAcapchaConfirm() {
+  const btn = $('#acapcha-confirm');
+  if (btn) btn.disabled = !acapchaComplete();
 }
 
 function bindAcapchaBoard() {
@@ -666,8 +692,8 @@ function bindAcapchaBoard() {
     if (!acapchaState.drawing) return;
     acapchaState.drawing = false;
     if (acapchaComplete()) {
-      acapchaState.done = true;
-      setAcapchaStatus(t('acapcha.done'));
+      setAcapchaStatus(t('acapcha.ready'));
+      updateAcapchaConfirm();
     } else {
       acapchaState.trace = [];
       renderAcapchaTargets();
@@ -679,6 +705,22 @@ function bindAcapchaBoard() {
   board.addEventListener('pointercancel', finish);
   board.addEventListener('touchmove', e => { if (acapchaState.drawing && e.cancelable) e.preventDefault(); }, { passive: false });
   $('#acapcha-refresh')?.addEventListener('click', () => prepareAcapcha(acapchaState.purpose));
+  $('#acapcha-close')?.addEventListener('click', closeAcapchaPopup);
+  $('#acapcha-confirm')?.addEventListener('click', () => {
+    if (!acapchaComplete()) {
+      setAcapchaStatus(t('acapcha.retry'), true);
+      return;
+    }
+    acapchaState.done = true;
+    acapchaState.verified = true;
+    renderAcapchaGate();
+    closeAcapchaPopup();
+    toast(t('acapcha.done'));
+  });
+  $('#acapcha-gate-btn')?.addEventListener('click', () => {
+    if (acapchaState.verified) return;
+    openAcapchaPopup(acapchaState.purpose);
+  });
   if (typeof ResizeObserver !== 'undefined') {
     new ResizeObserver(() => drawAcapcha()).observe(board);
   } else {
@@ -874,11 +916,63 @@ function renderStars(value, appealed = false) {
  * captcha khi gửi form). Trước đây box có class 'hidden' từ HTML nên prepareAcapcha
  * return sớm ở lần tải đầu / sau logout, chỉ chạy khi bấm tab.
  */
-function syncAcapchaForTab(name) {
+function getRandomViewportPos(minX, minY, maxWidth, maxHeight) {
+  const vw = Math.max(document.documentElement.clientWidth || 0, window.innerWidth || 0, 1);
+  const vh = Math.max(document.documentElement.clientHeight || 0, window.innerHeight || 0, 1);
+  // Kẹp trong màn hình: không bao giờ bị cắt ra ngoài viền.
+  const maxX = Math.max(minX, vw - maxWidth - minX);
+  const maxY = Math.max(minY, vh - maxHeight - minY);
+  const x = Math.round(minX + Math.random() * (maxX - minX));
+  const y = Math.round(minY + Math.random() * (maxY - minY));
+  return { x, y };
+}
+
+/** Giữ popup nằm trọn trong màn hình sau khi nội dung đổi kích thước. */
+function clampAcapchaPopup() {
+  const box = $('#acapcha-box');
+  if (!box || box.classList.contains('hidden')) return;
+  const pad = 14;
+  const vw = Math.max(document.documentElement.clientWidth || 0, window.innerWidth || 0, 1);
+  const vh = Math.max(document.documentElement.clientHeight || 0, window.innerHeight || 0, 1);
+  const w = box.offsetWidth || 340;
+  const h = box.offsetHeight || 360;
+  const left = Math.max(pad, Math.min(parseFloat(box.style.left) || pad, Math.max(pad, vw - w - pad)));
+  const top = Math.max(pad, Math.min(parseFloat(box.style.top) || pad, Math.max(pad, vh - h - pad)));
+  box.style.left = `${left}px`;
+  box.style.top = `${top}px`;
+}
+
+async function openAcapchaPopup(purpose) {
   const box = $('#acapcha-box');
   if (!box) return;
+  // Hiện rồi đo kích thước thật (vẫn ẩn mắt) để đặt vị trí ngẫu nhiên không bị cắt.
+  box.style.visibility = 'hidden';
   box.classList.remove('hidden');
-  prepareAcapcha(name === 'register' ? 'register' : 'login');
+  const pos = getRandomViewportPos(14, 14, box.offsetWidth || 340, box.offsetHeight || 380);
+  box.style.left = `${pos.x}px`;
+  box.style.top = `${pos.y}px`;
+  box.style.visibility = '';
+  await prepareAcapcha(purpose);
+  clampAcapchaPopup();
+}
+
+function closeAcapchaPopup() {
+  const box = $('#acapcha-box');
+  if (box) box.classList.add('hidden');
+}
+
+function syncAcapchaForTab(name) {
+  // Đổi tab: đóng popup, huỷ xác minh cũ; người dùng bấm ô "Tôi không phải là robot" để mở lại.
+  closeAcapchaPopup();
+  acapchaState.purpose = name === 'register' ? 'register' : 'login';
+  acapchaState.challenge = null;
+  acapchaState.trace = [];
+  acapchaState.selection = [];
+  acapchaState.done = false;
+  acapchaState.verified = false;
+  renderAcapchaGate();
+  updateAcapchaConfirm();
+  drawAcapcha();
 }
 
 function showAuth() {
@@ -1319,6 +1413,7 @@ function applyUser() {
   updateLanguageChrome();
   setText('#top-balance', num(u.balance));
   setText('#top-acoin', num(u.acoin));
+  setText('#top-vcoin', num(u.vcoin || 0));
   setText('#hero-balance', num(u.balance));
   setText('#hero-name', u.username);
   setText('#user-name', u.username);
@@ -1700,6 +1795,7 @@ const VIEW_TITLE_KEYS = {
   'dev_api': 'nav.devApi',
   google: 'nav.google',
   giftcode: 'nav.giftcode', invite: 'nav.invite', topup: 'nav.topup', withdraw: 'nav.withdraw', bypass: 'nav.bypass', tempmail: 'tempmail.title',
+  publisher: 'nav.publisher', advertisers: 'nav.advertisers',
   leaderboard: 'lb.coins', 'topup-leaderboard': 'nav.topupLeaderboard',
   'invite-leaderboard': 'nav.inviteLeaderboard', 'gmail-leaderboard': 'nav.gmailLeaderboard',
   transfer: 'nav.transfer',
@@ -1764,6 +1860,7 @@ function switchView(view) {
   setText('#view-title', t(VIEW_TITLE_KEYS[view]));
   closeSidebar();
   closeAvatarMenu();
+  closeWalletMenu();
   if (location.hash !== `#${view}`) history.replaceState(null, '', `#${view}`);
   if (view === 'cloudstatus' || view === 'buydevice') startCloudStatusPolling(); else stopCloudStatusPolling();
   if (view === 'tempmail') startTempmailPolling(); else stopTempmailPolling();
@@ -1934,6 +2031,8 @@ function loadView(view) {
   else if (view === 'withdraw') loadWithdraw();
   else if (view === 'bypass') loadBypass();
   else if (view === 'tempmail') loadTempmail();
+  else if (view === 'publisher') loadPublisher();
+  else if (view === 'advertisers') loadAdvertisers();
   else if (LEADERBOARD_VIEWS.includes(view)) loadLeaderboard(view);
   else if (view === 'transfer') { loadTransfers(); loadDonate(); }
   // Admin được nạp trong syncSidebar -> showAdminPanel (tránh fetch trùng).
@@ -4193,6 +4292,154 @@ $('#tempmail-create')?.addEventListener('click', async () => {
 $('#tempmail-copy')?.addEventListener('click', e => copyText(tempmailState.address || '', e.currentTarget));
 $('#tempmail-refresh')?.addEventListener('click', () => refreshTempmailInbox());
 
+// ==================== PUBLISHER ====================
+async function loadPublisher() {
+  const stats = $('#publisher-stats');
+  const list = $('#publisher-links');
+  if (stats) stats.innerHTML = `<div class="empty">${esc(t('common.loading'))}</div>`;
+  if (list) list.innerHTML = `<div class="empty">${esc(t('common.loading'))}</div>`;
+  let provider = { reward: 50, used: 0, dailyMax: 5 };
+  try {
+    const [tasks, history] = await Promise.all([api('/api/tasks'), api('/api/tasks/link-history')]);
+    const providers = (tasks && tasks.providers) || [];
+    provider = providers.find(p => p.id === 'publisher') || provider;
+    const rows = ((history && history.history) || []).filter(r => (r.provider || '').toLowerCase() === 'publisher');
+    const done = rows.filter(r => r.status === 'claimed').length;
+    if (stats) {
+      stats.innerHTML = `
+        <div class="mini-row"><span>${esc(t('publisher.totalToday'))}</span><b>${num(rows.length)}/${num(provider.dailyMax || 0)}</b></div>
+        <div class="mini-row"><span>${esc(t('publisher.completedToday'))}</span><b>${num(done)}</b></div>
+        <div class="mini-row"><span>${esc(t('publisher.reward'))}</span><b>+${num(provider.reward || 0)} coin</b></div>`;
+    }
+    setText('#publisher-status-pill', t('publisher.count', { count: done, total: rows.length }));
+    if (list) {
+      if (!rows.length) list.innerHTML = `<div class="empty">${esc(t('publisher.empty'))}</div>`;
+      else list.innerHTML = rows.map(row => {
+        const done = row.status === 'claimed';
+        const created = row.createdAt ? new Date(row.createdAt).toLocaleString() : '—';
+        return `<div class="mini-row">
+          <span><b>${esc(t(done ? 'publisher.statusDone' : 'publisher.statusPending'))}</b>
+            <small class="muted">${esc(row.sid || '—')} · ${esc(created)}</small></span>
+          <a href="${esc(row.url || '#')}" target="_blank" rel="noopener">${esc(t('tasks.openLink'))}</a>
+        </div>`;
+      }).join('');
+    }
+  } catch (err) {
+    if (stats) stats.innerHTML = `<div class="empty">${esc(err.message)}</div>`;
+    if (list) list.innerHTML = `<div class="empty">${esc(err.message)}</div>`;
+  }
+}
+
+$('#publisher-check-btn')?.addEventListener('click', async () => {
+  const box = $('#publisher-check-result');
+  const sid = ($('#publisher-check-sid')?.value || '').trim();
+  if (!box) return;
+  if (!sid) { box.className = 'result-box error'; setText(box, t('publisher.sidRequired')); return; }
+  box.className = 'result-box';
+  setText(box, t('common.loading'));
+  try {
+    const data = await api('/api/publisher/check', { method: 'POST', body: JSON.stringify({ provider: 'publisher', sid }) });
+    if (!data.found) {
+      box.className = 'result-box error';
+      setText(box, t('publisher.notFound'));
+    } else {
+      box.className = 'result-box ok';
+      const head = t(data.completed ? 'publisher.foundDone' : 'publisher.foundPending');
+      const count = t('publisher.count', { count: num(data.count || 0), total: num(data.total || 0) });
+      box.innerHTML = `<b>${esc(head)}</b><br>${esc(count)}`;
+    }
+    setText('#publisher-status-pill', t('publisher.count', { count: num(data.count || 0), total: num(data.total || 0) }));
+  } catch (err) {
+    box.className = 'result-box error';
+    setText(box, err.message);
+  }
+});
+$('#publisher-check-sid')?.addEventListener('keydown', e => { if (e.key === 'Enter') $('#publisher-check-btn')?.click(); });
+$('#publisher-refresh')?.addEventListener('click', () => loadPublisher());
+
+// ==================== ADVERTISERS ====================
+function updateAdvertisersCost() {
+  const limit = Math.max(1, Math.min(10000, Math.floor(Number($('#advertisers-limit')?.value)) || 1));
+  const cost = 1000 * limit;
+  setText('#advertisers-cost', t('advertisers.cost', { cost: num(cost), limit: num(limit) }));
+  const vcoin = (state.user && state.user.vcoin) || 0;
+  setText('#advertisers-vcoin-pill', t('advertisers.vcoinBalance', { vcoin: num(vcoin) }));
+}
+
+function renderAdvertisersList(tasks) {
+  const box = $('#advertisers-list');
+  if (!box) return;
+  if (!tasks.length) { box.innerHTML = `<div class="empty">${esc(t('advertisers.empty'))}</div>`; return; }
+  box.innerHTML = tasks.map(task => {
+    const done = Number(task.completed) || 0;
+    const limit = Number(task.userLimit) || 0;
+    const full = limit > 0 && done >= limit;
+    const at = task.expiresAt ? new Date(task.expiresAt).toLocaleString() : '—';
+    const thumb = task.imageUrl ? `<img class="advertiser-thumb" src="${esc(task.imageUrl)}" alt="" />` : '';
+    return `<div class="mini-row advertiser-row">
+      ${thumb}
+      <span><b>${esc(task.sid || task.id || '—')}</b>
+        <small class="muted">${esc(t('advertisers.progress', { done: num(done), limit: num(limit), traffic: num(task.totalTraffic || 0) }))}</small>
+        <small class="muted">${esc(t('advertisers.expires', { at }))}</small></span>
+      <span><span class="pill">${esc(t(full ? 'advertisers.full' : 'advertisers.active'))}</span>
+        <button class="btn btn-ghost btn-sm" type="button" data-copy-sid="${esc(task.sid || '')}">${esc(t('advertisers.copy'))}</button></span>
+    </div>`;
+  }).join('');
+  $$('[data-copy-sid]', box).forEach(btn => btn.addEventListener('click', () => {
+    const task = tasks.find(x => (x.sid || x.id) === btn.dataset.copySid);
+    copyText(task ? task.sid : '', btn);
+  }));
+}
+
+async function loadAdvertisers() {
+  updateAdvertisersCost();
+  const box = $('#advertisers-list');
+  if (box) box.innerHTML = `<div class="empty">${esc(t('common.loading'))}</div>`;
+  try {
+    const data = await api('/api/advertisers/dash');
+    renderAdvertisersList(data.tasks || []);
+  } catch (err) {
+    if (box) box.innerHTML = `<div class="empty">${esc(err.message)}</div>`;
+  }
+}
+
+$('#advertisers-limit')?.addEventListener('input', updateAdvertisersCost);
+$('#advertisers-ttl')?.addEventListener('input', () => {
+  const el = $('#advertisers-ttl');
+  if (!el) return;
+  const v = Math.max(1, Math.min(15, Math.floor(Number(el.value)) || 1));
+  if (el.value !== '' && Number(el.value) !== v) el.value = v;
+});
+$('#advertisers-refresh')?.addEventListener('click', () => loadAdvertisers());
+$('#advertisers-create-btn')?.addEventListener('click', async () => {
+  const box = $('#advertisers-result');
+  const imageUrl = ($('#advertisers-image')?.value || '').trim();
+  const targetUrl = ($('#advertisers-target')?.value || '').trim();
+  const userLimit = Math.max(1, Math.min(10000, Math.floor(Number($('#advertisers-limit')?.value)) || 1));
+  const ttlDays = Math.max(1, Math.min(15, Math.floor(Number($('#advertisers-ttl')?.value)) || 7));
+  if (!box) return;
+  if (!/^https?:\/\//i.test(targetUrl)) { box.className = 'result-box error'; setText(box, 'Link nhiệm vụ phải là link http(s).'); return; }
+  box.className = 'result-box';
+  setText(box, t('common.loading'));
+  try {
+    const data = await api('/api/advertisers/create', { method: 'POST', body: JSON.stringify({ imageUrl, targetUrl, userLimit, ttlDays }) });
+    const at = data.expiresAt ? new Date(data.expiresAt).toLocaleString() : '—';
+    box.className = 'result-box ok';
+    box.innerHTML = `<b>${esc(t('advertisers.created'))}</b>
+      <div class="link-box" style="margin-top:8px"><span>${esc(data.finalUrl || data.sid)}</span>
+        <button class="btn btn-ghost btn-sm" type="button" id="advertisers-copy-code">${esc(t('advertisers.copy'))}</button></div>
+      <small class="muted">${esc(t('advertisers.createdMeta', { cost: num(data.cost || 0), expires: at }))}</small>`;
+    $('#advertisers-copy-code')?.addEventListener('click', e => copyText(data.finalUrl || data.sid, e.currentTarget));
+    toast(t('advertisers.created'), 'ok');
+    await refreshUser();
+    updateAdvertisersCost();
+    await loadAdvertisers();
+  } catch (err) {
+    box.className = 'result-box error';
+    setText(box, err.message);
+  }
+});
+
 function startTempmailPolling() {
   if (tempmailState.timer) return;
   // Tự làm mới inbox mỗi ~10 giây khi view đang mở.
@@ -6204,6 +6451,12 @@ async function loadCtvmKey() {
 async function loadStatusProxy() {
   const data = await api('/api/admin/status-proxy');
   $('#admin-status-proxy').value = data.proxy || '';
+  // Công tắc gọi API dev Hanami qua proxy.
+  try {
+    const hp = await api('/api/admin/hanami-proxy');
+    const toggle = $('#admin-hanami-proxy-toggle');
+    if (toggle) toggle.checked = !!hp.enabled;
+  } catch (e) { /* bỏ qua: giữ trạng thái hiện tại */ }
   const pill = $('#status-proxy-source');
   const active = data.envProxy || data.proxy;
   setText(pill, active ? active : t('admin.noProxy'));
@@ -6695,6 +6948,20 @@ $('#admin-status-proxy-clear-btn').addEventListener('click', async e => {
   try { await api('/api/admin/status-proxy', { method: 'DELETE' }); toast(t('admin.proxyCleared')); await loadStatusProxy(); }
   catch (err) { toast(err.message, 'error'); }
   finally { btn.disabled = false; }
+});
+
+$('#admin-hanami-proxy-toggle')?.addEventListener('change', async e => {
+  const toggle = e.currentTarget;
+  const wanted = !!toggle.checked;
+  toggle.disabled = true;
+  try {
+    const data = await api('/api/admin/hanami-proxy', { method: 'POST', body: JSON.stringify({ enabled: wanted }) });
+    toggle.checked = !!data.enabled;
+    toast(t(data.enabled ? 'admin.hanamiProxyOn' : 'admin.hanamiProxyOff'));
+  } catch (err) {
+    toggle.checked = !wanted;
+    toast(err.message, 'error');
+  } finally { toggle.disabled = false; }
 });
 
 async function loadAdminPlugins() {
@@ -7593,6 +7860,36 @@ $('#notification-toggle')?.addEventListener('click', e => { e.stopPropagation();
 $('#notification-close')?.addEventListener('click', closeNotificationMenu);
 $('#notification-compose')?.addEventListener('click', () => { closeNotificationMenu(); openAdminNotificationModal(); });
 document.addEventListener('click', e => { if (!e.target.closest('.notification-wrap')) closeNotificationMenu(); });
+
+// Menu ví: mở/đóng danh sách ACOIN / Vcoin / Coin.
+function toggleWalletMenu() {
+  const menu = $('#wallet-dropdown');
+  if (!menu) return;
+  const hidden = menu.classList.toggle('hidden');
+  $('#wallet-menu-btn')?.setAttribute('aria-expanded', String(!hidden));
+  if (!hidden) {
+    closeAvatarMenu();
+    closeNotificationMenu();
+  }
+}
+
+function closeWalletMenu() {
+  const menu = $('#wallet-dropdown');
+  if (!menu) return;
+  menu.classList.add('hidden');
+  $('#wallet-menu-btn')?.setAttribute('aria-expanded', 'false');
+}
+
+// Dùng uỷ quyền click để nút ví luôn chạy kể cả khi topbar được render lại.
+document.addEventListener('click', e => {
+  const btn = e.target.closest && e.target.closest('#wallet-menu-btn');
+  if (btn) {
+    e.stopPropagation();
+    toggleWalletMenu();
+    return;
+  }
+  if (!e.target.closest || !e.target.closest('.wallet-menu-wrap')) closeWalletMenu();
+});
 
 // Chỉ toast 1 lần mỗi thông báo trong phiên; chấm đỏ vẫn giữ tới khi user mở menu xem.
 const toastedNotificationIds = new Set();

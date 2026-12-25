@@ -185,6 +185,18 @@ function hanamiLooksSuccess(data, raw) {
     return !!(data.data && (data.data.account || data.data.email || data.data.device || data.data.machine));
 }
 
+const HANAMI_USE_PROXY_KV = 'hanami_use_proxy';
+
+/** Công tắc gọi API dev Hanami qua proxy: ưu tiên KV admin, chưa đặt thì theo env HANAMI_USE_PROXY. */
+async function getHanamiUseProxy() {
+    try {
+        const raw = String((await db.getKv(HANAMI_USE_PROXY_KV)) || '').trim().toLowerCase();
+        if (raw === '1' || raw === 'true' || raw === 'on') return true;
+        if (raw === '0' || raw === 'false' || raw === 'off') return false;
+    } catch (e) { /* bỏ qua, dùng env */ }
+    return process.env.HANAMI_USE_PROXY === '1';
+}
+
 /** Một lần gọi Hanami (không retry). Dùng trực tiếp cho probe vì probe tự quản lý retry. */
 async function buyHanamiOnce(cloudId, server, inputData) {
     const body = { token: process.env.HANAMI_TOKEN, cloud_id: cloudId, input_data: inputData };
@@ -194,7 +206,7 @@ async function buyHanamiOnce(cloudId, server, inputData) {
         headers: { 'Content-Type': 'application/json', Accept: 'application/json', 'User-Agent': 'Mozilla/5.0' },
         body: JSON.stringify(body),
         timeout: 60000,
-    }, { includeWww: false, useProxy: process.env.HANAMI_USE_PROXY === '1' });
+    }, { includeWww: false, useProxy: await getHanamiUseProxy() });
     const raw = String(result.raw || '');
     let data;
     try {
@@ -1081,7 +1093,7 @@ async function buyHanamiProduct({
         body: JSON.stringify(body),
         signal: AbortSignal.timeout(60000),
         timeout: 60000,
-    }, { includeWww: false });
+    }, { includeWww: false, useProxy: await getHanamiUseProxy() });
 
     let data = null;
     try { data = JSON.parse(result.raw); } catch (e) { /* giữ raw */ }
@@ -1100,7 +1112,7 @@ async function checkHanamiOrder(orderId, { token = process.env.HANAMI_TOKEN, req
         headers: { Accept: 'application/json', 'User-Agent': 'Mozilla/5.0' },
         signal: AbortSignal.timeout(30000),
         timeout: 30000,
-    }, { includeWww: false });
+    }, { includeWww: false, useProxy: await getHanamiUseProxy() });
     let data = null;
     try { data = JSON.parse(result.raw); } catch (e) { /* giữ raw */ }
     if (!data || Number(data.code) !== 0) {
@@ -2735,6 +2747,8 @@ module.exports = {
     HANAMI_WEB_STATUS_SOURCE,
     HANAMI_WEB_COOKIE_KEY,
     DEVICE_LOGOS,
+    getHanamiUseProxy,
+    HANAMI_USE_PROXY_KV,
     buyHanami,
     buyHanamiOnce,
     isHanamiCommandError,

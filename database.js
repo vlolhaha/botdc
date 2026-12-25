@@ -325,6 +325,18 @@ module.exports = {
         });
     },
 
+    /** Trừ riêng Vcoin (phí quảng cáo). Không đụng coin. */
+    async tryDebitVcoin(userId, amount) {
+        const cost = Math.max(0, Math.floor(Number(amount) || 0));
+        const key = String(userId);
+        if (cost <= 0) return { ok: true, vcoin: await module.exports.getVcoin(key) };
+        return await withBalanceLock(`debit:vcoin:${key}`, async () => {
+            const current = await module.exports.getVcoin(key);
+            if (current < cost) return { ok: false, vcoin: current };
+            return { ok: true, vcoin: await module.exports.updateVcoin(key, -cost) };
+        });
+    },
+
     /**
      * Tiêu tiền mua hàng: ưu tiên Vcoin trước, thiếu mới trừ coin.
      * Vcoin có giá trị 1:1 nhưng không rút/chuyển được nên tiêu trước để giữ coin rút được.
@@ -1418,12 +1430,12 @@ module.exports = {
         return expired.length;
     },
 
-    /** Tạo advertisers task (tạm thời, TTL 1-15 ngày). */
+    /** Tạo advertisers task (tạm thời, TTL 1-15 ngày). Chỉ ghi cột có trong bảng. */
     async createAdvertisersTask(row) {
         return await insertRow('advertisers_tasks', {
-            status: 'pending',
             created_at: new Date().toISOString(),
-            updated_at: new Date().toISOString(),
+            completed: 0,
+            total_traffic: 0,
             ...row,
         });
     },
@@ -1432,15 +1444,23 @@ module.exports = {
         return await listRows('advertisers_tasks', filter, 'created_at.desc', limit);
     },
 
-    /** Cập nhật advertisers task hoàn thành (tăng completed + total_traffic). */
-    async updateAdvertisersTaskCompletion(sid, completedDelta = 1, trafficDelta = 1) {
-        if (!sid) return null;
-        const rows = await patchRowsGeneric('advertisers_tasks', { sid: String(sid) }, {
-            ...(completedDelta && { completed: (Number(completedDelta) || 0) + 1 }),
-            ...(trafficDelta && { total_traffic: (Number(trafficDelta) || 0) + 1 }),
-            updated_at: new Date().toISOString(),
+    async getAdvertisersTask(id) {
+        if (!id) return null;
+        return await getRow('advertisers_tasks', { id: String(id) });
+    },
+
+    /** Cập nhật advertisers task hoàn thành (cộng dồn completed + total_traffic). */
+    async updateAdvertisersTaskCompletion(id, completedDelta = 1, trafficDelta = 1) {
+        if (!id) return null;
+        return await withBalanceLock(`advertisers:${id}`, async () => {
+            const row = await module.exports.getAdvertisersTask(id);
+            if (!row) return null;
+            const rows = await patchRowsGeneric('advertisers_tasks', { id: String(id) }, {
+                completed: Math.max(0, (Number(row.completed) || 0) + (Number(completedDelta) || 0)),
+                total_traffic: Math.max(0, (Number(row.total_traffic) || 0) + (Number(trafficDelta) || 0)),
+            });
+            return (rows && rows[0]) || null;
         });
-        return rows && rows[0];
     },
 
     /** BXH nạp: cộng dồn các đơn thành công theo user, tách riêng bank và card. */

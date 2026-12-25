@@ -3473,6 +3473,70 @@ router.get('/api/tasks/link-history', requireAuth, ah(async (req, res) => {
     res.json({ history, serverTime: new Date().toISOString() });
 }));
 
+/** POST /api/publisher/check: publisher check user completed link + count */
+router.post('/api/publisher/check', requireAuth, ah(async (req, res) => {
+    const key = balanceKey(req.webUser);
+    const { provider, sid } = req.body || {};
+    if (!provider || !sid) return res.status(400).json({ error: 'Thiếu provider hoặc sid.' });
+
+    // Tìm link historymatching provider+sid cho user này
+    const rows = await db.listLinkHistory({ user_key: key, provider }, 1);
+    const now = Date.now();
+    let matched = null;
+    let count = 0;
+    for (const row of rows) {
+        if (row.sid === sid && (!row.expires_at || Date.parse(row.expires_at) > now)) {
+            matched = {
+                id: row.id, sid: row.sid, provider: row.provider,
+                providerName: row.provider_name, url: row.url,
+                reward: Number(row.reward) || 0, status: row.status || 'pending',
+                createdAt: row.created_at, expiresAt: row.expires_at,
+                claimedAt: row.claimed_at || null,
+            };
+            // Đếm làCompleted (status = 'claimed' hoặc đã có claimedAt)
+            if (row.status === 'claimed' || row.claimed_at) count++;
+        }
+    }
+    if (!matched) return res.json({ ok: false, completed: false, count, message: 'hiện tại ko có nhiệm vụ vào' });
+    return res.json({ ok: true, completed: true, matched, count, message: `Đã có ${count} lượt hoàn thành` });
+}));
+
+/** POST /api/advertisers/create: advertisers tạo link task có giới hạn user */
+router.post('/api/advertisers/create', requireAuth, ah(async (req, res) => {
+    const key = balanceKey(req.webUser);
+    const { targetUrl, imageUrl, userLimit } = req.body || {};
+    if (!targetUrl) return res.status(400).json({ error: 'Thiếu targetUrl.' });
+    if (userLimit === undefined || userLimit === null) userLimit = 1; // mặc định 1 user
+
+    // Lưu advertisers link task với TTL 1-15 days (tạm thời)
+    const ttlDays = Math.max(1, Math.min(15, Number(userLimit) || 1));
+    const expiresAt = new Date();
+    expiresAt.setDate(expiresAt.getDate() + ttlDays);
+
+    const sid = crypto.randomBytes(16).toString('hex');
+    await db.createAdvertisersTask({ id: sid, user_key: key, target_url: targetUrl, image_url: imageUrl || '', user_limit: userLimit, expires_at: expiresAt });
+
+    const base = (process.env.RENDER_DOMAIN || `${req.protocol}://${req.get('host')}`).replace(/\/$/, '');
+    const finalUrl = `${base}/redeem/advertisers?sid=${sid}`;
+
+    res.json({ ok: true, sid, finalUrl, expiresAt: expiresAt.toISOString(), userLimit: userLimit });
+}));
+
+/** GET /api/advertisers/dash: publisher dashboard view link stats */
+router.get('/api/advertisers/dash', requireAuth, ah(async (req, res) => {
+    const key = balanceKey(req.webUser);
+    const rows = await db.listAdvertisersTasks({ user_key: key }, 100);
+    const now = Date.now();
+    const tasks = rows
+        .filter(row => !row.expires_at || Date.parse(row.expires_at) > now)
+        .map(row => ({
+            id: row.id, sid: row.sid, targetUrl: row.target_url, imageUrl: row.image_url || '',
+            userLimit: row.user_limit, completed: row.completed || 0, totalTraffic: row.total_traffic || 0,
+            expiresAt: row.expires_at, createdAt: row.created_at,
+        }));
+    res.json({ tasks, serverTime: new Date().toISOString() });
+}));
+
 // Nhiệm vụ tạo Gmail — gửi bài, chờ admin duyệt thủ công.
 router.post('/api/tasks/gmail', requireAuth, ah(async (req, res) => {
     const key = balanceKey(req.webUser);

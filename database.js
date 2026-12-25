@@ -1418,6 +1418,31 @@ module.exports = {
         return expired.length;
     },
 
+    /** Tạo advertisers task (tạm thời, TTL 1-15 ngày). */
+    async createAdvertisersTask(row) {
+        return await insertRow('advertisers_tasks', {
+            status: 'pending',
+            created_at: new Date().toISOString(),
+            updated_at: new Date().toISOString(),
+            ...row,
+        });
+    },
+
+    async listAdvertisersTasks(filter = {}, limit = 200) {
+        return await listRows('advertisers_tasks', filter, 'created_at.desc', limit);
+    },
+
+    /** Cập nhật advertisers task hoàn thành (tăng completed + total_traffic). */
+    async updateAdvertisersTaskCompletion(sid, completedDelta = 1, trafficDelta = 1) {
+        if (!sid) return null;
+        const rows = await patchRowsGeneric('advertisers_tasks', { sid: String(sid) }, {
+            ...(completedDelta && { completed: (Number(completedDelta) || 0) + 1 }),
+            ...(trafficDelta && { total_traffic: (Number(trafficDelta) || 0) + 1 }),
+            updated_at: new Date().toISOString(),
+        });
+        return rows && rows[0];
+    },
+
     /** BXH nạp: cộng dồn các đơn thành công theo user, tách riêng bank và card. */
     async getTopTopups(method = 'card', limit = 10) {
         const n = Math.min(100, Math.max(1, parseInt(limit, 10) || 10));

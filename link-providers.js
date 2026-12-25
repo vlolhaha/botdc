@@ -61,6 +61,22 @@ const PROVIDERS = {
         color: 0x38bdf8,
         logo: 'https://www.google.com/s2/favicons?domain=2ktraffic.com&sz=128',
     },
+    publisher: {
+        id: 'publisher',
+        name: 'Publisher',
+        reward: 50,
+        dailyMax: 5,
+        color: 0x00d4ff,
+        logo: 'https://www.google.com/s2/favicons?domain=publisher.asynctas.com&sz=128',
+    },
+    advertisers: {
+        id: 'advertisers',
+        name: 'Advertisers',
+        reward: 0,
+        dailyMax: 10,
+        color: 0xff0066,
+        logo: 'https://www.google.com/s2/favicons?domain=advertisers.asynctas.com&sz=128',
+    },
 };
 
 function get(id) {
@@ -94,6 +110,10 @@ function tokenFor(id) {
                 || process.env.TWOKTRAFFIC_API_KEY
                 || process.env['2KTRAFFIC_API_KEY']
                 || '';
+        case 'publisher':
+            return process.env.PUBLISHER_API_KEY || '';
+        case 'advertisers':
+            return process.env.ADVERTISERS_API_KEY || '';
         default:
             return '';
     }

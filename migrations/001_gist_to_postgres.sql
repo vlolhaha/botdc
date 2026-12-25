@@ -87,3 +87,18 @@ CREATE TABLE IF NOT EXISTS vcoin_balances (
     balance     BIGINT NOT NULL DEFAULT 0,
     updated_at  TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+
+/* Advertisers tasks: publisher link tasks + traffic count, TTL 1-15 days. */
+CREATE TABLE IF NOT EXISTS advertisers_tasks (
+    id          TEXT PRIMARY KEY,
+    user_key    TEXT NOT NULL,
+    target_url  TEXT NOT NULL DEFAULT '',
+    image_url   TEXT NOT NULL DEFAULT '',
+    user_limit  INTEGER NOT NULL DEFAULT 1,
+    completed   INTEGER NOT NULL DEFAULT 0,
+    total_traffic INTEGER NOT NULL DEFAULT 0,
+    expires_at  TIMESTAMPTZ,
+    created_at  TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS advertisers_tasks_expires_idx
+    ON advertisers_tasks (expires_at) WHERE expires_at IS NOT NULL;

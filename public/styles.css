@@ -1070,7 +1070,7 @@ a.nav-item { text-decoration: none; }
   border: 1px solid var(--border); border-radius: 10px;
   background: rgba(255,255,255,.05); color: var(--text); cursor: pointer;
 }
-.sidebar-overlay { position: fixed; inset: 0; z-index: 55; background: rgba(0,0,0,.55); backdrop-filter: blur(1px); }
+.sidebar-overlay { position: fixed; inset: 0; z-index: 15; background: rgba(0,0,0,.55); backdrop-filter: blur(1px); }
 
 /* ============ DASHBOARD: SOCIAL LINKS / ACOIN / EXCHANGE ============ */
 .hero-acoin { margin-top: 8px; color: var(--accent-2); font-weight: 700; font-size: 13.5px; display: flex; align-items: center; gap: 6px; }

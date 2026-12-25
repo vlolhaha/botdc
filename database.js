@@ -289,12 +289,18 @@ module.exports = {
 
     // ==================== VCOIN (chỉ nạp mới có, 1 Vcoin = 1 coin) ====================
     async getVcoin(userId) {
-        if (USE_LOCAL) {
-            const row = findOne('vcoin_balances', { user_id: String(userId) });
-            return row ? Number(row.balance) || 0 : 0;
+        try {
+            if (USE_LOCAL) {
+                const row = findOne('vcoin_balances', { user_id: String(userId) });
+                return row ? Number(row.balance) || 0 : 0;
+            }
+            const res = await supabaseFetch(`vcoin_balances?user_id=eq.${enc(userId)}`);
+            return res.length > 0 ? Number(res[0].balance) || 0 : 0;
+        } catch (e) {
+            // Bảng chưa tạo / lỗi mạng: coi như 0 Vcoin, không làm hỏng /api/me.
+            console.error('[vcoin] getVcoin thất bại:', e && e.message);
+            return 0;
         }
-        const res = await supabaseFetch(`vcoin_balances?user_id=eq.${enc(userId)}`);
-        return res.length > 0 ? Number(res[0].balance) || 0 : 0;
     },
 
     async updateVcoin(userId, amount) {

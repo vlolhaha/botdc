@@ -1829,7 +1829,11 @@ function closeAvatarMenu() {
 function toggleAvatarMenu() {
   const hidden = $('#avatar-dropdown').classList.toggle('hidden');
   $('#avatar-menu-btn').setAttribute('aria-expanded', String(!hidden));
-  if (!hidden) closeChatPanel();
+  if (!hidden) {
+    closeChatPanel();
+    closeWalletMenu();
+    closeNotificationMenu();
+  }
 }
 
 $('#avatar-menu-btn').addEventListener('click', e => { e.stopPropagation(); toggleAvatarMenu(); });
@@ -1915,6 +1919,8 @@ document.addEventListener('keydown', e => {
   if (e.key !== 'Escape') return;
   closeSidebar();
   closeAvatarMenu();
+  closeWalletMenu();
+  closeNotificationMenu();
   if (state.chat.open) closeChatPanel();
 });
 
@@ -7267,7 +7273,7 @@ function coinsModal(target, initialCurrency = 'coin') {
 }
 
 // ==================== CHAT ====================
-$('#chat-toggle').addEventListener('click', e => { e.stopPropagation(); closeAvatarMenu(); toggleChatPanel(); });
+$('#chat-toggle').addEventListener('click', e => { e.stopPropagation(); closeAvatarMenu(); closeWalletMenu(); closeNotificationMenu(); toggleChatPanel(); });
 $('#chat-close').addEventListener('click', closeChatPanel);
 $('#chat-back').addEventListener('click', () => {
   state.chat.with = null;
@@ -7844,6 +7850,7 @@ function toggleNotificationMenu() {
   $('#notification-toggle').setAttribute('aria-expanded', String(!hidden));
   if (!hidden) {
     closeAvatarMenu();
+    closeWalletMenu();
     renderNotificationMenu();
     markVisibleNotificationsSeen();
   }
@@ -7870,6 +7877,7 @@ function toggleWalletMenu() {
   if (!hidden) {
     closeAvatarMenu();
     closeNotificationMenu();
+    closeChatPanel();
   }
 }
 

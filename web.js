@@ -386,7 +386,10 @@ async function userPayload(user) {
 }
 
 async function publicUser(user) {
-    const balance = await db.getCoins(balanceKey(user));
+    const [balance, vcoin] = await Promise.all([
+        db.getCoins(balanceKey(user)),
+        db.getVcoin(balanceKey(user)),
+    ]);
     const admin = await isDiscordAdmin(user.discord_id);
     const extra = await marketplace.summaryForUser(user);
     let theme = 'bubble';
@@ -417,6 +420,7 @@ async function publicUser(user) {
         linked: !!user.discord_id,
         isAdmin: admin,
         balance,
+        vcoin,
         linkToken: user.link_token,
         // Token không còn hạn riêng: chỉ đổi khi reset/tạo mới.
         linkTokenExpiresAt: null,
@@ -1736,14 +1740,14 @@ router.post('/api/profile/username', requireAuth, ah(async (req, res) => {
     // Đổi tên đăng nhập tốn 10.000 coin: trừ có điều kiện trước, hoàn nếu update lỗi.
     const key = balanceKey(req.webUser);
     const cost = profileLimits.USERNAME_CHANGE_COST;
-    const debit = await db.tryDebitCoins(key, cost);
+    const debit = await db.tryDebitSpendable(key, cost);
     if (!debit.ok) {
-        return res.status(400).json({ error: `Không đủ coin để đổi tên đăng nhập (cần ${cost}). Số dư: ${debit.balance}.` });
+        return res.status(400).json({ error: `Không đủ coin để đổi tên đăng nhập (cần ${cost}). Số dư: ${debit.spendable}.` });
     }
     try {
         await db.updateWebUser(req.webUser.id, { username: newUsername, username_lower: newUsername.toLowerCase() });
     } catch (e) {
-        await db.updateCoins(key, cost).catch(() => {});
+        await db.creditSpent(key, debit).catch(() => {});
         throw e;
     }
     req.webUser.username = newUsername;
@@ -2015,16 +2019,17 @@ router.post('/api/tempmail/create', requireAuth, ah(async (req, res) => {
     const cost = tempmailCost(provider);
     const key = balanceKey(req.webUser);
     let newBalance = await db.getCoins(key);
+    let debit = null;
     if (cost > 0) {
-        const debit = await db.tryDebitCoins(key, cost);
-        if (!debit.ok) return res.status(400).json({ error: `Bạn không đủ xu (cần ${cost}). Số dư: ${debit.balance}.` });
-        newBalance = debit.balance;
+        debit = await db.tryDebitSpendable(key, cost);
+        if (!debit.ok) return res.status(400).json({ error: `Bạn không đủ xu (cần ${cost}). Số dư: ${debit.spendable}.` });
+        newBalance = debit.spendable;
     }
     try {
         await db.setKv(TEMPMAIL_KV_PREFIX + req.webUser.id, JSON.stringify({ provider, address, createdAt: new Date().toISOString() }));
     } catch (e) {
-        // Tạo thất bại: hoàn xu đã trừ.
-        if (cost > 0) await db.updateCoins(key, cost).catch(() => {});
+        // Tạo thất bại: hoàn đúng ví đã trừ.
+        if (cost > 0) await db.creditSpent(key, debit).catch(() => {});
         throw e;
     }
     hook('web:tempmail:create', { userId: req.webUser.id, provider, cost });
@@ -2455,13 +2460,13 @@ router.post('/api/shop/buy', requireAuth, ah(async (req, res) => {
         const total = Number(item.price) * quantity;
         const key = balanceKey(req.webUser);
         const useAcoin = item.currency === 'acoin';
-        const writeBalance = useAcoin ? db.updateAcoin : db.updateCoins;
+        const refund = useAcoin ? (() => db.updateAcoin(key, total)) : (() => db.creditSpent(key, debit));
         const unit = useAcoin ? 'ACOIN' : 'coin';
         // Trừ có điều kiện thay cho check-then-act.
-        const debit = useAcoin ? await db.tryDebitAcoin(key, total) : await db.tryDebitCoins(key, total);
-        if (!debit.ok) return res.status(400).json({ error: `Bạn không đủ ${unit} (cần ${total}). Số dư: ${debit.balance}.` });
+        const debit = useAcoin ? await db.tryDebitAcoin(key, total) : await db.tryDebitSpendable(key, total);
+        if (!debit.ok) return res.status(400).json({ error: `Bạn không đủ ${unit} (cần ${total}). Số dư: ${useAcoin ? debit.balance : debit.spendable}.` });
 
-        const newBalance = debit.balance;
+        const newBalance = useAcoin ? debit.balance : debit.spendable;
         try {
             // Chỉ chờ ngắn; nếu API chưa trả thì client poll /api/shop/order/:orderId.
             const result = await meowsShop.startPurchase({
@@ -2492,7 +2497,7 @@ router.post('/api/shop/buy', requireAuth, ah(async (req, res) => {
             });
         } catch (e) {
             // Chưa đặt được đơn (không có orderId) mới hoàn coin.
-            await writeBalance(key, total).catch(() => {});
+            await refund().catch(() => {});
             return res.status(502).json({ error: `Mua hàng thất bại: ${e.message}` });
         }
     }
@@ -2502,18 +2507,18 @@ router.post('/api/shop/buy', requireAuth, ah(async (req, res) => {
     const total = Number(item.price) * quantity;
     const key = balanceKey(req.webUser);
     const useAcoin = item.currency === 'acoin';
-    const writeBalance = useAcoin ? db.updateAcoin : db.updateCoins;
+    const refund = useAcoin ? (() => db.updateAcoin(key, total)) : (() => db.creditSpent(key, debit));
     const unit = useAcoin ? 'ACOIN' : 'coin';
     // Trừ có điều kiện thay cho check-then-act.
-    const debit = useAcoin ? await db.tryDebitAcoin(key, total) : await db.tryDebitCoins(key, total);
-    if (!debit.ok) return res.status(400).json({ error: `Bạn không đủ ${unit} (cần ${total}). Số dư: ${debit.balance}.` });
+    const debit = useAcoin ? await db.tryDebitAcoin(key, total) : await db.tryDebitSpendable(key, total);
+    if (!debit.ok) return res.status(400).json({ error: `Bạn không đủ ${unit} (cần ${total}). Số dư: ${useAcoin ? debit.balance : debit.spendable}.` });
 
-    const newBalance = debit.balance;
+    const newBalance = useAcoin ? debit.balance : debit.spendable;
     let taken;
     try {
         taken = await shop.takeStock(item, quantity);
     } catch (e) {
-        await writeBalance(key, total).catch(() => {});
+        await refund().catch(() => {});
         return res.status(400).json({ error: e.message });
     }
     let purchase;
@@ -2531,7 +2536,7 @@ router.post('/api/shop/buy', requireAuth, ah(async (req, res) => {
         });
     } catch (e) {
         // Hoàn xu + kho nếu lưu đơn thất bại (giống luồng mua bằng Discord).
-        await writeBalance(key, total).catch(() => {});
+        await refund().catch(() => {});
         await shop.restoreStock(item, taken.accounts);
         return res.status(500).json({ error: `Mua hàng thất bại: ${e.message}` });
     }
@@ -2789,20 +2794,20 @@ router.post('/api/device/buycloud', requireAuth, ah(async (req, res) => {
         const cloudId = services.hanamiCloudId(provider);
         if (backend !== 'autobuy' && !cloudId) return res.status(400).json({ error: 'Dịch vụ này chưa hỗ trợ provider đã chọn.' });
         // Trừ xu có điều kiện TRƯỚC khi gọi provider; hoàn nếu provider lỗi.
-        const debit = await db.tryDebitCoins(key, cost);
-        if (!debit.ok) return res.status(400).json({ error: `Không đủ xu (cần ${cost}). Số dư: ${debit.balance}.` });
+        const debit = await db.tryDebitSpendable(key, cost);
+        if (!debit.ok) return res.status(400).json({ error: `Không đủ xu (cần ${cost}). Số dư: ${debit.spendable}.` });
         let result;
         try {
             result = backend === 'autobuy'
                 ? await autobuy.claim({ provider: provider.toLowerCase(), account: inputData })
                 : await services.buyHanami(cloudId, server, inputData);
         } catch (error) {
-            await db.updateCoins(key, cost).catch(() => {});
+            await db.creditSpent(key, debit).catch(() => {});
             throw error;
         }
         // Lỗi provider: hoàn xu. Hanami chỉ báo message chung, không lộ chi tiết.
         if (!result || result.ok === false) {
-            await db.updateCoins(key, cost).catch(() => {});
+            await db.creditSpent(key, debit).catch(() => {});
             return res.status(400).json({
                 error: backend === 'autobuy'
                     ? (result && result.message) || services.STOCK_ERROR_MESSAGE
@@ -2810,7 +2815,7 @@ router.post('/api/device/buycloud', requireAuth, ah(async (req, res) => {
             });
         }
 
-        const newBalance = debit.balance;
+        const newBalance = debit.spendable;
         const name = services.CLOUD_NAMES[provider] || provider;
         await recordDevicePurchase(req.webUser, {
             itemId: `cloud-${provider.toLowerCase()}`,
@@ -2907,8 +2912,8 @@ router.post('/api/device/reg', requireAuth, ah(async (req, res) => {
     busyUsers.add(key);
     try {
         // Trừ xu có điều kiện trước khi gọi provider; hoàn nếu provider lỗi.
-        const debit = await db.tryDebitCoins(key, cost);
-        if (!debit.ok) return res.status(400).json({ error: `Bạn không đủ coin (cần ${cost}). Số dư: ${debit.balance}.` });
+        const debit = await db.tryDebitSpendable(key, cost);
+        if (!debit.ok) return res.status(400).json({ error: `Bạn không đủ coin (cần ${cost}). Số dư: ${debit.spendable}.` });
         // VMOS: CTVM hoặc AutoBuy. Không chỉ định backend thì luân phiên (tài liệu ở pickVmosBackend).
         const backend = ['ctvm', 'autobuy'].includes(String(req.body.backend || '').toLowerCase())
             ? String(req.body.backend).toLowerCase()
@@ -2919,14 +2924,14 @@ router.post('/api/device/reg', requireAuth, ah(async (req, res) => {
                 ? await autobuy.takeAccount('vm')
                 : await services.withStockMessage(() => services.regVmosAccount());
         } catch (e) {
-            await db.updateCoins(key, cost).catch(() => {});
+            await db.creditSpent(key, debit).catch(() => {});
             return res.status(400).json({ error: e.message });
         }
         if (!result || result.ok === false) {
-            await db.updateCoins(key, cost).catch(() => {});
+            await db.creditSpent(key, debit).catch(() => {});
             return res.status(400).json({ error: (result && result.message) || 'Không tạo được VMOS.' });
         }
-        const newBalance = debit.balance;
+        const newBalance = debit.spendable;
         await recordDevicePurchase(req.webUser, {
             itemId: 'device-vmos',
             itemName: 'VMOS account',
@@ -2967,17 +2972,17 @@ router.post('/api/device/autobuy', requireAuth, ah(async (req, res) => {
     busyUsers.add(key);
     try {
         // Trừ xu có điều kiện trước khi gọi provider; hoàn nếu provider lỗi.
-        const debit = await db.tryDebitCoins(key, cost);
-        if (!debit.ok) return res.status(400).json({ error: `Bạn không đủ coin (cần ${cost}). Số dư: ${debit.balance}.` });
+        const debit = await db.tryDebitSpendable(key, cost);
+        if (!debit.ok) return res.status(400).json({ error: `Bạn không đủ coin (cần ${cost}). Số dư: ${debit.spendable}.` });
         const result = await autobuy.takeAccount(provider).catch(async e => {
-            await db.updateCoins(key, cost).catch(() => {});
+            await db.creditSpent(key, debit).catch(() => {});
             throw e;
         });
         if (!result.ok) {
-            await db.updateCoins(key, cost).catch(() => {});
+            await db.creditSpent(key, debit).catch(() => {});
             return res.status(400).json({ error: result.message });
         }
-        const newBalance = debit.balance;
+        const newBalance = debit.spendable;
         await recordDevicePurchase(req.webUser, {
             itemId: `device-autobuy-${provider}`,
             itemName: `${meta.label} account`,
@@ -3018,17 +3023,17 @@ async function buyVsphoneAccount(req, res) {
     busyUsers.add(key);
     try {
         // Trừ xu có điều kiện trước khi gọi provider; hoàn nếu provider lỗi.
-        const debit = await db.tryDebitCoins(key, cost);
-        if (!debit.ok) return res.status(400).json({ error: `Bạn không đủ coin (cần ${cost}). Số dư: ${debit.balance}.` });
+        const debit = await db.tryDebitSpendable(key, cost);
+        if (!debit.ok) return res.status(400).json({ error: `Bạn không đủ coin (cần ${cost}). Số dư: ${debit.spendable}.` });
         const result = await autobuy.takeAccount('vs').catch(async e => {
-            await db.updateCoins(key, cost).catch(() => {});
+            await db.creditSpent(key, debit).catch(() => {});
             throw e;
         });
         if (!result.ok) {
-            await db.updateCoins(key, cost).catch(() => {});
+            await db.creditSpent(key, debit).catch(() => {});
             return res.status(400).json({ error: result.message });
         }
-        const newBalance = debit.balance;
+        const newBalance = debit.spendable;
         await recordDevicePurchase(req.webUser, {
             itemId: 'device-vsphone', itemName: 'VSPhone account', price: cost, accounts: result.copyText,
         });
@@ -3065,16 +3070,16 @@ router.post('/api/device/meows', requireAuth, ah(async (req, res) => {
     busyUsers.add(key);
     try {
         // Trừ xu có điều kiện trước khi gọi provider; hoàn nếu provider lỗi.
-        const debit = await db.tryDebitCoins(key, cost);
-        if (!debit.ok) return res.status(400).json({ error: `Bạn không đủ coin (cần ${cost}). Số dư: ${debit.balance}.` });
+        const debit = await db.tryDebitSpendable(key, cost);
+        if (!debit.ok) return res.status(400).json({ error: `Bạn không đủ coin (cần ${cost}). Số dư: ${debit.spendable}.` });
         let result;
         try {
             result = await services.withStockMessage(() => services.buyMeows(provider));
         } catch (e) {
-            await db.updateCoins(key, cost).catch(() => {});
+            await db.creditSpent(key, debit).catch(() => {});
             throw e;
         }
-        const newBalance = debit.balance;
+        const newBalance = debit.spendable;
         await recordDevicePurchase(req.webUser, {
             itemId: `device-${provider.toLowerCase()}`,
             itemName: services.MEOWS_NAMES[provider] || provider,
@@ -4583,7 +4588,8 @@ async function applyCard2kWebhook(data) {
         }
         let newBalance;
         try {
-            newBalance = await db.updateCoins(order.user_key, coins);
+            // Nạp tiền chỉ tạo Vcoin (1:1 với coin, tiêu được nhưng không rút/chuyển được).
+            newBalance = await db.updateVcoin(order.user_key, coins);
         } catch (e) {
             // Cộng xu lỗi: trả đơn về pending để webhook sau thử lại.
             await db.updateCardOrder(order.id, { status: 'pending', note: `Cộng xu lỗi: ${e.message}` }).catch(() => {});
@@ -4679,7 +4685,8 @@ async function applyCard2kDeposit(data = {}, eventId = '', event = '') {
         }
         let newBalance;
         try {
-            newBalance = await db.updateCoins(deposit.user_key, coins);
+            // Nạp tiền chỉ tạo Vcoin (1:1 với coin, tiêu được nhưng không rút/chuyển được).
+            newBalance = await db.updateVcoin(deposit.user_key, coins);
         } catch (e) {
             // Cộng xu lỗi: trả deposit về pending để callback sau thử lại.
             await db.updateCardDeposit(deposit.id, { status: 'pending', note: `Cộng xu lỗi: ${e.message}` }).catch(() => {});
@@ -5002,7 +5009,8 @@ router.post('/api/admin/topup/orders/:id/credit', topupAdmin, ah(async (req, res
     if (!claimed) return res.status(400).json({ error: 'Đơn này đã được xử lý.' });
     let newBalance;
     try {
-        newBalance = await db.updateCoins(target.user_key, coins);
+        // Admin duyệt nạp: cộng Vcoin, không cộng coin rút được.
+        newBalance = await db.updateVcoin(target.user_key, coins);
     } catch (e) {
         await db.updateCardOrder(target.id, { status: 'pending' }).catch(() => {});
         throw e;

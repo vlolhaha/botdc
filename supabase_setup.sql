@@ -243,6 +243,14 @@ create table if not exists acoin_balances (
   updated_at timestamptz default now()
 );
 
+-- Vcoin: chỉ phát sinh từ nạp tiền, giá trị 1:1 với coin, tiêu được như coin
+-- nhưng không chuyển sang coin/ACOIN và không rút được.
+create table if not exists vcoin_balances (
+  user_id text primary key,
+  balance bigint not null default 0,
+  updated_at timestamptz default now()
+);
+
 create table if not exists device_accounts (
   device_id text primary key,
   user_id text not null,

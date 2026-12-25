@@ -79,3 +79,11 @@ CREATE TABLE IF NOT EXISTS ug_snippets (
 );
 CREATE INDEX IF NOT EXISTS ug_snippets_expires_idx
     ON ug_snippets (expires_at) WHERE expires_at IS NOT NULL;
+
+-- Vcoin: chỉ phát sinh từ nạp tiền, giá trị 1:1 với coin, tiêu được như coin
+-- nhưng không chuyển sang coin/ACOIN và không rút được.
+CREATE TABLE IF NOT EXISTS vcoin_balances (
+    user_id     TEXT PRIMARY KEY,
+    balance     BIGINT NOT NULL DEFAULT 0,
+    updated_at  TIMESTAMPTZ NOT NULL DEFAULT now()
+);

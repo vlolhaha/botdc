@@ -1130,20 +1130,22 @@ router.post('/api/user-shop/:id/buy', requireAuth, ah(async (req, res) => {
     if (total <= 0) return res.status(400).json({ error: 'Giá sản phẩm không hợp lệ.' });
     const currency = product.currency === 'acoin' ? 'acoin' : 'coin';
     const key = balanceKey(req.webUser);
-    const current = currency === 'acoin' ? await db.getAcoin(key) : await db.getCoins(key);
+    const current = currency === 'acoin'
+        ? await db.getAcoin(key)
+        : ((await db.getVcoin(key)) + (await db.getCoins(key)));
     if (current < total) {
         return res.status(400).json({ error: `Bạn không đủ ${currency === 'acoin' ? 'ACOIN' : 'coin'} (cần ${total}). Số dư: ${current}.` });
     }
 
     // Trừ có điều kiện: 2 request đồng thời không cùng qua bước kiểm tra số dư.
-    const debit = currency === 'acoin' ? await db.tryDebitAcoin(key, total) : await db.tryDebitCoins(key, total);
+    const debit = currency === 'acoin' ? await db.tryDebitAcoin(key, total) : await db.tryDebitSpendable(key, total);
     if (!debit.ok) {
-        return res.status(400).json({ error: `Bạn không đủ ${currency === 'acoin' ? 'ACOIN' : 'coin'} (cần ${total}). Số dư: ${debit.balance}.` });
+        return res.status(400).json({ error: `Bạn không đủ ${currency === 'acoin' ? 'ACOIN' : 'coin'} (cần ${total}). Số dư: ${currency === 'acoin' ? debit.balance : debit.spendable}.` });
     }
 
     const refund = async () => {
         if (currency === 'acoin') await db.updateAcoin(key, total).catch(() => {});
-        else await db.updateCoins(key, total).catch(() => {});
+        else await db.creditSpent(key, debit).catch(() => {});
     };
 
     let taken;

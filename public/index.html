@@ -217,11 +217,29 @@
       <button id="menu-toggle" class="icon-btn menu-toggle" type="button" data-i18n-aria-label="nav.openMenu" title="Menu"><span class="ico" data-icon="menu"></span></button>
       <h2 id="view-title" data-i18n="nav.dashboard">Tổng quan</h2>
       <div class="topbar-right">
-        <div class="balance-chip" data-i18n-title="topbar.balance" title="Số dư coin">
-          <span class="ico" data-icon="coin" data-size="16"></span><span id="top-balance">0</span><span class="unit" data-i18n="topbar.coinShort">xu</span>
-        </div>
-        <div class="balance-chip acoin-chip" data-i18n-title="topbar.acoin" title="Số dư ACOIN">
-          <span class="ico" data-icon="acoin" data-size="16"></span><span id="top-acoin">0</span><span class="unit">ACOIN</span>
+        <div class="wallet-menu-wrap">
+          <button id="wallet-menu-btn" class="icon-btn wallet-btn" type="button" aria-haspopup="true" aria-expanded="false" data-i18n-aria-label="topbar.walletMenu" data-i18n-title="topbar.walletMenu" title="Ví">
+            <span class="ico" data-icon="wallet" data-size="19"></span>
+          </button>
+          <div id="wallet-dropdown" class="wallet-dropdown hidden" role="menu">
+            <div class="wallet-dropdown-head" data-i18n="wallet.title">Ví của bạn</div>
+            <div class="wallet-row" role="menuitem">
+              <span class="ico" data-icon="acoin" data-size="17"></span>
+              <span class="wallet-label" data-i18n="wallet.acoin">ACOIN</span>
+              <b id="top-acoin">0</b>
+            </div>
+            <div class="wallet-row" role="menuitem">
+              <span class="ico" data-icon="coin" data-size="17"></span>
+              <span class="wallet-label" data-i18n="wallet.vcoin">Vcoin</span>
+              <b id="top-vcoin">0</b>
+            </div>
+            <div class="wallet-row" role="menuitem">
+              <span class="ico" data-icon="coin" data-size="17"></span>
+              <span class="wallet-label" data-i18n="wallet.coin">Coin</span>
+              <b id="top-balance">0</b>
+            </div>
+            <div class="wallet-note" data-i18n="wallet.vcoinNote">Vcoin chỉ có từ nạp, tiêu như coin nhưng không rút/chuyển được.</div>
+          </div>
         </div>
         <div class="notification-wrap">
           <button id="notification-toggle" class="icon-btn" type="button" aria-haspopup="true" aria-expanded="false" data-i18n-aria-label="topbar.notifications" data-i18n-title="topbar.notifications" title="Thông báo">

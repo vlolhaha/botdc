@@ -40,6 +40,9 @@ const EMPTY_DB = {
     reviews: [],
     complaints: [],
     acoin_balances: [],
+    // Vcoin: chỉ phát sinh từ nạp tiền, giá trị 1:1 với coin, tiêu được như coin
+    // nhưng KHÔNG chuyển sang coin/ACOIN và KHÔNG rút được.
+    vcoin_balances: [],
     device_accounts: [],
     gmail_tasks: [],
     card2k_orders: [],
@@ -282,6 +285,81 @@ module.exports = {
             if (current < cost) return { ok: false, balance: current };
             return { ok: true, balance: await module.exports.updateCoins(userId, -cost) };
         });
+    },
+
+    // ==================== VCOIN (chỉ nạp mới có, 1 Vcoin = 1 coin) ====================
+    async getVcoin(userId) {
+        if (USE_LOCAL) {
+            const row = findOne('vcoin_balances', { user_id: String(userId) });
+            return row ? Number(row.balance) || 0 : 0;
+        }
+        const res = await supabaseFetch(`vcoin_balances?user_id=eq.${enc(userId)}`);
+        return res.length > 0 ? Number(res[0].balance) || 0 : 0;
+    },
+
+    async updateVcoin(userId, amount) {
+        const delta = Number(amount) || 0;
+        if (USE_LOCAL) {
+            let row = findOne('vcoin_balances', { user_id: String(userId) });
+            if (!row) {
+                row = { user_id: String(userId), balance: 0 };
+                table('vcoin_balances').push(row);
+            }
+            row.balance = (Number(row.balance) || 0) + delta;
+            if (row.balance < 0) row.balance = 0;
+            persist();
+            await module.exports.bumpCoinVersion(userId);
+            return row.balance;
+        }
+        return await withBalanceLock(`vcoin:${userId}`, async () => {
+            const rows = await supabaseFetch(`vcoin_balances?user_id=eq.${enc(userId)}`);
+            const current = rows.length > 0 ? Number(rows[0].balance) || 0 : 0;
+            const next = Math.max(0, current + delta);
+            if (rows.length === 0) {
+                await supabaseFetch('vcoin_balances', 'POST', { user_id: String(userId), balance: next });
+            } else {
+                await supabaseFetch(`vcoin_balances?user_id=eq.${enc(userId)}`, 'PATCH', { balance: next });
+            }
+            await module.exports.bumpCoinVersion(userId);
+            return next;
+        });
+    },
+
+    /**
+     * Tiêu tiền mua hàng: ưu tiên Vcoin trước, thiếu mới trừ coin.
+     * Vcoin có giá trị 1:1 nhưng không rút/chuyển được nên tiêu trước để giữ coin rút được.
+     * Trả { ok, vcoinSpent, coinSpent, vcoin, balance, spendable } để hoàn tiền đúng ví khi lỗi.
+     */
+    async tryDebitSpendable(userId, amount) {
+        const cost = Math.max(0, Math.floor(Number(amount) || 0));
+        const key = String(userId);
+        if (cost <= 0) {
+            const [vcoin, balance] = await Promise.all([
+                module.exports.getVcoin(key), module.exports.getCoins(key),
+            ]);
+            return { ok: true, vcoinSpent: 0, coinSpent: 0, vcoin, balance, spendable: vcoin + balance };
+        }
+        return await withBalanceLock(`spend:${key}`, async () => {
+            const [vcoin, coin] = await Promise.all([
+                module.exports.getVcoin(key), module.exports.getCoins(key),
+            ]);
+            if (vcoin + coin < cost) return { ok: false, vcoin, balance: coin, spendable: vcoin + coin };
+            const vcoinSpent = Math.min(vcoin, cost);
+            const coinSpent = cost - vcoinSpent;
+            const nextVcoin = vcoin - vcoinSpent;
+            const nextCoin = coin - coinSpent;
+            if (vcoinSpent) await module.exports.updateVcoin(key, -vcoinSpent);
+            if (coinSpent) await module.exports.updateCoins(key, -coinSpent);
+            return { ok: true, vcoinSpent, coinSpent, vcoin: nextVcoin, balance: nextCoin, spendable: nextVcoin + nextCoin };
+        });
+    },
+
+    /** Hoàn lại đúng ví đã trừ khi giao dịch mua thất bại. */
+    async creditSpent(userId, debit) {
+        const v = Math.max(0, Math.floor(Number(debit && debit.vcoinSpent) || 0));
+        const c = Math.max(0, Math.floor(Number(debit && debit.coinSpent) || 0));
+        if (v) await module.exports.updateVcoin(userId, v);
+        if (c) await module.exports.updateCoins(userId, c);
     },
 
     async getTopCoins(limit = 10) {
@@ -1437,6 +1515,8 @@ module.exports = {
             removeRows('user_coins', { user_id: `web_${id}` });
             removeRows('acoin_balances', { user_id: id });
             removeRows('acoin_balances', { user_id: `web_${id}` });
+            removeRows('vcoin_balances', { user_id: id });
+            removeRows('vcoin_balances', { user_id: `web_${id}` });
             removeRows('device_accounts', { user_id: id });
             removeRows('sellers', { user_id: id });
             const shopIds = findMany('shops', { owner_id: id }).map(s => String(s.id));
@@ -1453,6 +1533,8 @@ module.exports = {
         await del('user_coins', `user_id=eq.${enc(`web_${id}`)}`);
         await del('acoin_balances', `user_id=eq.${enc(id)}`);
         await del('acoin_balances', `user_id=eq.${enc(`web_${id}`)}`);
+        await del('vcoin_balances', `user_id=eq.${enc(id)}`);
+        await del('vcoin_balances', `user_id=eq.${enc(`web_${id}`)}`);
         await del('device_accounts', `user_id=eq.${enc(id)}`);
         await del('sellers', `user_id=eq.${enc(id)}`);
         const shops = await supabaseFetch(`shops?select=id&owner_id=eq.${enc(id)}`);

@@ -271,3 +271,44 @@ test('trust score: chấm điểm và chia mức đúng ngưỡng', () => {
     assert.equal(acapcha.challengeLevel(89), 'light');
     assert.equal(acapcha.challengeLevel(90), 'light');
 });
+
+test('đăng ký khoá khác bị chặn, nhưng rotate=true thì thay được và chữ ký mới hợp lệ', async () => {
+    const deviceId = `dev-rotate-${Date.now()}`;
+    const first = makeKeyPair();
+    const second = makeKeyPair();
+
+    const registered = await acapcha.registerDeviceKey({ deviceId, publicJwk: first.publicJwk });
+    assert.equal(registered.ok, true, registered.reason);
+
+    // Mặc định: không cho đổi khoá (chống chiếm thiết bị).
+    const blocked = await acapcha.registerDeviceKey({ deviceId, publicJwk: second.publicJwk });
+    assert.equal(blocked.ok, false);
+    assert.match(blocked.reason, /đã đăng ký khoá khác/);
+
+    // Client mất private key (xoá IndexedDB) -> được phép rotate.
+    const rotated = await acapcha.registerDeviceKey({ deviceId, publicJwk: second.publicJwk, rotate: true });
+    assert.equal(rotated.ok, true, rotated.reason);
+    assert.ok(rotated.kid, 'rotate phải trả kid của khoá mới');
+
+    // Sau khi rotate, chữ ký của khoá mới phải qua và khoá cũ bị từ chối.
+    const { challenge, record } = await challengeFor(deviceId);
+    const ts = Date.now();
+    const fresh = await acapcha.verifyChallenge({
+        token: challenge.token, purpose: 'login', ip: IP, deviceId,
+        trace: dragTraceTo(record.targets[0]),
+        signature: sign(second.privateKey, `${challenge.token}.${challenge.nonce}.${ts}`),
+        ts, fingerprint: FP,
+    });
+    assert.equal(fresh.ok, true, fresh.reason);
+
+    const second2 = await challengeFor(deviceId);
+    const ts2 = Date.now();
+    const old = await acapcha.verifyChallenge({
+        token: second2.challenge.token, purpose: 'login', ip: IP, deviceId,
+        trace: dragTraceTo(second2.record.targets[0]),
+        signature: sign(first.privateKey, `${second2.challenge.token}.${second2.challenge.nonce}.${ts2}`),
+        ts: ts2, fingerprint: FP,
+    });
+    assert.equal(old.ok, false);
+    assert.match(old.reason, /Chữ ký captcha không hợp lệ/);
+});

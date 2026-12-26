@@ -1320,8 +1320,12 @@
           <div><h3 data-i18n="publisher.title">Publisher</h3><p class="muted" data-i18n="publisher.desc">Tạo link nhiệm vụ publisher và kiểm tra link đã hoàn thành hay chưa.</p></div>
         </div>
         <div class="card">
-          <div class="card-head"><h3><span class="ico" data-icon="chart"></span><span data-i18n="publisher.dashboardTitle">Dashboard Publisher</span></h3></div>
+          <div class="card-head"><h3><span class="ico" data-icon="chart"></span><span data-i18n="publisher.dashboardTitle">Dashboard Publisher</span></h3><span id="publisher-remaining-pill" class="pill">—</span></div>
           <div id="publisher-task-summary" class="admin-items"></div>
+          <div class="divider"></div>
+          <p class="muted" data-i18n="publisher.createHint">Tạo link publisher (mỗi lần hoàn thành +coin). Copy link và chia sẻ cho người khác.</p>
+          <button id="publisher-create-btn" class="btn btn-primary btn-block" type="button"><span class="ico" data-icon="link"></span><span data-i18n="publisher.createBtn">Tạo link publisher</span></button>
+          <div id="publisher-create-result" class="result-box hidden"></div>
         </div>
         <div class="grid two-col">
           <div class="card">
@@ -1330,6 +1334,8 @@
             <label><span data-i18n="publisher.sidLabel">Mã sid</span><input id="publisher-check-sid" placeholder="sid..." autocomplete="off" /></label>
             <button id="publisher-check-btn" class="btn btn-primary btn-block" type="button"><span class="ico" data-icon="search"></span><span data-i18n="publisher.checkBtn">Kiểm tra</span></button>
             <div id="publisher-check-result" class="result-box hidden"></div>
+            <div class="divider"></div>
+            <p class="muted"><span data-i18n="publisher.apiNote">API: POST /api/publisher/check với body {"sid":"..."} và token Developer API để kiểm tra tự động.</span> <button class="btn btn-ghost btn-sm" type="button" data-goto="dev_api">Dev API</button></p>
           </div>
           <div class="card">
             <div class="card-head"><h3><span class="ico" data-icon="chart"></span><span data-i18n="publisher.statsTitle">Thống kê hôm nay</span></h3></div>
@@ -2624,14 +2630,14 @@ ERRORS: {"error":"..."} với HTTP 4xx/5xx</pre>
 </div>
 
 <script src="/icons.js?v=20261217a"></script>
-<script src="/i18n.js?v=20261226a"></script>
+<script src="/i18n.js?v=20261226b"></script>
 <script src="/badge-utils.js?v=20261220a"></script>
 <script src="/nav-utils.js?v=20261222a"></script>
 <script src="/cloud-stock.js?v=20261222a"></script>
 <script src="/identicon.js?v=20261222a"></script>
 <script src="/qrcode.js?v=20261222a"></script>
 <script src="/terminal-token.js?v=20261219a"></script>
-<script src="/app.js?v=20261226a"></script>
+<script src="/app.js?v=20261226b"></script>
 <script src="/cloud-manager-utils.js?v=20261220a"></script>
 <script src="/cloud-manager.js?v=20261217a"></script>
 </body>

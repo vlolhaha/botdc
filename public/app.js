@@ -4321,6 +4321,10 @@ async function loadPublisher() {
         <div class="mini-row"><span>${esc(t('publisher.reward'))}</span><b>+${num(provider.reward || 0)} coin</b></div>`;
     }
     setText('#publisher-status-pill', t('publisher.count', { count: done, total: rows.length }));
+    const rem = provider.remaining != null ? provider.remaining : Math.max(0, (provider.dailyMax || 0) - (provider.used || 0));
+    setText('#publisher-remaining-pill', t('tasks.remaining') + ': ' + num(rem) + '/' + num(provider.dailyMax || 0));
+    const createBtn = $('#publisher-create-btn');
+    if (createBtn) createBtn.disabled = rem <= 0;
     if (list) {
       if (!rows.length) list.innerHTML = `<div class="empty">${esc(t('publisher.empty'))}</div>`;
       else list.innerHTML = rows.map(row => {
@@ -4365,6 +4369,33 @@ $('#publisher-check-btn')?.addEventListener('click', async () => {
 });
 $('#publisher-check-sid')?.addEventListener('keydown', e => { if (e.key === 'Enter') $('#publisher-check-btn')?.click(); });
 $('#publisher-refresh')?.addEventListener('click', () => loadPublisher());
+
+$('#publisher-create-btn')?.addEventListener('click', async () => {
+  const btn = $('#publisher-create-btn');
+  const box = $('#publisher-create-result');
+  if (!btn || !box) return;
+  btn.disabled = true;
+  box.className = 'result-box';
+  setText(box, t('common.loading'));
+  try {
+    const data = await api('/api/tasks/link', { method: 'POST', body: JSON.stringify({ provider: 'publisher' }) });
+    box.className = 'result-box ok';
+    const url = data.url || '';
+    box.innerHTML = `<b>${esc(t('publisher.createOk'))}</b>
+      <div class="link-box" style="margin-top:8px"><span>${esc(url)}</span>
+        <button class="btn btn-ghost btn-sm" type="button" id="publisher-copy-link">${esc(t('publisher.copyLink'))}</button>
+        <a class="btn btn-ghost btn-sm" href="${esc(url)}" target="_blank" rel="noopener">${esc(t('publisher.openLink'))}</a>
+      </div>`;
+    $('#publisher-copy-link')?.addEventListener('click', e => copyText(url, e.currentTarget));
+    toast(t('publisher.createOk'), 'ok');
+    await loadPublisher();
+  } catch (err) {
+    box.className = 'result-box error';
+    setText(box, err.message || t('publisher.createFail'));
+  } finally {
+    btn.disabled = false;
+  }
+});
 
 // ==================== ADVERTISERS ====================
 function updateAdvertisersCost() {

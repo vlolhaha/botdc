@@ -201,6 +201,10 @@ async function searchDiscordMembers(query, { fetchMissing = true } = {}) {
     return [...results.values()].sort((a, b) => b.score - a.score).slice(0, 50);
 }
 
+// runBotTerminal khai báo trong khối `if (RUN_AS_MAIN)` nên không nhìn thấy từ đây;
+// gắn qua biến top-level để web.setBotControl luôn gọi được (không bị "not defined").
+let runBotTerminalRef = null;
+
 web.setBotControl({
     searchMembers: (query) => searchDiscordMembers(query),
     // Ban Discord khi admin khoá tài khoản từ web (lỗi Discord không làm hỏng khoá web).
@@ -264,7 +268,9 @@ web.setBotControl({
         diag: { ...botDiag },
     }),
     restart: () => restartBot(),
-    runCommand: (line, webUser) => runBotTerminal(line, webUser),
+    runCommand: (line, webUser) => (typeof runBotTerminalRef === 'function'
+        ? runBotTerminalRef(line, webUser)
+        : Promise.resolve({ ok: false, output: 'Bot chưa khởi động trong tiến trình này.' })),
 });
 
 // Inject nội bộ bot + web cho plugin: api.bot.*, api.web.*, api.users.*...
@@ -1459,6 +1465,7 @@ async function runBotTerminal(line, webUser) {
         return fail(`Lỗi: ${error.message}`);
     }
 }
+runBotTerminalRef = runBotTerminal;
 
 // ===== MARKETPLACE: tỷ giá, ACOIN, seller (mọi helper đều có fallback) =====
 function toNonNegativeInt(value, fallback = 0) {

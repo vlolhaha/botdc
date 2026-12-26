@@ -100,7 +100,16 @@ async function cookieHeader() {
  * Gọi API Meows. Endpoint accounts có thể gọi công khai (vẫn gửi cookie nếu có);
  * mua/history bắt buộc dùng đúng cookie admin đã lưu, thiếu cookie thì báo lỗi ngay.
  */
-async function apiRequest(pathname, { method = 'GET', body = null, auth = true, referer, timeout = 30000, includeReader = false } = {}) {
+async function apiRequest(pathname, {
+    method = 'GET',
+    body = null,
+    auth = true,
+    referer,
+    timeout = 30000,
+    includeReader = false,
+    cooldownRetries = 2,
+    sleep = (ms) => new Promise(resolve => setTimeout(resolve, ms)),
+} = {}) {
     const headers = {
         Accept: 'application/json',
         Origin: API_BASE,
@@ -114,20 +123,36 @@ async function apiRequest(pathname, { method = 'GET', body = null, auth = true, 
         else if (auth !== 'optional') throw new Error('Admin chưa lưu cookie dịch vụ (Quản trị → Cookie).');
     }
 
-    const result = await services.requestWithFallback(`${API_BASE}${pathname}`, {
-        method,
-        headers,
-        body: body ? JSON.stringify(body) : undefined,
-        signal: AbortSignal.timeout(timeout),
-        timeout,
-    }, { includeReader, includeWww: true });
-
+    let result;
     let data = null;
-    try { data = JSON.parse(result.raw); } catch (e) { /* giữ raw để báo lỗi */ }
+    for (let attempt = 0; ; attempt += 1) {
+        result = await services.requestWithFallback(`${API_BASE}${pathname}`, {
+            method,
+            headers,
+            body: body ? JSON.stringify(body) : undefined,
+            signal: AbortSignal.timeout(timeout),
+            timeout,
+        }, { includeReader, includeWww: true });
+        data = null;
+        try { data = JSON.parse(result.raw); } catch (e) { /* giữ raw để báo lỗi */ }
+        // 429 cooldown = Meows CHƯA xử lý đơn: chờ waitSeconds rồi gửi lại.
+        const cooldown = result.status === 429 && data && data.cooldown !== false;
+        if (cooldown && attempt < cooldownRetries) {
+            const waitSeconds = Math.max(1, parseInt(data && data.waitSeconds, 10) || 3);
+            await sleep(waitSeconds * 1000);
+            continue;
+        }
+        break;
+    }
     if (!result.ok) {
         // 401/403 gần như luôn là cookie hết hạn/chặn -> báo rõ để admin đổi cookie.
         if (result.status === 401 || result.status === 403) {
             throw new Error(`Cookie dịch vụ hết hạn hoặc bị chặn (HTTP ${result.status}).`);
+        }
+        if (result.status === 429) {
+            const waitSeconds = Math.max(0, parseInt(data && data.waitSeconds, 10) || 0);
+            const wait = waitSeconds > 0 ? ` Thử lại sau ${waitSeconds} giây.` : '';
+            throw new Error(`Meows đang giới hạn tần suất (HTTP 429).${wait}`);
         }
         const message = (data && (data.error || data.message || data.msg))
             || `API trả HTTP ${result.status}`;

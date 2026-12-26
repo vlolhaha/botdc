@@ -65,6 +65,8 @@ async function withStockMessage(fn) {
         return await fn();
     } catch (error) {
         console.error('[stock] mua thất bại:', (error && error.message) || error);
+        // Lỗi cần thấy rõ nguyên nhân (cookie Meows hết hạn, cooldown 429...) thì giữ nguyên.
+        if (error && error.expose) throw error;
         const wrapped = new Error(STOCK_ERROR_MESSAGE);
         wrapped.cause = error;
         throw wrapped;
@@ -853,7 +855,21 @@ async function getVsphoneShareLink(rawInput) {
 }
 
 function meowsApiError(response, data, raw) {
-    if (!response.ok) return `API trả HTTP ${response.status}`;
+    if (!response.ok) {
+        const status = Number(response.status) || 0;
+        const code = String((data && (data.errorCode || data.error_code)) || '').toUpperCase();
+        const upstream = data && (data.message || data.msg || data.error);
+        const detail = typeof upstream === 'string' && upstream.trim() ? ` (${upstream.trim()})` : '';
+        if (status === 401 || status === 403 || code === 'AUTH_REQUIRED') {
+            return `Cookie Meows không hợp lệ hoặc đã hết hạn (HTTP ${status}). Vào Quản trị → Cookie dán cookie mới.${detail}`;
+        }
+        if (status === 429) {
+            const waitSeconds = Math.max(0, parseInt(data && data.waitSeconds, 10) || 0);
+            const wait = waitSeconds > 0 ? ` Thử lại sau ${waitSeconds} giây.` : '';
+            return `Meows đang giới hạn tần suất (HTTP 429).${wait}${detail}`;
+        }
+        return `API trả HTTP ${status}${detail}`;
+    }
     if (data && (data.success === false || data.ok === false)) {
         return data.message || data.msg || data.error || 'API báo lỗi';
     }
@@ -874,7 +890,12 @@ function meowsApiError(response, data, raw) {
  * UmoCloud chạy nền: trả kind 'umocloud-task' kèm taskId để caller theo dõi,
  * hoặc chờ xong khi truyền waitMs (dùng cho bot Discord).
  */
-async function buyMeows(provider, { waitMs = 0, request = requestWithFallback } = {}) {
+async function buyMeows(provider, {
+    waitMs = 0,
+    request = requestWithFallback,
+    sleep = (ms) => new Promise(resolve => setTimeout(resolve, ms)),
+    maxCooldownRetries = 2,
+} = {}) {
     const key = String(provider || '').toUpperCase();
     const config = MEOWS_BUY_CONFIG[key];
     if (!config) throw new Error('Provider không hợp lệ.');
@@ -882,30 +903,50 @@ async function buyMeows(provider, { waitMs = 0, request = requestWithFallback } 
     const cookie = await getMeowsCookie();
     if (!cookie) throw new Error('Admin chưa lưu cookie dịch vụ nhanh (Quản trị → Cookie).');
 
-    const result = await request(config.url, {
-        method: 'POST',
-        headers: {
-            'Content-Type': 'application/json',
-            Accept: 'application/json',
-            Origin: 'https://meows.vn',
-            Referer: config.referer,
-            'User-Agent': MEOWS_UA,
-            Cookie: cookie,
-        },
-        body: JSON.stringify(config.body),
-        signal: AbortSignal.timeout(60000),
-        timeout: 60000,
-    }, { includeWww: false });
-    const response = { ok: result.ok, status: result.status };
-    const raw = result.raw;
+    let result;
+    let raw = '';
     let data = null;
-    try { data = JSON.parse(raw); } catch (e) { /* giữ raw để báo lỗi */ }
+    for (let attempt = 0; ; attempt += 1) {
+        result = await request(config.url, {
+            method: 'POST',
+            headers: {
+                'Content-Type': 'application/json',
+                Accept: 'application/json',
+                Origin: 'https://meows.vn',
+                Referer: config.referer,
+                'User-Agent': MEOWS_UA,
+                Cookie: cookie,
+            },
+            body: JSON.stringify(config.body),
+            signal: AbortSignal.timeout(60000),
+            timeout: 60000,
+        }, { includeWww: false });
+        raw = result.raw;
+        data = null;
+        try { data = JSON.parse(raw); } catch (e) { /* giữ raw để báo lỗi */ }
+        // 429 cooldown = Meows CHƯA xử lý đơn: chờ đúng waitSeconds rồi gửi lại (không sợ mua trùng).
+        const cooldown = Number(result.status) === 429 && data && data.cooldown !== false;
+        if (cooldown && attempt < maxCooldownRetries) {
+            const waitSeconds = Math.max(1, parseInt(data && data.waitSeconds, 10) || 3);
+            await sleep(waitSeconds * 1000);
+            continue;
+        }
+        break;
+    }
+    const response = { ok: result.ok, status: result.status };
 
     const error = meowsApiError(response, data, raw);
     if (error) {
         const detail = raw ? ` (body: ${raw.replace(/\s+/g, ' ').slice(0, 200)})` : '';
         const chain = result.failures && result.failures.length ? ` · đã thử: ${result.failures.join('; ')}` : '';
-        throw new Error(`${error}${detail} [nguồn: ${result.source}]${chain}`);
+        const err = new Error(`${error}${detail} [nguồn: ${result.source}]${chain}`);
+        // Cookie hết hạn / cooldown: thông báo rõ nguyên nhân thay vì che thành "hết hàng".
+        const code = String((data && (data.errorCode || data.error_code)) || '').toUpperCase();
+        if (Number(result.status) === 401 || Number(result.status) === 403 || Number(result.status) === 429
+            || code === 'AUTH_REQUIRED') {
+            err.expose = true;
+        }
+        throw err;
     }
 
     // UmoCloud tạo nhiệm vụ chạy nền, chưa trả tài khoản ngay.

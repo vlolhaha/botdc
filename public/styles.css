@@ -1011,7 +1011,7 @@ a.nav-item { text-decoration: none; }
 .wallet-btn { color: var(--gold, #ffd76a); }
 .wallet-dropdown {
   position: absolute; right: 0; top: calc(100% + 10px);
-  z-index: 70; width: 240px;
+  z-index: 70; width: 240px; max-width: calc(100vw - 16px);
   background: var(--panel-2);
   border: 1px solid var(--border-strong);
   border-radius: 16px;

@@ -7309,6 +7309,9 @@ function openChatPanel() {
   loadChatContacts();
   startChatPolling();
   setTimeout(() => $('#chat-input').focus(), 50);
+  closeAvatarMenu();
+  closeNotificationMenu();
+  closeWalletMenu();
 }
 
 function closeChatPanel() {
@@ -7851,6 +7854,7 @@ function toggleNotificationMenu() {
   if (!hidden) {
     closeAvatarMenu();
     closeWalletMenu();
+    closeChatPanel();
     renderNotificationMenu();
     markVisibleNotificationsSeen();
   }

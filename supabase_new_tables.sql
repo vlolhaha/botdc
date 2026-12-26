@@ -247,7 +247,7 @@ create table if not exists acoin_balances (
 create table if not exists vcoin_balances (
   user_id text primary key,
   balance bigint not null default 0,
-  updated_at timestamptz default now()
+  updated_at timestamptz not null default now()
 );
 
 -- Advertisers tasks: publisher link tasks + traffic count, TTL 1-15 ngày.

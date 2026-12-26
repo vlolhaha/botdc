@@ -441,7 +441,9 @@ function base64url(input) {
 function normalizePublicJwk(jwk) {
     if (!jwk || typeof jwk !== 'object') return null;
     const kty = String(jwk.kty || '');
-    const crv = String(jwk.crv || '');
+    // Chấp nhận cả tên curve của JWK (P-256) và của OpenSSL (prime256v1).
+    const crvRaw = String(jwk.crv || '');
+    const crv = crvRaw === 'prime256v1' ? 'P-256' : crvRaw;
     const x = String(jwk.x || '');
     const y = String(jwk.y || '');
     if (kty !== 'EC' || crv !== 'P-256' || !x || !y) return null;
@@ -469,7 +471,9 @@ function publicKeyObject(jwk) {
     try {
         const key = crypto.createPublicKey({ key: normalized, format: 'jwk' });
         if (key.asymmetricKeyType !== 'ec') return null;
-        if (key.asymmetricKeyDetails && key.asymmetricKeyDetails.namedCurve !== 'prime256v1') return null;
+        // Node trả tên OpenSSL (prime256v1); một số bản build có thể trả P-256.
+        const named = key.asymmetricKeyDetails && key.asymmetricKeyDetails.namedCurve;
+        if (named && named !== 'prime256v1' && named !== 'P-256') return null;
         return key;
     } catch (e) {
         return null;
@@ -1005,13 +1009,17 @@ async function verifyChallenge(options = {}) {
         const ip = opts.ip == null ? '' : String(opts.ip);
         if (record.ipHash !== sha256(ip)) return fail('Sai địa chỉ IP');
         const deviceId = opts.deviceId == null ? '' : String(opts.deviceId);
-        if (record.deviceHash !== sha256(deviceId)) return fail('Sai thiết bị captcha');
+        const deviceHash = sha256(deviceId);
+        const boundHash = String(record.deviceHash || '');
+        // Challenge có gắn thiết bị thì bắt buộc đúng thiết bị đó. Challenge không gắn
+        // (trang cũ / lần tạo thiếu deviceId) thì chữ ký thiết bị bên dưới mới quyết định,
+        // nên bỏ qua so sánh để người dùng không bị chặn oan.
+        if (boundHash !== sha256('') && boundHash !== deviceHash) return fail('Sai thiết bị captcha');
         const expiresAt = Number(record.expiresAt);
         if (!Number.isFinite(expiresAt) || expiresAt <= Date.now()) return fail('Mã captcha đã hết hạn');
 
         // Thiết bị đã đăng ký khoá thì bắt buộc ký `${token}.${nonce}.${ts}`.
         // Chưa đăng ký (hoặc challenge cũ chưa có nonce) thì bỏ qua để không chặn đăng nhập khi rollout.
-        const deviceHash = sha256(deviceId);
         let deviceKey = null;
         const keyRaw = await db.getKv(KEY_PREFIX + deviceHash);
         if (keyRaw) {
@@ -1036,16 +1044,19 @@ async function verifyChallenge(options = {}) {
 
         // Token chỉ dùng 1 lần: claim cờ used dưới khoá theo token để 2 request
         // đồng thời không cùng qua (kể cả khi đường vẽ sai).
-        const claimed = await withTokenLock(token, async () => {
-            const latestRaw = await db.getKv(key);
-            let latest = null;
-            try { latest = latestRaw ? JSON.parse(latestRaw) : null; } catch (e) { latest = null; }
-            if (!latest || latest.used === true) return false;
-            latest.used = true;
-            await db.setKv(key, JSON.stringify(latest));
-            return true;
-        });
-        if (!claimed) return fail('Mã captcha đã được sử dụng');
+        const precheck = opts.precheck === true;
+        if (!precheck) {
+            const claimed = await withTokenLock(token, async () => {
+                const latestRaw = await db.getKv(key);
+                let latest = null;
+                try { latest = latestRaw ? JSON.parse(latestRaw) : null; } catch (e) { latest = null; }
+                if (!latest || latest.used === true) return false;
+                latest.used = true;
+                await db.setKv(key, JSON.stringify(latest));
+                return true;
+            });
+            if (!claimed) return fail('Mã captcha đã được sử dụng');
+        }
 
         let replayHash;
         if (record.mode === 'pick') {
@@ -1062,11 +1073,57 @@ async function verifyChallenge(options = {}) {
             replayHash = trailHash(opts.trace);
         }
         // Chống replay: cùng đường vẽ / cùng lựa chọn không được dùng lại trong 24h.
-        if (await isReplayHash(replayHash)) {
-            return fail(record.mode === 'pick' ? 'Lựa chọn đã được dùng' : 'Đường vẽ đã được dùng');
+        // Precheck chỉ kiểm tra trước nên KHÔNG ghi hash (nếu ghi thì lần submit thật
+        // cùng lựa chọn sẽ bị coi là replay và bị chặn oan).
+        if (!precheck) {
+            if (await isReplayHash(replayHash)) {
+                return fail(record.mode === 'pick' ? 'Lựa chọn đã được dùng' : 'Đường vẽ đã được dùng');
+            }
+            await rememberReplayHash(replayHash);
         }
-        await rememberReplayHash(replayHash);
         const proof = await issueToken({ deviceHash, kid: deviceKey ? deviceKey.kid : '', purpose });
+        return { ok: true, proof };
+    } catch (e) {
+        return fail('Lỗi xác minh captcha');
+    }
+}
+
+/**
+ * Tiêu thụ challenge sau khi đã xác minh trước (precheck) và phát proof.
+ * Dùng cho luồng xác minh 2 bước: kiểm ngay khi người dùng bấm xác nhận,
+ * rồi mới dùng proof cho thao tác thật.
+ */
+async function finalizeChallenge(options = {}) {
+    try {
+        const opts = options && typeof options === 'object' ? options : {};
+        const token = String(opts.token || '');
+        if (!token) return fail('Thiếu token captcha');
+        const key = KV_PREFIX + sha256(token);
+        const claimed = await withTokenLock(token, async () => {
+            const raw = await db.getKv(key);
+            let latest = null;
+            try { latest = raw ? JSON.parse(raw) : null; } catch (e) { latest = null; }
+            if (!latest || latest.used === true) return null;
+            latest.used = true;
+            await db.setKv(key, JSON.stringify(latest));
+            return latest;
+        });
+        if (!claimed) return fail('Mã captcha đã được sử dụng');
+        if (!Number.isFinite(Number(claimed.expiresAt)) || Number(claimed.expiresAt) <= Date.now()) {
+            return fail('Mã captcha đã hết hạn');
+        }
+        const deviceId = opts.deviceId == null ? '' : String(opts.deviceId);
+        const deviceHash = sha256(deviceId);
+        const purpose = opts.purpose == null ? 'login' : String(opts.purpose);
+        let kid = '';
+        const keyRaw = await db.getKv(KEY_PREFIX + deviceHash);
+        if (keyRaw) {
+            try {
+                const rec = JSON.parse(keyRaw);
+                if (rec && rec.kid) kid = String(rec.kid);
+            } catch (e) { /* khoá hỏng thì bỏ qua kid */ }
+        }
+        const proof = await issueToken({ deviceHash, kid, purpose });
         return { ok: true, proof };
     } catch (e) {
         return fail('Lỗi xác minh captcha');
@@ -1095,6 +1152,7 @@ module.exports = {
     registerDeviceKey,
     verifyToken,
     consumeToken,
+    finalizeChallenge,
     computeTrust,
     challengeLevel,
     // Dùng cho test nội bộ, không trả ra API.

@@ -48,6 +48,7 @@ const EMPTY_DB = {
     card2k_orders: [],
     card2k_deposits: [],
     link_history: [],
+    publisher_links: [],
 };
 
 let local = null;
@@ -1453,6 +1454,52 @@ module.exports = {
     async getAdvertisersTask(id) {
         if (!id) return null;
         return await getRow('advertisers_tasks', { id: String(id) });
+    },
+
+    // ==================== PUBLISHER LINKS (link rút gọn) ====================
+    /** Tạo link publisher: code rút gọn trỏ về link gốc của publisher. */
+    async createPublisherLink(row) {
+        return await insertRow('publisher_links', {
+            created_at: new Date().toISOString(),
+            clicks: 0,
+            ...row,
+        });
+    },
+
+    async listPublisherLinks(filter = {}, limit = 200) {
+        return await listRows('publisher_links', filter, 'created_at.desc', limit);
+    },
+
+    async getPublisherLinkByCode(code) {
+        const value = String(code || '').trim();
+        if (!value) return null;
+        return await getRow('publisher_links', { code: value });
+    },
+
+    async getPublisherLinkById(id) {
+        if (!id) return null;
+        return await getRow('publisher_links', { id: String(id) });
+    },
+
+    async deletePublisherLink(id) {
+        if (!id) return false;
+        await removeRowsGeneric('publisher_links', { id: String(id) });
+        return true;
+    },
+
+    /** Cộng 1 lượt vượt link (khoá theo code để không mất lượt khi nhiều tab). */
+    async incrementPublisherLinkClicks(code) {
+        const value = String(code || '').trim();
+        if (!value) return null;
+        return await withBalanceLock(`publisher_link:${value}`, async () => {
+            const row = await module.exports.getPublisherLinkByCode(value);
+            if (!row) return null;
+            const rows = await patchRowsGeneric('publisher_links', { code: value }, {
+                clicks: Math.max(0, (Number(row.clicks) || 0) + 1),
+                last_click_at: new Date().toISOString(),
+            });
+            return (rows && rows[0]) || null;
+        });
     },
 
     /** Cập nhật advertisers task hoàn thành (cộng dồn completed + total_traffic). */

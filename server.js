@@ -28,6 +28,7 @@ const accountBans = require('./account-bans');
 const cloudShare = require('./cloud-share');
 const bypassApi = require('./bypass');
 const acapcha = require('./acapcha');
+const publisher = require('./publisher');
 const { chooseAnnouncementTarget, announcementChannelId } = require('./announcement-channel');
 const { generateUniqueLinkToken, nextVnMidnightIso, randomId, hashPassword, sha256, LINK_TOKEN_TTL_MS } = require('./utils');
 
@@ -471,9 +472,9 @@ async function redeemProviderInfo(session) {
     };
 }
 
-function renderRedeemError(res, msg, { theme = 'bubble', webUrl = 'https://asynctas.cc.cd' } = {}) {
+function renderRedeemError(res, msg, { theme = 'bubble', webUrl = 'https://asynctas.cc.cd', status = 403 } = {}) {
     const safeTheme = ['bubble', 'classic'].includes(theme) ? theme : 'bubble';
-    return res.status(403).send(`<!DOCTYPE html>
+    return res.status(Number(status) || 403).send(`<!DOCTYPE html>
 <html lang="vi" data-theme="${safeTheme}"><head><meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
 <link rel="stylesheet" href="/styles.css?v=${REDEEM_ASSET_VERSION}" /><title>ASYNCTAS — Lỗi</title></head>
@@ -514,6 +515,70 @@ app.get('/redeem/advertisers', async (req, res) => {
   ${target ? `<a class="btn btn-primary" href="${escapeHtml(target)}" target="_blank" rel="noopener">Mở nhiệm vụ</a>` : '<p class="muted">Nhiệm vụ chưa có link đích.</p>'}
   <div class="redeem-actions"><a class="btn btn-soft" href="${escapeHtml(fallbackWeb)}">Quay lại web</a></div>
 </div></div></body></html>`);
+});
+
+// Trang link rút gọn Publisher: khách bấm "Vượt link" → ghi 1 lượt → chuyển hướng về link gốc.
+app.get('/p/:code', async (req, res) => {
+    const code = String(req.params.code || '').trim();
+    const fallbackWeb = redeemWebBase(req);
+    let link = null;
+    try { link = code ? await db.getPublisherLinkByCode(code) : null; } catch (e) { link = null; }
+    if (!link) return renderRedeemError(res, 'Link không tồn tại hoặc đã bị xoá.', { webUrl: fallbackWeb, status: 404 });
+
+    const target = publisher.normalizeUrl(link.target_url);
+    if (!target) return renderRedeemError(res, 'Link gốc của publisher không hợp lệ.', { webUrl: fallbackWeb, status: 400 });
+    const title = String(link.title || '').trim() || 'Link rút gọn';
+    const nonce = crypto.randomBytes(16).toString('base64');
+    res.set('Content-Security-Policy', [
+        "default-src 'self'",
+        `script-src 'self' 'nonce-${nonce}'`,
+        "style-src 'self' 'unsafe-inline'",
+        "img-src 'self' data: https:",
+        "connect-src 'self'",
+        "object-src 'none'",
+        "base-uri 'none'",
+        "frame-ancestors 'none'",
+    ].join('; '));
+    res.send(`<!DOCTYPE html>
+<html lang="vi" data-theme="bubble"><head><meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>ASYNCTAS — ${escapeHtml(title)}</title>
+<link rel="icon" type="image/png" href="https://i.postimg.cc/gkbfN52c/Logo-asynctas-1x.png" />
+<link rel="stylesheet" href="/styles.css?v=${REDEEM_ASSET_VERSION}" />
+</head><body>
+<div class="redeem-page"><div class="card redeem-card">
+  <div class="redeem-icon">🔗</div>
+  <div class="redeem-title">${escapeHtml(title)}</div>
+  <p class="muted">Bấm "Vượt link" để tiếp tục tới link gốc.</p>
+  <div class="redeem-actions">
+    <button class="btn btn-primary" id="pl-go" type="button">Vượt link &amp; tiếp tục</button>
+  </div>
+  <p class="redeem-status" id="pl-status" aria-live="polite">Sẵn sàng…</p>
+  <div class="redeem-actions"><a class="btn btn-soft" href="${escapeHtml(fallbackWeb)}">Quay lại web</a></div>
+</div></div>
+<script nonce="${nonce}">
+(function(){
+  var code = ${escapeInlineScriptJson(code)};
+  var targetUrl = ${escapeInlineScriptJson(target)};
+  var btn = document.getElementById('pl-go');
+  var status = document.getElementById('pl-status');
+  btn.addEventListener('click', async function(){
+    btn.disabled = true;
+    status.textContent = 'Đang xử lý…';
+    try {
+      var r = await fetch('/api/publisher/visit', { method:'POST', credentials:'same-origin',
+        headers:{'Content-Type':'application/json'}, body: JSON.stringify({ code: code }) });
+      var d = {}; try { d = await r.json(); } catch (e) {}
+      if (!r.ok || !d.ok) throw new Error(d.error || 'Không mở được link.');
+      window.location.href = d.targetUrl || targetUrl;
+    } catch (err) {
+      status.textContent = err.message || 'Có lỗi xảy ra.';
+      btn.disabled = false;
+    }
+  });
+})();
+</script>
+</body></html>`);
 });
 
 // Trang redeem: render đúng theme đã lưu, chưa cộng xu — chờ xác minh trình duyệt.
@@ -1767,6 +1832,16 @@ client.once('clientReady', async () => {
     const commands = [
         new SlashCommandBuilder().setName('getlink').setDescription(`Lấy link nhận xu (${linkDesc})`.slice(0, 100))
             .addStringOption(opt => opt.setName('provider').setDescription('Chọn dịch vụ rút gọn link').addChoices(linkChoices).setRequired(false)),
+        new SlashCommandBuilder().setName('publisher').setDescription('Link rút gọn Publisher (tạo link cho người khác vượt rồi chuyển hướng về link gốc)')
+            .addSubcommand(sub => sub.setName('tao').setDescription('Tạo link rút gọn mới')
+                .addStringOption(o => o.setName('url').setDescription('Link gốc (http/https)').setRequired(true))
+                .addStringOption(o => o.setName('ten').setDescription('Tên gợi nhớ (tuỳ chọn)').setRequired(false)))
+            .addSubcommand(sub => sub.setName('danhsach').setDescription('Xem danh sách link rút gọn của bạn'))
+            .addSubcommand(sub => sub.setName('xoa').setDescription('Xoá link rút gọn theo mã')
+                .addStringOption(o => o.setName('ma').setDescription('Mã link (vd: a1b2c3d)').setRequired(true)))
+            .addSubcommand(sub => sub.setName('kiemtra').setDescription('Kiểm tra số lượt vượt của 1 link')
+                .addStringOption(o => o.setName('ma').setDescription('Mã link (hoặc dán link /p/...)').setRequired(true)))
+            .addSubcommand(sub => sub.setName('thongke').setDescription('Thống kê link rút gọn của bạn')),
         new SlashCommandBuilder().setName('tasks').setDescription('Xem tiến độ nhiệm vụ vượt link hôm nay'),
         new SlashCommandBuilder().setName('vmosfree').setDescription('Lấy 1 VMOS free mỗi ngày (cần vượt 1 link hôm nay)'),
         new SlashCommandBuilder().setName('cloudstatus').setDescription('Xem trạng thái VMOS / VSPhone / UGPhone như web'),
@@ -3169,6 +3244,68 @@ async function handleInteractionInner(interaction) {
     }
 
     // LỆNH /getlink
+    if (interaction.commandName === 'publisher') {
+        const sub = interaction.options.getSubcommand();
+        const userId = interaction.user.id;
+        await interaction.deferReply({ flags: MessageFlags.Ephemeral });
+        try {
+            const base = (process.env.RENDER_DOMAIN || `http://localhost:${PORT}`).replace(/\/$/, '');
+            if (sub === 'tao') {
+                const rawUrl = String(interaction.options.getString('url') || '').trim();
+                const title = String(interaction.options.getString('ten') || '').trim();
+                let link;
+                try {
+                    link = await publisher.createLink({ userKey: userId, targetUrl: rawUrl, title, base });
+                } catch (e) {
+                    return interaction.editReply({ content: `❌ ${e.message}` });
+                }
+                const lines = [
+                    '✅ **Đã tạo link rút gọn!**',
+                    `🔗 ${link.url}`,
+                    `➡️ Chuyển hướng tới: ${link.targetUrl}`,
+                ];
+                if (link.title) lines.push(`🏷️ ${link.title}`);
+                hook('bot:publisher:create', { userId, code: link.code, targetUrl: link.targetUrl });
+                return interaction.editReply({ content: lines.join('\n') });
+            }
+            if (sub === 'danhsach') {
+                const { links, counts } = await publisher.listLinks({ userKey: userId, base, limit: 10 });
+                if (!links.length) {
+                    return interaction.editReply({ content: '📭 Bạn chưa có link rút gọn nào. Dùng `/publisher tao url:...` để tạo.' });
+                }
+                const rows = links.map((l, i) =>
+                    `${i + 1}. ${l.url} → ${l.targetUrl} · ${l.clicks} lượt${l.title ? ` · ${l.title}` : ''}`);
+                return interaction.editReply({
+                    content: `🔗 **Link rút gọn của bạn** (${counts.total} link · ${counts.clicksTotal} lượt)\n${rows.join('\n')}`.slice(0, 1900),
+                });
+            }
+            if (sub === 'thongke') {
+                const { counts } = await publisher.listLinks({ userKey: userId, base, limit: 500 });
+                return interaction.editReply({ content: `📊 **Thống kê Publisher**\n• Tổng link: **${counts.total}**\n• Tổng lượt vượt: **${counts.clicksTotal}**` });
+            }
+            if (sub === 'kiemtra') {
+                const raw = String(interaction.options.getString('ma') || '').trim();
+                const data = await publisher.check(raw, base);
+                if (!data.found) return interaction.editReply({ content: '❌ Không tìm thấy link này.' });
+                return interaction.editReply({ content: `🔗 ${data.url}\n➡️ ${data.targetUrl}\n👁️ ${data.clicks} lượt vượt` });
+            }
+            if (sub === 'xoa') {
+                const code = publisher.extractCode(interaction.options.getString('ma'));
+                const row = await db.getPublisherLinkByCode(code);
+                if (!row || String(row.user_key) !== String(userId)) {
+                    return interaction.editReply({ content: '❌ Không tìm thấy link của bạn với mã đó.' });
+                }
+                await db.deletePublisherLink(row.id);
+                hook('bot:publisher:delete', { userId, code: row.code });
+                return interaction.editReply({ content: `🗑️ Đã xoá link /p/${row.code}.` });
+            }
+            return interaction.editReply({ content: '❌ Lệnh con không hợp lệ.' });
+        } catch (e) {
+            console.error('[publisher] lỗi Discord:', e);
+            return interaction.editReply({ content: `❌ Lỗi: ${e.message}` });
+        }
+    }
+
     if (interaction.commandName === 'getlink') {
         const provider = linkProviders.get(interaction.options.getString('provider') || 'link4m');
         if (!provider) {

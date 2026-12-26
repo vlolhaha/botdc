@@ -4418,44 +4418,53 @@ async function loadPublisher() {
   const list = $('#publisher-links');
   if (stats) stats.innerHTML = `<div class="empty">${esc(t('common.loading'))}</div>`;
   if (list) list.innerHTML = `<div class="empty">${esc(t('common.loading'))}</div>`;
-  let provider = { reward: 50, used: 0, dailyMax: 5 };
   try {
-    const [tasks, history] = await Promise.all([api('/api/tasks'), api('/api/tasks/link-history')]);
-    const providers = (tasks && tasks.providers) || [];
-    provider = providers.find(p => p.id === 'publisher') || provider;
-    const rows = ((history && history.history) || []).filter(r => (r.provider || '').toLowerCase() === 'publisher');
-    const done = rows.filter(r => r.status === 'claimed').length;
-    // Dashboard Publisher: tổng hôm nay / hoàn thành / còn lại
-    const dashBox = $('#publisher-task-summary');
-    if (dashBox) {
-      const rem = provider.remaining != null ? provider.remaining : Math.max(0, (provider.dailyMax || 0) - (provider.used || 0));
-      dashBox.innerHTML = `
-        <div class="mini-row"><span>${esc(t('publisher.totalToday'))}</span><b>${num(rows.length)}/${num(provider.dailyMax || 0)}</b></div>
-        <div class="mini-row"><span>${esc(t('publisher.completedToday'))}</span><b>${num(done)}</b></div>
-        <div class="mini-row"><span>${esc(t('tasks.remaining'))}</span><b>${num(rem)}</b></div>`;
-    }
+    const data = await api('/api/publisher/links');
+    const links = (data && data.links) || [];
+    const counts = (data && data.counts) || { total: 0, clicksTotal: 0 };
     if (stats) {
       stats.innerHTML = `
-        <div class="mini-row"><span>${esc(t('publisher.totalToday'))}</span><b>${num(rows.length)}/${num(provider.dailyMax || 0)}</b></div>
-        <div class="mini-row"><span>${esc(t('publisher.completedToday'))}</span><b>${num(done)}</b></div>
-        <div class="mini-row"><span>${esc(t('publisher.reward'))}</span><b>+${num(provider.reward || 0)} coin</b></div>`;
+        <div class="mini-row"><span>${esc(t('publisher.statTotal'))}</span><b>${num(counts.total)}</b></div>
+        <div class="mini-row"><span>${esc(t('publisher.statClicks'))}</span><b>${num(counts.clicksTotal)}</b></div>`;
     }
-    setText('#publisher-status-pill', t('publisher.count', { count: done, total: rows.length }));
-    const rem = provider.remaining != null ? provider.remaining : Math.max(0, (provider.dailyMax || 0) - (provider.used || 0));
-    setText('#publisher-remaining-pill', t('tasks.remaining') + ': ' + num(rem) + '/' + num(provider.dailyMax || 0));
-    const createBtn = $('#publisher-create-btn');
-    if (createBtn) createBtn.disabled = rem <= 0;
+    setText('#publisher-remaining-pill', t('publisher.statClicks') + ': ' + num(counts.clicksTotal));
+    setText('#publisher-status-pill', t('publisher.statTotal') + ': ' + num(counts.total));
     if (list) {
-      if (!rows.length) list.innerHTML = `<div class="empty">${esc(t('publisher.empty'))}</div>`;
-      else list.innerHTML = rows.map(row => {
-        const done = row.status === 'claimed';
-        const created = row.createdAt ? new Date(row.createdAt).toLocaleString() : '—';
-        return `<div class="mini-row">
-          <span><b>${esc(t(done ? 'publisher.statusDone' : 'publisher.statusPending'))}</b>
-            <small class="muted">${esc(row.sid || '—')} · ${esc(created)}</small></span>
-          <a href="${esc(row.url || '#')}" target="_blank" rel="noopener">${esc(t('tasks.openLink'))}</a>
+      if (!links.length) {
+        list.innerHTML = `<div class="empty">${esc(t('publisher.empty'))}</div>`;
+        return;
+      }
+      list.innerHTML = links.map(link => {
+        const created = link.createdAt ? new Date(link.createdAt).toLocaleString() : '—';
+        return `<div class="mini-row" data-link-id="${esc(link.id)}">
+          <span><b>${esc(link.title || link.code)}</b>
+            <small class="muted">${esc(link.url)} → ${esc(link.targetUrl)}</small>
+            <small class="muted">${esc(t('publisher.clicksN', { count: num(link.clicks) }))} · ${esc(created)}</small></span>
+          <span>
+            <button class="btn btn-ghost btn-sm" type="button" data-copy-url="${esc(link.url)}">${esc(t('publisher.copyLink'))}</button>
+            <a class="btn btn-ghost btn-sm" href="${esc(link.url)}" target="_blank" rel="noopener">${esc(t('publisher.openLink'))}</a>
+            <button class="btn btn-ghost btn-sm" type="button" data-delete-link="${esc(link.id)}">${esc(t('publisher.deleteBtn'))}</button>
+          </span>
         </div>`;
       }).join('');
+      list.querySelectorAll('[data-copy-url]').forEach(btn => {
+        btn.addEventListener('click', e => copyText(btn.dataset.copyUrl || '', e.currentTarget));
+      });
+      list.querySelectorAll('[data-delete-link]').forEach(btn => {
+        btn.addEventListener('click', async () => {
+          const id = btn.dataset.deleteLink;
+          if (!id) return;
+          btn.disabled = true;
+          try {
+            await api(`/api/publisher/links/${encodeURIComponent(id)}`, { method: 'DELETE' });
+            toast(t('publisher.deleted'), 'ok');
+            await loadPublisher();
+          } catch (err) {
+            toast(err.message, 'error');
+            btn.disabled = false;
+          }
+        });
+      });
     }
   } catch (err) {
     if (stats) stats.innerHTML = `<div class="empty">${esc(err.message)}</div>`;
@@ -4465,23 +4474,21 @@ async function loadPublisher() {
 
 $('#publisher-check-btn')?.addEventListener('click', async () => {
   const box = $('#publisher-check-result');
-  const sid = ($('#publisher-check-sid')?.value || '').trim();
+  const value = ($('#publisher-check-sid')?.value || '').trim();
   if (!box) return;
-  if (!sid) { box.className = 'result-box error'; setText(box, t('publisher.sidRequired')); return; }
+  box.classList.remove('hidden');
+  if (!value) { box.className = 'result-box error'; setText(box, t('publisher.sidRequired')); return; }
   box.className = 'result-box';
   setText(box, t('common.loading'));
   try {
-    const data = await api('/api/publisher/check', { method: 'POST', body: JSON.stringify({ provider: 'publisher', sid }) });
+    const data = await api('/api/publisher/check', { method: 'POST', body: JSON.stringify({ sid: value }) });
     if (!data.found) {
       box.className = 'result-box error';
       setText(box, t('publisher.notFound'));
     } else {
       box.className = 'result-box ok';
-      const head = t(data.completed ? 'publisher.foundDone' : 'publisher.foundPending');
-      const count = t('publisher.count', { count: num(data.count || 0), total: num(data.total || 0) });
-      box.innerHTML = `<b>${esc(head)}</b><br>${esc(count)}`;
+      box.innerHTML = `<b>${esc(data.targetUrl || '')}</b><br>${esc(t('publisher.clicksN', { count: num(data.clicks || 0) }))}`;
     }
-    setText('#publisher-status-pill', t('publisher.count', { count: num(data.count || 0), total: num(data.total || 0) }));
   } catch (err) {
     box.className = 'result-box error';
     setText(box, err.message);
@@ -4494,19 +4501,29 @@ $('#publisher-create-btn')?.addEventListener('click', async () => {
   const btn = $('#publisher-create-btn');
   const box = $('#publisher-create-result');
   if (!btn || !box) return;
+  const targetUrl = ($('#publisher-target')?.value || '').trim();
+  const title = ($('#publisher-title')?.value || '').trim();
+  box.classList.remove('hidden');
+  if (!/^https?:\/\//i.test(targetUrl)) {
+    box.className = 'result-box error';
+    setText(box, t('publisher.urlRequired'));
+    return;
+  }
   btn.disabled = true;
   box.className = 'result-box';
   setText(box, t('common.loading'));
   try {
-    const data = await api('/api/tasks/link', { method: 'POST', body: JSON.stringify({ provider: 'publisher' }) });
+    const data = await api('/api/publisher/links', { method: 'POST', body: JSON.stringify({ targetUrl, title }) });
+    const link = (data && data.link) || {};
     box.className = 'result-box ok';
-    const url = data.url || '';
     box.innerHTML = `<b>${esc(t('publisher.createOk'))}</b>
-      <div class="link-box" style="margin-top:8px"><span>${esc(url)}</span>
+      <div class="link-box" style="margin-top:8px"><span>${esc(link.url || '')}</span>
         <button class="btn btn-ghost btn-sm" type="button" id="publisher-copy-link">${esc(t('publisher.copyLink'))}</button>
-        <a class="btn btn-ghost btn-sm" href="${esc(url)}" target="_blank" rel="noopener">${esc(t('publisher.openLink'))}</a>
+        <a class="btn btn-ghost btn-sm" href="${esc(link.url || '#')}" target="_blank" rel="noopener">${esc(t('publisher.openLink'))}</a>
       </div>`;
-    $('#publisher-copy-link')?.addEventListener('click', e => copyText(url, e.currentTarget));
+    $('#publisher-copy-link')?.addEventListener('click', e => copyText(link.url || '', e.currentTarget));
+    if ($('#publisher-target')) $('#publisher-target').value = '';
+    if ($('#publisher-title')) $('#publisher-title').value = '';
     toast(t('publisher.createOk'), 'ok');
     await loadPublisher();
   } catch (err) {

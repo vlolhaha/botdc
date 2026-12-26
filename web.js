@@ -46,6 +46,7 @@ const hostIp = require('./host-ip');
 const cloudShare = require('./cloud-share');
 const cloudStock = require('./public/cloud-stock');
 const profileLimits = require('./profile-limits');
+const publisher = require('./publisher');
 const { createWindowLimiter } = require('./rate-window');
 const { getTodayString, getWeekString, nextVnMidnightIso, generateUniqueLinkToken, sha256, randomId, hashPassword, verifyPassword } = require('./utils');
 
@@ -3532,41 +3533,73 @@ router.get('/api/tasks/link-history', requireAuth, ah(async (req, res) => {
 // Advertisers trả 1000 Vcoin cho mỗi user hoàn thành traffic.
 const ADVERTISERS_VCOIN_PER_USER = 1000;
 
-/** POST /api/publisher/check: publisher kiểm tra 1 link đã hoàn thành chưa + số lượt hoàn thành. */
-router.post('/api/publisher/check', requireAuth, ah(async (req, res) => {
+// ==================== PUBLISHER: LINK RÚT GỌN ====================
+/** Base URL công khai để dựng link /p/<code>. */
+function publisherBase(req) {
+    return (process.env.RENDER_DOMAIN || `${req.protocol}://${req.get('host')}`).replace(/\/$/, '');
+}
+
+/** POST /api/publisher/links: tạo link rút gọn mới (link gốc + tên tuỳ chọn). */
+router.post('/api/publisher/links', requireAuth, ah(async (req, res) => {
     const key = balanceKey(req.webUser);
     const body = req.body && typeof req.body === 'object' ? req.body : {};
-    const providerId = String(body.provider || 'publisher').toLowerCase();
-    const sid = String(body.sid || '').trim();
-    if (!sid) return res.status(400).json({ error: 'Thiếu sid.' });
-    const provider = linkProviders.get(providerId);
-    if (!provider) return res.status(400).json({ error: 'Dịch vụ không hợp lệ.' });
-
-    // Lấy toàn bộ lịch sử của user cho provider này rồi mới đối chiếu sid.
-    const rows = await db.listLinkHistory({ user_key: key, provider: provider.id }, 500);
-    const now = Date.now();
-    const alive = rows.filter(row => !row.expires_at || Date.parse(row.expires_at) > now);
-    const target = alive.find(row => row.sid === sid) || rows.find(row => row.sid === sid) || null;
-    const count = alive.filter(row => row.status === 'claimed' || row.claimed_at).length;
-    if (!target) {
-        return res.json({ ok: true, found: false, completed: false, count, total: alive.length, message: 'hiện tại ko có nhiệm vụ vào' });
+    let link;
+    try {
+        link = await publisher.createLink({
+            userKey: key,
+            targetUrl: body.targetUrl || body.target_url || body.url,
+            title: body.title || body.ten,
+            base: publisherBase(req),
+        });
+    } catch (e) {
+        if (e.status) return res.status(e.status).json({ error: e.message });
+        console.error('[publisher] tạo link lỗi:', e.message);
+        return res.status(500).json({ error: 'Không tạo được link, thử lại.' });
     }
-    const completed = target.status === 'claimed' || !!target.claimed_at;
-    return res.json({
-        ok: true,
-        found: true,
-        completed,
-        count,
-        total: alive.length,
-        matched: {
-            id: target.id, sid: target.sid, provider: target.provider,
-            providerName: target.provider_name, url: target.url,
-            reward: Number(target.reward) || 0, status: target.status || 'pending',
-            createdAt: target.created_at, expiresAt: target.expires_at,
-            claimedAt: target.claimed_at || null,
-        },
-        message: completed ? `Đã hoàn thành. Tổng ${count} lượt hoàn thành.` : 'Link chưa hoàn thành.',
-    });
+    hook('web:publisher:create', { userKey: key, code: link.code, targetUrl: link.targetUrl, title: link.title });
+    res.json({ ok: true, link });
+}));
+
+/** GET /api/publisher/links: danh sách link rút gọn của publisher + thống kê. */
+router.get('/api/publisher/links', requireAuth, ah(async (req, res) => {
+    const key = balanceKey(req.webUser);
+    const data = await publisher.listLinks({ userKey: key, base: publisherBase(req) });
+    res.json({ ok: true, ...data });
+}));
+
+/** DELETE /api/publisher/links/:id: xoá link của chính mình. */
+router.delete('/api/publisher/links/:id', requireAuth, ah(async (req, res) => {
+    const key = balanceKey(req.webUser);
+    const row = await publisher.deleteLink({ id: req.params.id, userKey: key });
+    if (!row) return res.status(404).json({ error: 'Không tìm thấy link.' });
+    hook('web:publisher:delete', { userKey: key, code: row.code });
+    res.json({ ok: true });
+}));
+
+/** POST /api/publisher/visit: khách bấm "Vượt link" trên trang /p/:code (công khai). */
+router.post('/api/publisher/visit', ah(async (req, res) => {
+    const body = req.body && typeof req.body === 'object' ? req.body : {};
+    const code = String(body.code || '').trim();
+    if (!code) return res.status(400).json({ error: 'Thiếu mã link.' });
+    // Chống spam bơm lượt: giới hạn theo IP + mã link.
+    const ip = String(req.ip || 'unknown');
+    if (!rateLimit(`publisher-visit:${ip}:${code}`, 20, 60 * 1000)) {
+        return res.status(429).json({ error: 'Thao tác quá nhanh, thử lại sau ít phút.' });
+    }
+    const row = await publisher.visit(code);
+    if (!row) return res.status(404).json({ error: 'Link không tồn tại hoặc đã bị xoá.' });
+    const clicks = Number(row.clicks) || 0;
+    hook('web:publisher:visit', { code: row.code, targetUrl: row.target_url, clicks });
+    res.json({ ok: true, targetUrl: row.target_url, clicks });
+}));
+
+/** POST /api/publisher/check: kiểm tra 1 link publisher theo mã code (hoặc URL /p/...). */
+router.post('/api/publisher/check', requireAuth, ah(async (req, res) => {
+    const body = req.body && typeof req.body === 'object' ? req.body : {};
+    const raw = String(body.sid || body.code || '').trim();
+    if (!raw) return res.status(400).json({ error: 'Thiếu mã link (sid/code).' });
+    const result = await publisher.check(raw, publisherBase(req));
+    res.json(result);
 }));
 
 /** POST /api/advertisers/create: advertisers tạo task quảng cáo (ảnh + link) có giới hạn user, trả 1000 Vcoin/user. */

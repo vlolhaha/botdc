@@ -265,6 +265,20 @@ create table if not exists advertisers_tasks (
 create index if not exists advertisers_tasks_expires_idx
   on advertisers_tasks (expires_at) where expires_at is not null;
 
+-- ---------- Publisher links: link rút gọn (vượt xong chuyển hướng về link gốc) ----------
+create table if not exists publisher_links (
+  id text primary key,
+  user_key text not null default '',
+  code text not null unique,
+  target_url text not null default '',
+  title text not null default '',
+  clicks integer not null default 0,
+  last_click_at timestamptz,
+  created_at timestamptz not null default now()
+);
+create index if not exists publisher_links_user_idx on publisher_links (user_key);
+create index if not exists publisher_links_code_idx on publisher_links (code);
+
 create table if not exists device_accounts (
   device_id text primary key,
   user_id text not null,
@@ -431,6 +445,14 @@ alter table advertisers_tasks add column if not exists completed integer not nul
 alter table advertisers_tasks add column if not exists total_traffic integer not null default 0;
 alter table advertisers_tasks add column if not exists expires_at timestamptz;
 alter table advertisers_tasks add column if not exists created_at timestamptz default now();
+
+alter table publisher_links add column if not exists user_key text not null default '';
+alter table publisher_links add column if not exists code text not null default '';
+alter table publisher_links add column if not exists target_url text not null default '';
+alter table publisher_links add column if not exists title text not null default '';
+alter table publisher_links add column if not exists clicks integer not null default 0;
+alter table publisher_links add column if not exists last_click_at timestamptz;
+alter table publisher_links add column if not exists created_at timestamptz default now();
 
 alter table device_accounts add column if not exists user_id text not null default '';
 alter table device_accounts add column if not exists created_at timestamptz default now();

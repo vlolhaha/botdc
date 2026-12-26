@@ -1317,33 +1317,33 @@
       <!-- PUBLISHER -->
       <section id="view-publisher" class="view">
         <div class="section-head">
-          <div><h3 data-i18n="publisher.title">Publisher</h3><p class="muted" data-i18n="publisher.desc">Tạo link nhiệm vụ publisher và kiểm tra link đã hoàn thành hay chưa.</p></div>
+          <div><h3 data-i18n="publisher.title">Publisher</h3><p class="muted" data-i18n="publisher.desc">Tạo link rút gọn cho người khác vượt rồi chuyển hướng về link gốc của bạn.</p></div>
         </div>
         <div class="card">
-          <div class="card-head"><h3><span class="ico" data-icon="chart"></span><span data-i18n="publisher.dashboardTitle">Dashboard Publisher</span></h3><span id="publisher-remaining-pill" class="pill">—</span></div>
-          <div id="publisher-task-summary" class="admin-items"></div>
-          <div class="divider"></div>
-          <p class="muted" data-i18n="publisher.createHint">Tạo link publisher (mỗi lần hoàn thành +coin). Copy link và chia sẻ cho người khác.</p>
-          <button id="publisher-create-btn" class="btn btn-primary btn-block" type="button"><span class="ico" data-icon="link"></span><span data-i18n="publisher.createBtn">Tạo link publisher</span></button>
+          <div class="card-head"><h3><span class="ico" data-icon="link"></span><span data-i18n="publisher.createTitle">Tạo link rút gọn</span></h3><span id="publisher-remaining-pill" class="pill">—</span></div>
+          <p class="muted" data-i18n="publisher.createHint">Nhập link gốc (http/https). Người khác mở link rút gọn, bấm "Vượt link" rồi được chuyển hướng về đúng link gốc.</p>
+          <label><span data-i18n="publisher.targetLabel">Link gốc</span><input id="publisher-target" placeholder="https://..." autocomplete="off" /></label>
+          <label><span data-i18n="publisher.titleLabel">Tên gợi nhớ (tuỳ chọn)</span><input id="publisher-title" placeholder="..." autocomplete="off" maxlength="120" /></label>
+          <button id="publisher-create-btn" class="btn btn-primary btn-block" type="button"><span class="ico" data-icon="link"></span><span data-i18n="publisher.createBtn">Tạo link rút gọn</span></button>
           <div id="publisher-create-result" class="result-box hidden"></div>
         </div>
         <div class="grid two-col">
           <div class="card">
             <div class="card-head"><h3><span class="ico" data-icon="search"></span><span data-i18n="publisher.checkTitle">Kiểm tra link</span></h3><span id="publisher-status-pill" class="pill">—</span></div>
-            <p class="muted" data-i18n="publisher.checkDesc">Nhập mã sid của link publisher để kiểm tra hoàn thành và số lượt hoàn thành.</p>
-            <label><span data-i18n="publisher.sidLabel">Mã sid</span><input id="publisher-check-sid" placeholder="sid..." autocomplete="off" /></label>
+            <p class="muted" data-i18n="publisher.checkDesc">Nhập mã link (hoặc dán link /p/...) để xem số lượt vượt.</p>
+            <label><span data-i18n="publisher.sidLabel">Mã link</span><input id="publisher-check-sid" placeholder="abc1234..." autocomplete="off" /></label>
             <button id="publisher-check-btn" class="btn btn-primary btn-block" type="button"><span class="ico" data-icon="search"></span><span data-i18n="publisher.checkBtn">Kiểm tra</span></button>
             <div id="publisher-check-result" class="result-box hidden"></div>
             <div class="divider"></div>
-            <p class="muted"><span data-i18n="publisher.apiNote">API: POST /api/publisher/check với body {"sid":"..."} và token Developer API để kiểm tra tự động.</span> <button class="btn btn-ghost btn-sm" type="button" data-goto="dev_api">Dev API</button></p>
+            <p class="muted"><span data-i18n="publisher.apiNote">API: POST /api/publisher/links, GET /api/publisher/links, DELETE /api/publisher/links/:id — dùng token Developer API.</span> <button class="btn btn-ghost btn-sm" type="button" data-goto="dev_api">Dev API</button></p>
           </div>
           <div class="card">
-            <div class="card-head"><h3><span class="ico" data-icon="chart"></span><span data-i18n="publisher.statsTitle">Thống kê hôm nay</span></h3></div>
+            <div class="card-head"><h3><span class="ico" data-icon="chart"></span><span data-i18n="publisher.statsTitle">Thống kê</span></h3></div>
             <div id="publisher-stats" class="admin-items"></div>
           </div>
         </div>
         <div class="card">
-          <div class="card-head"><h3><span class="ico" data-icon="orders"></span><span data-i18n="publisher.linksTitle">Link publisher của bạn</span></h3><button id="publisher-refresh" class="btn btn-ghost btn-sm" type="button"><span class="ico" data-icon="refresh"></span><span data-i18n="admin.refresh">Làm mới</span></button></div>
+          <div class="card-head"><h3><span class="ico" data-icon="orders"></span><span data-i18n="publisher.linksTitle">Link rút gọn của bạn</span></h3><button id="publisher-refresh" class="btn btn-ghost btn-sm" type="button"><span class="ico" data-icon="refresh"></span><span data-i18n="admin.refresh">Làm mới</span></button></div>
           <div id="publisher-links" class="mini-list"></div>
         </div>
       </section>
@@ -1707,70 +1707,78 @@
         </div>
 
 <div class="card" id="devapi-publisher">
-          <div class="card-head"><h3>11. Publisher / Link tasks</h3></div>
-          <p class="muted">API cho publisher: tạo link nhiệm vụ, kiểm tra hoàn thành, và xem quota còn lại theo provider.</p>
+          <div class="card-head"><h3>11. Publisher / Link rút gọn</h3></div>
+          <p class="muted">Publisher tạo link rút gọn trỏ về link gốc của mình. Người khác mở link <code>/p/&lt;code&gt;</code>, bấm "Vượt link" rồi được chuyển hướng về đúng link gốc.</p>
         </div>
 <div class="card">
-          <div class="card-head"><h3><code>GET <span data-api-base>https://asynctas.cc.cd</span>/api/tasks</code></h3><span class="pill">Auth</span></div>
-          <p class="muted">Trả danh sách provider, số lần đã dùng hôm nay (<code>used</code>) và còn lại (<code>remaining</code>), cùng cấu hình reward.</p>
-          <div class="admin-items"></div>
-          <p class="muted">Response thành công (rút gọn)</p><pre class="terminal-output">{
-  &quot;providers&quot;: [
-    { &quot;id&quot;: &quot;link4m&quot;, &quot;name&quot;: &quot;link4m&quot;, &quot;reward&quot;: 409, &quot;dailyMax&quot;: 2, &quot;used&quot;: 1, &quot;remaining&quot;: 1, &quot;ready&quot;: true },
-    { &quot;id&quot;: &quot;publisher&quot;, &quot;name&quot;: &quot;publisher&quot;, &quot;reward&quot;: 50, &quot;dailyMax&quot;: 5, &quot;used&quot;: 0, &quot;remaining&quot;: 5, &quot;ready&quot;: true }
+          <div class="card-head"><h3><code>GET <span data-api-base>https://asynctas.cc.cd</span>/api/publisher/links</code></h3><span class="pill">Auth</span></div>
+          <p class="muted">Danh sách link rút gọn của bạn kèm thống kê số link và tổng lượt vượt.</p>
+          <p class="muted">Response thành công</p><pre class="terminal-output">{
+  &quot;ok&quot;: true,
+  &quot;links&quot;: [
+    {
+      &quot;id&quot;: &quot;...&quot;, &quot;code&quot;: &quot;ab12cd3&quot;,
+      &quot;title&quot;: &quot;Trang chủ&quot;,
+      &quot;targetUrl&quot;: &quot;https://example.com/page&quot;,
+      &quot;url&quot;: &quot;https://asynctas.cc.cd/p/ab12cd3&quot;,
+      &quot;clicks&quot;: 12,
+      &quot;createdAt&quot;: &quot;2026-01-01T00:00:00.000Z&quot;
+    }
   ],
-  &quot;linkCountToday&quot;: 1,
-  &quot;linkCountAllTime&quot;: 10
+  &quot;counts&quot;: { &quot;total&quot;: 1, &quot;clicksTotal&quot;: 12 }
 }</pre>
         </div>
 <div class="card">
-          <div class="card-head"><h3><code>GET <span data-api-base>https://asynctas.cc.cd</span>/api/tasks/check?provider=publisher</code></h3><span class="pill">Auth</span></div>
-          <p class="muted">Kiểm tra nhanh còn nhiệm vụ hay không cho 1 provider (dùng cho dev/bot kiểm tra quota).</p>
-          <div class="admin-items"><div class="kv"><span>provider (query, bắt buộc)</span><span>Provider id (vd: publisher, link4m, layma, bbmkts, 2ktraffic)</span></div></div>
-          <p class="muted">Response thành công</p><pre class="terminal-output">{
-  &quot;ok&quot;: true,
-  &quot;provider&quot;: &quot;publisher&quot;,
-  &quot;used&quot;: 1,
-  &quot;remaining&quot;: 4,
-  &quot;dailyMax&quot;: 5
-}</pre>
-          <p class="muted">Response lỗi</p><pre class="terminal-output">{
-  &quot;error&quot;: &quot;Dịch vụ không hợp lệ.&quot;
-}</pre>
-        </div>
-<div class="card">
-          <div class="card-head"><h3><code>POST <span data-api-base>https://asynctas.cc.cd</span>/api/tasks/link</code></h3><span class="pill">Auth</span></div>
-          <p class="muted">Tạo link nhiệm vụ cho provider (publisher tạo link nội bộ, provider khác rút gọn qua shortener). Tăng <code>used</code> trong ngày khi tạo thành công.</p>
-          <div class="admin-items"><div class="kv"><span>provider (body)</span><span>Provider id, mặc định link4m. Dùng <code>publisher</code> để tạo link publisher.</span></div></div>
+          <div class="card-head"><h3><code>POST <span data-api-base>https://asynctas.cc.cd</span>/api/publisher/links</code></h3><span class="pill">Auth</span></div>
+          <p class="muted">Tạo link rút gọn mới từ link gốc (chỉ chấp nhận http/https).</p>
+          <div class="admin-items"><div class="kv"><span>targetUrl (body, bắt buộc)</span><span>Link gốc http(s)</span></div><div class="kv"><span>title (body)</span><span>Tên gợi nhớ (tuỳ chọn, tối đa 120 ký tự)</span></div></div>
           <p class="muted">Request Body</p><pre class="terminal-output">{
-  &quot;provider&quot;: &quot;publisher&quot;
+  &quot;targetUrl&quot;: &quot;https://example.com/page&quot;,
+  &quot;title&quot;: &quot;Trang chủ&quot;
 }</pre>
           <p class="muted">Response thành công</p><pre class="terminal-output">{
   &quot;ok&quot;: true,
-  &quot;url&quot;: &quot;https://asynctas.cc.cd/redeem?sid=...&quot;,
-  &quot;provider&quot;: &quot;publisher&quot;,
-  &quot;reward&quot;: 50,
-  &quot;remaining&quot;: 4
+  &quot;link&quot;: {
+    &quot;id&quot;: &quot;...&quot;, &quot;code&quot;: &quot;ab12cd3&quot;,
+    &quot;title&quot;: &quot;Trang chủ&quot;,
+    &quot;targetUrl&quot;: &quot;https://example.com/page&quot;,
+    &quot;url&quot;: &quot;https://asynctas.cc.cd/p/ab12cd3&quot;,
+    &quot;clicks&quot;: 0
+  }
 }</pre>
           <p class="muted">Response lỗi</p><pre class="terminal-output">{
-  &quot;error&quot;: &quot;Bạn đã đạt giới hạn 5 lần/ngày cho dịch vụ này.&quot;
+  &quot;error&quot;: &quot;Link gốc phải là URL http(s) hợp lệ.&quot;
 }</pre>
+        </div>
+<div class="card">
+          <div class="card-head"><h3><code>DELETE <span data-api-base>https://asynctas.cc.cd</span>/api/publisher/links/:id</code></h3><span class="pill">Auth</span></div>
+          <p class="muted">Xoá link rút gọn của chính bạn theo <code>id</code>.</p>
+          <p class="muted">Response thành công</p><pre class="terminal-output">{ &quot;ok&quot;: true }</pre>
         </div>
 <div class="card">
           <div class="card-head"><h3><code>POST <span data-api-base>https://asynctas.cc.cd</span>/api/publisher/check</code></h3><span class="pill">Auth</span></div>
-          <p class="muted">Publisher kiểm tra 1 link (sid) đã hoàn thành chưa và số lượt hoàn thành.</p>
-          <div class="admin-items"><div class="kv"><span>sid (body, bắt buộc)</span><span>Mã sid của link publisher (lấy từ URL <code>?sid=...</code>)</span></div><div class="kv"><span>provider (body)</span><span>Mặc định <code>publisher</code></span></div></div>
-          <p class="muted">Request Body</p><pre class="terminal-output">{
-  &quot;provider&quot;: &quot;publisher&quot;,
-  &quot;sid&quot;: &quot;&lt;sid&gt;&quot;
-}</pre>
+          <p class="muted">Kiểm tra 1 link theo mã <code>code</code> (hoặc dán link <code>/p/...</code>).</p>
+          <div class="admin-items"><div class="kv"><span>sid / code (body, bắt buộc)</span><span>Mã link rút gọn (vd <code>ab12cd3</code>)</span></div></div>
+          <p class="muted">Request Body</p><pre class="terminal-output">{ &quot;sid&quot;: &quot;ab12cd3&quot; }</pre>
           <p class="muted">Response thành công</p><pre class="terminal-output">{
   &quot;ok&quot;: true,
   &quot;found&quot;: true,
   &quot;completed&quot;: true,
-  &quot;count&quot;: 1,
-  &quot;total&quot;: 1,
-  &quot;sid&quot;: &quot;&lt;sid&gt;&quot;
+  &quot;clicks&quot;: 12,
+  &quot;code&quot;: &quot;ab12cd3&quot;,
+  &quot;targetUrl&quot;: &quot;https://example.com/page&quot;,
+  &quot;url&quot;: &quot;https://asynctas.cc.cd/p/ab12cd3&quot;
+}</pre>
+        </div>
+<div class="card">
+          <div class="card-head"><h3><code>POST <span data-api-base>https://asynctas.cc.cd</span>/api/publisher/visit</code></h3><span class="pill">Công khai</span></div>
+          <p class="muted">Được trang <code>/p/:code</code> gọi khi khách bấm "Vượt link": ghi nhận 1 lượt vượt và trả về link gốc để chuyển hướng.</p>
+          <div class="admin-items"><div class="kv"><span>code (body, bắt buộc)</span><span>Mã link rút gọn</span></div></div>
+          <p class="muted">Request Body</p><pre class="terminal-output">{ &quot;code&quot;: &quot;ab12cd3&quot; }</pre>
+          <p class="muted">Response thành công</p><pre class="terminal-output">{
+  &quot;ok&quot;: true,
+  &quot;targetUrl&quot;: &quot;https://example.com/page&quot;,
+  &quot;clicks&quot;: 13
 }</pre>
         </div>
 <div class="card" id="devapi-advertisers">

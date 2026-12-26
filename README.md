@@ -10,6 +10,7 @@ shop lưu kho trên GitHub Gist, nhiệm vụ vượt link, bảng xếp hạng 
 - `/buycloud` — mua máy cloud: **VMOS** claim trial qua CTVM (`POST /claim-trial`), **UGPhone** qua Hanami, **VSPhone 100 xu** qua Hanami (`cloud_id: VS`, nhập `tài khoản|mật khẩu`).
 - `/getlink` — nhận link nhiệm vụ: **Link4M +409 xu**, **LayMa +450 xu** (2 lượt/ngày), **bbmkts +259 xu** (1 lần/ngày). Thưởng và tên lựa chọn được đọc từ `economy.js`/`link-providers.js` lúc bot đăng ký lệnh, nên đổi trong Admin Hub → Kinh tế là Discord cập nhật theo (redeploy/re-register lệnh).
 - `/tasks` — xem tiến độ từng dịch vụ hôm nay (cùng dữ liệu `GET /api/tasks`).
+- `/publisher` — **link rút gọn Publisher** (đồng bộ tab Publisher trên web): `tao` (link gốc + tên gợi nhớ) tạo link `/p/<code>`, `danhsach`, `kiemtra`, `xoa`, `thongke`. Người khác mở link `/p/<code>`, bấm **Vượt link** rồi được chuyển hướng về đúng link gốc của publisher. API: `POST/GET /api/publisher/links`, `DELETE /api/publisher/links/:id`, `POST /api/publisher/check`, `POST /api/publisher/visit`.
 - `/vmosfree` — lấy 1 tài khoản VMOS free mỗi ngày (cần đã vượt ≥ 1 link).
 - `/cloudstatus` / `/cloudphone_status` — xem trạng thái VMOS Cloud / VSPhone / UGPhone (cùng nguồn với web). `/cloudphone_status lam_moi:true` bỏ cache như nút Làm mới trên web.
 - `/theme`, `/username`, `/history`, `/buy`, `/leaderboard` — đồng bộ các chức năng web (giao diện, tên tài khoản, lịch sử mua/chuyển/**nạp coin**/**Gmail**, mua shop, BXH) lên Discord. `/history loai:topup` và `/history loai:gmail` đọc cùng dữ liệu với web.

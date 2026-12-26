@@ -48,7 +48,6 @@ const LINK_PROVIDER_LOGOS = {
   link4m: 'https://www.google.com/s2/favicons?domain=link4m.com&sz=128',
   layma: 'https://layma.net/assets/favicon.ico',
   bbmkts: 'https://bbmkts.com/images/iconbb.png',
-  ouo: 'https://ouo.io/favicon.ico',
   '2ktraffic': 'https://www.google.com/s2/favicons?domain=2ktraffic.com&sz=128',
 };
 

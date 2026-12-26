@@ -249,31 +249,74 @@ function acapchaFingerprint() {
   } catch (e) { return {}; }
 }
 
-/** Đăng ký public key 1 lần / thiết bị; lỗi thì bỏ qua để không chặn đăng nhập. */
-async function ensureAcapchaKeyRegistered() {
-  if (acapchaState.keyKid) return acapchaState.keyKid;
+/** kid = base64url(sha256(JWK canonical)) — trùng keyIdFor phía server. */
+async function acapchaLocalKid(pair) {
+  if (!pair || !pair.publicKey || !crypto.subtle) return '';
+  const jwk = await crypto.subtle.exportKey('jwk', pair.publicKey);
+  const canonical = JSON.stringify({ kty: jwk.kty, crv: jwk.crv, x: jwk.x, y: jwk.y });
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(canonical));
+  const bytes = new Uint8Array(digest);
+  let binary = '';
+  for (let i = 0; i < bytes.length; i++) binary += String.fromCharCode(bytes[i]);
+  return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
+
+/** Gửi public key hiện tại lên server; rotate=true để thay khoá cũ đã mất private key. */
+async function acapchaRegisterKey(pair, rotate) {
+  if (!pair || !pair.publicKey) return '';
+  const jwk = await crypto.subtle.exportKey('jwk', pair.publicKey);
+  const data = await api('/api/acapcha/register', {
+    method: 'POST',
+    body: JSON.stringify({
+      deviceId: getDeviceId(),
+      publicKey: { kty: jwk.kty, crv: jwk.crv, x: jwk.x, y: jwk.y },
+      fingerprint: acapchaFingerprint(),
+      rotate: !!rotate,
+    }),
+  });
+  const kid = (data && data.kid) || '';
+  if (kid) {
+    acapchaState.keyKid = kid;
+    try { localStorage.setItem('asynctas_acapcha_kid', kid); } catch (e) { /* ignore */ }
+  }
+  return kid;
+}
+
+/** Khoá server không khớp khoá trong máy: đăng ký lại khoá hiện tại (rotate) rồi ký lại. */
+async function acapchaRecoverKey() {
   try {
-    const cached = localStorage.getItem('asynctas_acapcha_kid');
-    if (cached) { acapchaState.keyKid = cached; return cached; }
-  } catch (e) { /* ignore */ }
+    const pair = await acapchaDeviceKeys();
+    if (!pair) return false;
+    acapchaState.keyKid = '';
+    return !!(await acapchaRegisterKey(pair, true));
+  } catch (e) { return false; }
+}
+
+/**
+ * Đăng ký public key 1 lần / thiết bị. So kid của khoá đang có trong IndexedDB với
+ * kid đã lưu: lệch nghĩa là private key cũ đã mất nên phải đăng ký lại (rotate),
+ * nếu không server sẽ mãi báo "chữ ký không hợp lệ".
+ */
+async function ensureAcapchaKeyRegistered() {
   try {
     const pair = await acapchaDeviceKeys();
     if (!pair) return null;
-    const jwk = await crypto.subtle.exportKey('jwk', pair.publicKey);
-    const data = await api('/api/acapcha/register', {
-      method: 'POST',
-      body: JSON.stringify({
-        deviceId: getDeviceId(),
-        publicKey: { kty: jwk.kty, crv: jwk.crv, x: jwk.x, y: jwk.y },
-        fingerprint: acapchaFingerprint(),
-      }),
-    });
-    if (data && data.kid) {
-      acapchaState.keyKid = data.kid;
-      try { localStorage.setItem('asynctas_acapcha_kid', data.kid); } catch (e) { /* ignore */ }
-      return data.kid;
+    const localKid = await acapchaLocalKid(pair);
+    if (!localKid) return null;
+    let stored = '';
+    try { stored = localStorage.getItem('asynctas_acapcha_kid') || ''; } catch (e) { /* ignore */ }
+    if (stored ? stored === localKid : acapchaState.keyKid === localKid) {
+      acapchaState.keyKid = localKid;
+      return localKid;
     }
-  } catch (e) { /* thiết bị đã có khoá khác hoặc IndexedDB bị chặn: vẫn cho đăng nhập */ }
+    return (await acapchaRegisterKey(pair, !!stored || !!acapchaState.keyKid)) || null;
+  } catch (e) {
+    // Thiết bị đã đăng ký khoá khác: ép rotate để không kẹt ở lỗi chữ ký.
+    try {
+      const pair = await acapchaDeviceKeys();
+      if (pair) return (await acapchaRegisterKey(pair, true)) || null;
+    } catch (err) { /* IndexedDB bị chặn: vẫn cho đăng nhập */ }
+  }
   return null;
 }
 
@@ -548,6 +591,34 @@ async function acapchaChallengeBody() {
   };
 }
 
+/** Lỗi chữ ký (khoá cũ/mất private key) — cần đăng ký lại khoá rồi thử lại. */
+function acapchaSignatureError(message) {
+  return /chữ ký captcha/i.test(String(message || ''));
+}
+
+/** Lỗi cần thử thách mới (token hết hạn/đã tiêu/sai mục đích/không tồn tại). */
+function acapchaNeedsNewChallenge(message) {
+  const text = String(message || '');
+  if (acapchaSignatureError(text)) return false;
+  return /hết hạn|đã được sử dụng|không tồn tại|Sai mục đích|captcha không hợp lệ/i.test(text);
+}
+
+/**
+ * Precheck có tự phục hồi 1 lần: server báo chữ ký sai nghĩa là khoá trên server khác
+ * khoá trong máy -> đăng ký lại khoá hiện tại (rotate) rồi kiểm lại.
+ */
+async function acapchaPrecheck(body) {
+  try {
+    return await api('/api/acapcha/precheck', { method: 'POST', body: JSON.stringify(body) });
+  } catch (err) {
+    if (err.status !== 400 || !acapchaSignatureError(err.message)) throw err;
+    if (!(await acapchaRecoverKey())) throw err;
+    const retry = await acapchaChallengeBody();
+    if (!retry) throw err;
+    return await api('/api/acapcha/precheck', { method: 'POST', body: JSON.stringify(retry) });
+  }
+}
+
 /** Di chuyển mảnh kéo bằng bàn phím, ghi trail nội suy như thao tác chuột. */
 function acapchaKeyboardMove(dx, dy) {
   const last = acapchaState.trace[acapchaState.trace.length - 1];
@@ -736,12 +807,19 @@ function bindAcapchaBoard() {
       return;
     }
     try {
-      await api('/api/acapcha/precheck', { method: 'POST', body: JSON.stringify(body) });
+      await acapchaPrecheck(body);
     } catch (err) {
-      if (btn) btn.disabled = false;
-      setAcapchaStatus(err.message || t('acapcha.retry'), true);
-      // Sai đáp án / hết hạn / chữ ký hỏng: lấy thử thách mới để làm lại.
-      if (!err.status || err.status >= 400) await prepareAcapcha(acapchaState.purpose);
+      const msg = err.message || t('acapcha.retry');
+      // Token chết (hết hạn / đã tiêu / sai mục đích) mới cần thử thách mới; các lỗi khác
+      // (sai ô, chữ ký) giữ nguyên ảnh để người dùng sửa lựa chọn và đọc được thông báo.
+      if (acapchaNeedsNewChallenge(msg)) {
+        await prepareAcapcha(acapchaState.purpose);
+      } else {
+        acapchaState.selection = [];
+        drawAcapcha();
+        updateAcapchaConfirm();
+      }
+      setAcapchaStatus(msg, true);
       return;
     }
     acapchaState.done = true;

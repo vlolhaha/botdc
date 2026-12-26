@@ -507,7 +507,9 @@ function fingerprintSimilarity(savedHashes, incoming) {
 
 /**
  * Đăng ký khoá công khai 1 lần / thiết bị. Client giữ private key trong IndexedDB,
- * server chỉ thấy public JWK. Đăng ký lại cùng khoá là idempotent; khoá khác bị từ chối.
+ * server chỉ thấy public JWK. Đăng ký lại cùng khoá là idempotent; khoá khác bị từ chối
+ * TRỪ khi client yêu cầu rotate rõ ràng (IndexedDB bị xoá nên private key cũ mất hẳn,
+ * không còn chữ ký nào hợp lệ nếu giữ khoá cũ).
  */
 async function registerDeviceKey(options = {}) {
     try {
@@ -525,7 +527,7 @@ async function registerDeviceKey(options = {}) {
             let existing = null;
             try { existing = JSON.parse(raw); } catch (e) { existing = null; }
             if (existing && existing.kid === kid) return { ok: true, kid, existing: true };
-            return fail('Thiết bị đã đăng ký khoá khác');
+            if (opts.rotate !== true) return fail('Thiết bị đã đăng ký khoá khác');
         }
         const record = {
             publicJwk: jwk,
@@ -534,7 +536,7 @@ async function registerDeviceKey(options = {}) {
             createdAt: Date.now(),
         };
         await db.setKv(kvKey, JSON.stringify(record));
-        return { ok: true, kid };
+        return { ok: true, kid, rotated: !!raw };
     } catch (e) {
         return fail('Lỗi đăng ký khoá thiết bị');
     }

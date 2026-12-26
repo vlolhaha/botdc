@@ -1459,6 +1459,9 @@ router.post('/api/acapcha/register', ah(async (req, res) => {
         deviceId,
         publicJwk: body.publicKey || body.publicJwk,
         fingerprint: body.fingerprint,
+        // Client mất private key (xoá IndexedDB/profile) thì phải thay khoá,
+        // nếu không sẽ kẹt mãi ở lỗi "chữ ký không hợp lệ".
+        rotate: body.rotate === true || body.rotate === '1',
     });
     if (!result.ok) return res.status(400).json({ error: `Acapcha: ${result.reason || 'không hợp lệ'}` });
     res.json({ ok: true, kid: result.kid });

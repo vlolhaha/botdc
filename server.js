@@ -731,29 +731,65 @@ app.get('/redeem', async (req, res) => {
     } catch (e) { return {}; }
   }
 
-  async function capEnsureRegistered() {
-    if (keyKid) return keyKid;
-    try { keyKid = localStorage.getItem(KID_KEY) || ''; } catch (e) { keyKid = ''; }
-    if (keyKid) return keyKid;
+  /** kid = base64url(sha256(JWK canonical)) — trùng keyIdFor phía server. */
+  async function capLocalKid(pair) {
+    if (!pair || !pair.publicKey || !crypto.subtle) return '';
+    var jwk = await crypto.subtle.exportKey('jwk', pair.publicKey);
+    var canonical = JSON.stringify({ kty: jwk.kty, crv: jwk.crv, x: jwk.x, y: jwk.y });
+    var digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(canonical));
+    var bytes = new Uint8Array(digest);
+    var binary = '';
+    for (var i = 0; i < bytes.length; i++) binary += String.fromCharCode(bytes[i]);
+    return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+  }
+
+  /** Gửi public key hiện tại lên server; rotate=true khi private key cũ đã mất. */
+  async function capRegisterKey(pair, rotate) {
+    if (!pair || !pair.publicKey) return '';
+    var jwk = await crypto.subtle.exportKey('jwk', pair.publicKey);
+    var r = await fetch('/redeem/acapcha/register', {
+      method: 'POST', credentials: 'same-origin',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        deviceId: capDeviceId(),
+        publicKey: { kty: jwk.kty, crv: jwk.crv, x: jwk.x, y: jwk.y },
+        fingerprint: capFingerprint(),
+        rotate: !!rotate,
+      }),
+    });
+    var d = {}; try { d = await r.json(); } catch (e) {}
+    if (r.ok && d.ok && d.kid) {
+      keyKid = d.kid;
+      try { localStorage.setItem(KID_KEY, keyKid); } catch (e) {}
+    }
+    return keyKid;
+  }
+
+  /** Khoá server khác khoá trong máy: đăng ký lại khoá hiện tại rồi ký lại. */
+  async function capRecoverKey() {
     try {
       var pair = await capDeviceKeys();
-      if (!pair) return '';
-      var jwk = await crypto.subtle.exportKey('jwk', pair.publicKey);
-      var r = await fetch('/redeem/acapcha/register', {
-        method: 'POST', credentials: 'same-origin',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          deviceId: capDeviceId(),
-          publicKey: { kty: jwk.kty, crv: jwk.crv, x: jwk.x, y: jwk.y },
-          fingerprint: capFingerprint(),
-        }),
-      });
-      var d = {}; try { d = await r.json(); } catch (e) {}
-      if (r.ok && d.ok && d.kid) {
-        keyKid = d.kid;
-        try { localStorage.setItem(KID_KEY, keyKid); } catch (e) {}
-      }
-    } catch (e) { /* thiết bị đã có khoá khác / IndexedDB bị chặn: server vẫn quyết định */ }
+      if (!pair) return false;
+      keyKid = '';
+      return !!(await capRegisterKey(pair, true));
+    } catch (e) { return false; }
+  }
+
+  async function capEnsureRegistered() {
+    try { keyKid = localStorage.getItem(KID_KEY) || ''; } catch (e) { keyKid = ''; }
+    try {
+      var pair = await capDeviceKeys();
+      if (!pair) return keyKid;
+      var localKid = await capLocalKid(pair);
+      // kid đã lưu khác kid của khoá đang có => IndexedDB đã bị xoá, phải thay khoá.
+      if (localKid && keyKid === localKid) return keyKid;
+      return (await capRegisterKey(pair, !!keyKid)) || '';
+    } catch (e) {
+      try {
+        var pair2 = await capDeviceKeys();
+        if (pair2) return (await capRegisterKey(pair2, true)) || '';
+      } catch (err) { /* thiết bị đã có khoá khác / IndexedDB bị chặn: server vẫn quyết định */ }
+    }
     return keyKid;
   }
 
@@ -774,6 +810,23 @@ app.get('/redeem', async (req, res) => {
       fields.signature = btoa(binary);
     } catch (e) { /* không ký được thì để server từ chối minh bạch */ }
     return fields;
+  }
+
+  /** Precheck có tự phục hồi 1 lần: lỗi chữ ký nghĩa là khoá server đã khác khoá trong máy. */
+  async function capPrecheck(payload) {
+    async function attempt(body) {
+      var r = await fetch('/redeem/acapcha/verify', { method:'POST', credentials:'same-origin',
+        headers:{'Content-Type':'application/json'}, body: JSON.stringify({ ...body, precheck: true }) });
+      var d = {}; try { d = await r.json(); } catch (e) {}
+      return { ok: !!(r.ok && d.ok), error: d.error || '' };
+    }
+    var first = await attempt(payload);
+    if (first.ok || !/chữ ký captcha/i.test(first.error)) return first;
+    if (!(await capRecoverKey())) return first;
+    var signed = await capSignedFields();
+    var retry = { token: cap.token, selection: cap.selection, deviceId: capDeviceId() };
+    for (var key in signed) retry[key] = signed[key];
+    return await attempt(retry);
   }
 
   function capRandomPos() {
@@ -850,10 +903,8 @@ app.get('/redeem', async (req, res) => {
       var payload = { token: cap.token, selection: cap.selection, deviceId: capDeviceId() };
       for (var k in signed) payload[k] = signed[k];
       // Bước 1: kiểm trước (không tiêu token) để lỗi sai chữ ký/đáp án hiện ngay tại chỗ.
-      var pre = await fetch('/redeem/acapcha/verify', { method:'POST', credentials:'same-origin',
-        headers:{'Content-Type':'application/json'}, body: JSON.stringify({ ...payload, precheck: true }) });
-      var preData = {}; try { preData = await pre.json(); } catch (e) {}
-      if (!pre.ok || !preData.ok) throw new Error(preData.error || 'Chọn sai, thử lại');
+      var preData = await capPrecheck(payload);
+      if (!preData.ok) throw new Error(preData.error || 'Chọn sai, thử lại');
       // Bước 2: tiêu token thật + nhận proof. Server kiểm lại chữ ký, không tin client.
       var r = await fetch('/redeem/acapcha/verify', { method:'POST', credentials:'same-origin',
         headers:{'Content-Type':'application/json'}, body: JSON.stringify(payload) });
@@ -869,8 +920,10 @@ app.get('/redeem', async (req, res) => {
         setStatus('Acapcha xong. ' + (claimBtn.classList.contains('hidden') ? 'Bấm xác minh trình duyệt để nhận xu.' : 'Bấm nhận xu.'), 'ok');
       }
     } catch (e) {
-      capSetStatus(e.message, true);
-      capNewChallenge();
+      var msg = (e && e.message) || 'Chọn sai, thử lại';
+      // Token chết mới cần thử thách mới; sai ô thì giữ ảnh để chọn lại và vẫn đọc được lỗi.
+      if (/hết hạn|đã được sử dụng|không tồn tại|Sai mục đích/i.test(msg)) await capNewChallenge();
+      capSetStatus(msg, true);
     } finally {
       cap.busy = false;
       if (capPopup.classList.contains('hidden') === false && cap.token) capConfirm.disabled = cap.selection.length < 1;
@@ -941,6 +994,8 @@ app.post('/redeem/acapcha/register', express.json(), async (req, res) => {
             deviceId,
             publicJwk: body.publicKey || body.publicJwk,
             fingerprint: body.fingerprint,
+            // Client mất private key (xoá IndexedDB/profile) thì phải thay khoá.
+            rotate: body.rotate === true || body.rotate === '1',
         });
         if (!result.ok) return res.status(400).json({ ok: false, error: `Acapcha: ${result.reason || 'không hợp lệ'}` });
         res.json({ ok: true, kid: result.kid });

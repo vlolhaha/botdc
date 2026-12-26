@@ -4307,8 +4307,9 @@ async function loadPublisher() {
   if (list) list.innerHTML = `<div class="empty">${esc(t('common.loading'))}</div>`;
   let provider = { reward: 50, used: 0, dailyMax: 5 };
   try {
-    const [tasks, history] = await Promise.all([api('/api/tasks'), api('/api/tasks/link-history')]);
+    const [tasks, history, dash] = await Promise.all([api('/api/tasks'), api('/api/tasks/link-history'), api('/api/advertisers/dash').catch(() => null)]);
     const providers = (tasks && tasks.providers) || [];
+    renderAdvertiserTaskSummary(dash);
     provider = providers.find(p => p.id === 'publisher') || provider;
     const rows = ((history && history.history) || []).filter(r => (r.provider || '').toLowerCase() === 'publisher');
     const done = rows.filter(r => r.status === 'claimed').length;
@@ -4399,12 +4400,28 @@ function renderAdvertisersList(tasks) {
   }));
 }
 
+/** Tóm tắt task advertiser: tổng / đang chạy / đã hết hạn (dùng cho card "Tổng nhiệm vụ"). */
+function renderAdvertiserTaskSummary(data) {
+  const box = $('#advertiser-task-summary');
+  if (!box) return;
+  if (!data || !Array.isArray(data.tasks)) {
+    box.innerHTML = `<div class="empty">${esc(t('common.loading'))}</div>`;
+    return;
+  }
+  const counts = data.counts || { total: data.tasks.length, active: data.tasks.length, expired: 0 };
+  box.innerHTML = `
+    <div class="mini-row"><span>${esc(t('advertisers.summaryTotal'))}</span><b>${num(counts.total)}</b></div>
+    <div class="mini-row"><span>${esc(t('advertisers.summaryActive'))}</span><b>${num(counts.active)}</b></div>
+    <div class="mini-row"><span>${esc(t('advertisers.summaryExpired'))}</span><b>${num(counts.expired)}</b></div>`;
+}
+
 async function loadAdvertisers() {
   updateAdvertisersCost();
   const box = $('#advertisers-list');
   if (box) box.innerHTML = `<div class="empty">${esc(t('common.loading'))}</div>`;
   try {
     const data = await api('/api/advertisers/dash');
+    renderAdvertiserTaskSummary(data);
     renderAdvertisersList(data.tasks || []);
   } catch (err) {
     if (box) box.innerHTML = `<div class="empty">${esc(err.message)}</div>`;

@@ -3585,7 +3585,15 @@ router.get('/api/advertisers/dash', requireAuth, ah(async (req, res) => {
             userLimit: row.user_limit, completed: row.completed || 0, totalTraffic: row.total_traffic || 0,
             expiresAt: row.expires_at, createdAt: row.created_at,
         }));
-    res.json({ tasks, serverTime: new Date().toISOString() });
+    res.json({
+        tasks,
+        counts: {
+            total: rows.length,
+            active: tasks.length,
+            expired: rows.length - tasks.length,
+        },
+        serverTime: new Date().toISOString(),
+    });
 }));
 
 // Nhiệm vụ tạo Gmail — gửi bài, chờ admin duyệt thủ công.

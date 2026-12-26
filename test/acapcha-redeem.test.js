@@ -246,3 +246,49 @@ test('precheck web: chữ ký bằng khoá khác bị chặn với acapchaRequir
     assert.match(res.data.error, /Chữ ký captcha không hợp lệ/);
     assert.equal((await readRecord(challenge.token)).used, false);
 });
+
+// ==================== rotate khoá khi mất private key ====================
+
+test('register: khoá khác bị chặn, rotate=true thì thay được (cả /api và /redeem)', async () => {
+    await startServer();
+    const deviceId = `rotate-${Date.now()}`;
+    const first = makeKeyPair();
+    const second = makeKeyPair();
+
+    // /api/acapcha/register: đăng ký lần đầu rồi thử đổi khoá.
+    const initial = await post('/api/acapcha/register', { deviceId, publicKey: first.publicJwk });
+    assert.equal(initial.status, 200, JSON.stringify(initial.data));
+    const blocked = await post('/api/acapcha/register', { deviceId, publicKey: second.publicJwk });
+    assert.equal(blocked.status, 400, JSON.stringify(blocked.data));
+    assert.match(blocked.data.error, /đã đăng ký khoá khác/);
+
+    // /redeem/acapcha/register: rotate rõ ràng thì thay khoá và ký được ngay.
+    const rotated = await post('/redeem/acapcha/register', { deviceId, publicKey: second.publicJwk, rotate: true });
+    assert.equal(rotated.status, 200, JSON.stringify(rotated.data));
+    assert.ok(rotated.data.kid);
+
+    const { challenge, record } = await newChallenge(deviceId);
+    const ts = Date.now();
+    const signed = await post('/redeem/acapcha/verify', {
+        token: challenge.token,
+        deviceId,
+        selection: record.pick.cells,
+        signature: sign(second.privateKey, `${challenge.token}.${challenge.nonce}.${ts}`),
+        ts,
+    });
+    assert.equal(signed.status, 200, JSON.stringify(signed.data));
+    assert.ok(signed.data.proof);
+});
+
+test('rotate giữ nguyên khi không gửi cờ: client cũ không tự thay khoá', async () => {
+    await startServer();
+    const deviceId = `rotate-strict-${Date.now()}`;
+    const first = makeKeyPair();
+    const second = makeKeyPair();
+    assert.equal((await post('/redeem/acapcha/register', { deviceId, publicKey: first.publicJwk })).status, 200);
+    const again = await post('/redeem/acapcha/register', { deviceId, publicKey: first.publicJwk });
+    assert.equal(again.status, 200, JSON.stringify(again.data));
+    assert.equal(again.data.kid, (await post('/api/acapcha/register', { deviceId, publicKey: first.publicJwk })).data.kid);
+    const blocked = await post('/redeem/acapcha/register', { deviceId, publicKey: second.publicJwk, rotate: '0' });
+    assert.equal(blocked.status, 400, JSON.stringify(blocked.data));
+});

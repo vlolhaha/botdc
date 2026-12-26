@@ -1657,6 +1657,7 @@ function syncSidebar(view) {
     tools: ['bypass', 'tempmail', 'transfer'],
     clouds: ['buydevice', 'cloud-manager', 'cloudstatus'],
     wallet: ['topup', 'withdraw'],
+    advertisers: ['publisher', 'advertisers'],
   };
   const openGroups = Object.keys(NAV_GROUPS).filter(group => NAV_GROUPS[group].includes(view));
   Object.keys(NAV_GROUPS).forEach(group => setNavGroupOpen(group, openGroups.includes(group)));
@@ -4365,8 +4366,9 @@ $('#publisher-refresh')?.addEventListener('click', () => loadPublisher());
 
 // ==================== ADVERTISERS ====================
 function updateAdvertisersCost() {
-  const limit = Math.max(1, Math.min(10000, Math.floor(Number($('#advertisers-limit')?.value)) || 1));
-  const cost = 1000 * limit;
+  const raw = Number($('#advertisers-limit')?.value);
+  const limit = Number.isFinite(raw) ? Math.min(10000, Math.max(0, Math.floor(raw) || 0)) : 0;
+  const cost = limit > 0 ? 1000 * limit : 0;
   setText('#advertisers-cost', t('advertisers.cost', { cost: num(cost), limit: num(limit) }));
   const vcoin = (state.user && state.user.vcoin) || 0;
   setText('#advertisers-vcoin-pill', t('advertisers.vcoinBalance', { vcoin: num(vcoin) }));
@@ -4413,7 +4415,7 @@ $('#advertisers-limit')?.addEventListener('input', updateAdvertisersCost);
 $('#advertisers-ttl')?.addEventListener('input', () => {
   const el = $('#advertisers-ttl');
   if (!el) return;
-  const v = Math.max(1, Math.min(15, Math.floor(Number(el.value)) || 1));
+  const v = Math.min(15, Math.max(0, Math.floor(Number(el.value)) || 0));
   if (el.value !== '' && Number(el.value) !== v) el.value = v;
 });
 $('#advertisers-refresh')?.addEventListener('click', () => loadAdvertisers());
@@ -4421,8 +4423,8 @@ $('#advertisers-create-btn')?.addEventListener('click', async () => {
   const box = $('#advertisers-result');
   const imageUrl = ($('#advertisers-image')?.value || '').trim();
   const targetUrl = ($('#advertisers-target')?.value || '').trim();
-  const userLimit = Math.max(1, Math.min(10000, Math.floor(Number($('#advertisers-limit')?.value)) || 1));
-  const ttlDays = Math.max(1, Math.min(15, Math.floor(Number($('#advertisers-ttl')?.value)) || 7));
+  const userLimit = Math.min(10000, Math.max(0, Math.floor(Number($('#advertisers-limit')?.value)) || 0));
+  const ttlDays = Math.min(15, Math.max(0, Math.floor(Number($('#advertisers-ttl')?.value)) || 0));
   if (!box) return;
   if (!/^https?:\/\//i.test(targetUrl)) { box.className = 'result-box error'; setText(box, 'Link nhiệm vụ phải là link http(s).'); return; }
   box.className = 'result-box';

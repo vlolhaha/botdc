@@ -3529,22 +3529,23 @@ router.post('/api/advertisers/create', requireAuth, ah(async (req, res) => {
 
     const rawLimit = body.userLimit != null ? body.userLimit : body.user_limit;
     const rawTtl = body.ttlDays != null ? body.ttlDays : body.ttl_days;
-    const userLimit = Math.max(1, Math.min(10000, Math.floor(Number(rawLimit)) || 1));
-    const ttlDays = Math.max(1, Math.min(15, Math.floor(Number(rawTtl)) || 7));
+    // 0 = không giới hạn số user; 0 ngày = không hết hạn (task chạy đến khi xong).
+    const userLimit = Math.min(10000, Math.max(0, Math.floor(Number(rawLimit)) || 0));
+    const ttlDays = Math.min(15, Math.max(0, Math.floor(Number(rawTtl)) || 0));
 
-    const cost = ADVERTISERS_VCOIN_PER_USER * userLimit;
+    const cost = userLimit > 0 ? ADVERTISERS_VCOIN_PER_USER * userLimit : 0;
     const debit = await db.tryDebitVcoin(key, cost);
     if (!debit.ok) {
-        return res.status(400).json({ error: `Không đủ Vcoin (cần ${cost} Vcoin = ${userLimit} user × ${ADVERTISERS_VCOIN_PER_USER}). Số dư: ${debit.vcoin} Vcoin.` });
+        return res.status(400).json({ error: `Không đủ Vcoin (cần ${cost} Vcoin${userLimit > 0 ? ` = ${userLimit} user × ${ADVERTISERS_VCOIN_PER_USER}` : ''}). Số dư: ${debit.vcoin} Vcoin.` });
     }
 
-    const expiresAt = new Date(Date.now() + ttlDays * 24 * 60 * 60 * 1000);
+    const expiresAt = ttlDays > 0 ? new Date(Date.now() + ttlDays * 24 * 60 * 60 * 1000) : null;
     const sid = crypto.randomBytes(16).toString('hex');
     try {
         await db.createAdvertisersTask({
             id: sid, user_key: key, target_url: targetUrl, image_url: imageUrl,
             user_limit: userLimit, completed: 0, total_traffic: 0,
-            expires_at: expiresAt.toISOString(),
+            expires_at: expiresAt ? expiresAt.toISOString() : null,
         });
     } catch (e) {
         await db.updateVcoin(key, cost).catch(() => {});
@@ -3553,7 +3554,7 @@ router.post('/api/advertisers/create', requireAuth, ah(async (req, res) => {
 
     const base = (process.env.RENDER_DOMAIN || `${req.protocol}://${req.get('host')}`).replace(/\/$/, '');
     const finalUrl = `${base}/redeem/advertisers?sid=${sid}`;
-    res.json({ ok: true, sid, finalUrl, expiresAt: expiresAt.toISOString(), userLimit, ttlDays, cost, vcoin: debit.vcoin });
+    res.json({ ok: true, sid, finalUrl, expiresAt: expiresAt ? expiresAt.toISOString() : null, userLimit, ttlDays, cost, vcoin: debit.vcoin });
 }));
 
 /** GET /api/advertisers/dash: bảng điều khiển nhiệm vụ quảng cáo của advertiser. */

@@ -421,6 +421,13 @@ function escapeInlineScriptJson(value) {
         .replace(/\u2029/g, '\\u2029');
 }
 
+/** advertiser task còn có chỗ không: user_limit = 0 nghĩa là không giới hạn. */
+function advertiserTaskHasCapacity(task) {
+    const limit = Number(task && task.user_limit);
+    if (!Number.isFinite(limit) || limit <= 0) return true;
+    return (Number(task.completed) || 0) < limit;
+}
+
 /** Chọn 1 nhiệm vụ advertisers còn hiệu lực cho link publisher (cũ nhất, chưa đủ user). */
 async function pickActiveAdvertiserTask() {
     try {
@@ -429,7 +436,7 @@ async function pickActiveAdvertiserTask() {
         const now = Date.now();
         return rows
             .filter(row => (!row.expires_at || Date.parse(row.expires_at) > now)
-                && (Number(row.completed) || 0) < (Number(row.user_limit) || 1))
+                && advertiserTaskHasCapacity(row))
             .sort((a, b) => String(a.created_at || '').localeCompare(String(b.created_at || '')))[0] || null;
     } catch (e) {
         return null;
@@ -476,7 +483,7 @@ app.get('/redeem/advertisers', async (req, res) => {
     const now = Date.now();
     const active = task
         && (!task.expires_at || Date.parse(task.expires_at) > now)
-        && (Number(task.completed) || 0) < (Number(task.user_limit) || 1);
+        && advertiserTaskHasCapacity(task);
     if (!active) return renderRedeemError(res, 'hiện tại ko có nhiệm vụ vào', { webUrl: fallbackWeb });
 
     const target = /^https?:\/\//i.test(String(task.target_url || '')) ? String(task.target_url) : '';

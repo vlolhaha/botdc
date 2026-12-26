@@ -1340,7 +1340,6 @@
           <div class="card">
             <div class="card-head"><h3><span class="ico" data-icon="chart"></span><span data-i18n="publisher.statsTitle">Thống kê hôm nay</span></h3></div>
             <div id="publisher-stats" class="admin-items"></div>
-            <p class="muted" data-i18n="publisher.apiNote">API: POST /api/publisher/check với body {"sid":"..."} và token Developer API để kiểm tra tự động.</p>
           </div>
         </div>
         <div class="card">
@@ -1633,6 +1632,14 @@
               <a href="#devapi-ip"><span class="ico" data-icon="globe"></span><b>10. Devapi IP whitelist</b><small>IP whitelist token</small></a>
               <button type="button" class="btn btn-ghost btn-sm" data-toc-copy="#devapi-ip">Copy</button>
             </div>
+            <div class="devapi-toc-card">
+              <a href="#devapi-publisher"><span class="ico" data-icon="link"></span><b>11. Publisher / Link tasks</b><small>Check link, task quota</small></a>
+              <button type="button" class="btn btn-ghost btn-sm" data-toc-copy="#devapi-publisher">Copy</button>
+            </div>
+            <div class="devapi-toc-card">
+              <a href="#devapi-advertisers"><span class="ico" data-icon="users"></span><b>12. Advertisers</b><small>Quảng cáo / Vcoin task</small></a>
+              <button type="button" class="btn btn-ghost btn-sm" data-toc-copy="#devapi-advertisers">Copy</button>
+            </div>
           </div>
         </div>
 <div class="card" id="devapi-auth">
@@ -1696,6 +1703,115 @@
 }</pre>
           <p class="muted">Response lỗi</p><pre class="terminal-output">{
   &quot;error&quot;: &quot;Bạn cần đăng nhập.&quot;
+}</pre>
+        </div>
+
+<div class="card" id="devapi-publisher">
+          <div class="card-head"><h3>11. Publisher / Link tasks</h3></div>
+          <p class="muted">API cho publisher: tạo link nhiệm vụ, kiểm tra hoàn thành, và xem quota còn lại theo provider.</p>
+        </div>
+<div class="card">
+          <div class="card-head"><h3><code>GET <span data-api-base>https://asynctas.cc.cd</span>/api/tasks</code></h3><span class="pill">Auth</span></div>
+          <p class="muted">Trả danh sách provider, số lần đã dùng hôm nay (<code>used</code>) và còn lại (<code>remaining</code>), cùng cấu hình reward.</p>
+          <div class="admin-items"></div>
+          <p class="muted">Response thành công (rút gọn)</p><pre class="terminal-output">{
+  &quot;providers&quot;: [
+    { &quot;id&quot;: &quot;link4m&quot;, &quot;name&quot;: &quot;link4m&quot;, &quot;reward&quot;: 409, &quot;dailyMax&quot;: 2, &quot;used&quot;: 1, &quot;remaining&quot;: 1, &quot;ready&quot;: true },
+    { &quot;id&quot;: &quot;publisher&quot;, &quot;name&quot;: &quot;publisher&quot;, &quot;reward&quot;: 50, &quot;dailyMax&quot;: 5, &quot;used&quot;: 0, &quot;remaining&quot;: 5, &quot;ready&quot;: true }
+  ],
+  &quot;linkCountToday&quot;: 1,
+  &quot;linkCountAllTime&quot;: 10
+}</pre>
+        </div>
+<div class="card">
+          <div class="card-head"><h3><code>GET <span data-api-base>https://asynctas.cc.cd</span>/api/tasks/check?provider=publisher</code></h3><span class="pill">Auth</span></div>
+          <p class="muted">Kiểm tra nhanh còn nhiệm vụ hay không cho 1 provider (dùng cho dev/bot kiểm tra quota).</p>
+          <div class="admin-items"><div class="kv"><span>provider (query, bắt buộc)</span><span>Provider id (vd: publisher, link4m, layma, bbmkts, 2ktraffic)</span></div></div>
+          <p class="muted">Response thành công</p><pre class="terminal-output">{
+  &quot;ok&quot;: true,
+  &quot;provider&quot;: &quot;publisher&quot;,
+  &quot;used&quot;: 1,
+  &quot;remaining&quot;: 4,
+  &quot;dailyMax&quot;: 5
+}</pre>
+          <p class="muted">Response lỗi</p><pre class="terminal-output">{
+  &quot;error&quot;: &quot;Dịch vụ không hợp lệ.&quot;
+}</pre>
+        </div>
+<div class="card">
+          <div class="card-head"><h3><code>POST <span data-api-base>https://asynctas.cc.cd</span>/api/tasks/link</code></h3><span class="pill">Auth</span></div>
+          <p class="muted">Tạo link nhiệm vụ cho provider (publisher tạo link nội bộ, provider khác rút gọn qua shortener). Tăng <code>used</code> trong ngày khi tạo thành công.</p>
+          <div class="admin-items"><div class="kv"><span>provider (body)</span><span>Provider id, mặc định link4m. Dùng <code>publisher</code> để tạo link publisher.</span></div></div>
+          <p class="muted">Request Body</p><pre class="terminal-output">{
+  &quot;provider&quot;: &quot;publisher&quot;
+}</pre>
+          <p class="muted">Response thành công</p><pre class="terminal-output">{
+  &quot;ok&quot;: true,
+  &quot;url&quot;: &quot;https://asynctas.cc.cd/redeem?sid=...&quot;,
+  &quot;provider&quot;: &quot;publisher&quot;,
+  &quot;reward&quot;: 50,
+  &quot;remaining&quot;: 4
+}</pre>
+          <p class="muted">Response lỗi</p><pre class="terminal-output">{
+  &quot;error&quot;: &quot;Bạn đã đạt giới hạn 5 lần/ngày cho dịch vụ này.&quot;
+}</pre>
+        </div>
+<div class="card">
+          <div class="card-head"><h3><code>POST <span data-api-base>https://asynctas.cc.cd</span>/api/publisher/check</code></h3><span class="pill">Auth</span></div>
+          <p class="muted">Publisher kiểm tra 1 link (sid) đã hoàn thành chưa và số lượt hoàn thành.</p>
+          <div class="admin-items"><div class="kv"><span>sid (body, bắt buộc)</span><span>Mã sid của link publisher (lấy từ URL <code>?sid=...</code>)</span></div><div class="kv"><span>provider (body)</span><span>Mặc định <code>publisher</code></span></div></div>
+          <p class="muted">Request Body</p><pre class="terminal-output">{
+  &quot;provider&quot;: &quot;publisher&quot;,
+  &quot;sid&quot;: &quot;&lt;sid&gt;&quot;
+}</pre>
+          <p class="muted">Response thành công</p><pre class="terminal-output">{
+  &quot;ok&quot;: true,
+  &quot;found&quot;: true,
+  &quot;completed&quot;: true,
+  &quot;count&quot;: 1,
+  &quot;total&quot;: 1,
+  &quot;sid&quot;: &quot;&lt;sid&gt;&quot;
+}</pre>
+        </div>
+<div class="card" id="devapi-advertisers">
+          <div class="card-head"><h3>12. Advertisers</h3></div>
+          <p class="muted">Tạo nhiệm vụ quảng cáo (trừ Vcoin theo số user). User hoàn thành publisher sẽ nhận nhiệm vụ quảng cáo đang chạy.</p>
+        </div>
+<div class="card">
+          <div class="card-head"><h3><code>GET <span data-api-base>https://asynctas.cc.cd</span>/api/advertisers/dash</code></h3><span class="pill">Auth</span></div>
+          <p class="muted">Danh sách task quảng cáo của bạn + thống kê <code>counts</code> (tổng / đang chạy / đã hết hạn).</p>
+          <div class="admin-items"></div>
+          <p class="muted">Response thành công</p><pre class="terminal-output">{
+  &quot;tasks&quot;: [
+    {
+      &quot;id&quot;: &quot;...&quot;, &quot;sid&quot;: &quot;...&quot;,
+      &quot;targetUrl&quot;: &quot;https://...&quot;, &quot;imageUrl&quot;: &quot;https://...&quot;,
+      &quot;userLimit&quot;: 10, &quot;completed&quot;: 2, &quot;totalTraffic&quot;: 15,
+      &quot;expiresAt&quot;: &quot;2026-12-31T00:00:00.000Z&quot;, &quot;createdAt&quot;: &quot;...&quot;
+    }
+  ],
+  &quot;counts&quot;: { &quot;total&quot;: 5, &quot;active&quot;: 2, &quot;expired&quot;: 3 },
+  &quot;serverTime&quot;: &quot;...&quot;
+}</pre>
+        </div>
+<div class="card">
+          <div class="card-head"><h3><code>POST <span data-api-base>https://asynctas.cc.cd</span>/api/advertisers/create</code></h3><span class="pill">Auth · trừ Vcoin</span></div>
+          <p class="muted">Tạo task quảng cáo. <code>userLimit = 0</code> = không giới hạn (không trừ trước theo user). <code>ttlDays = 0</code> = không hết hạn (lưu tối đa 15 ngày nếu đặt &gt; 0). Chi phí: <code>1000 * userLimit</code> Vcoin (trừ trước).</p>
+          <div class="admin-items"><div class="kv"><span>targetUrl (body, bắt buộc)</span><span>Link nhiệm vụ http(s)</span></div><div class="kv"><span>imageUrl (body)</span><span>Link ảnh (tuỳ chọn)</span></div><div class="kv"><span>userLimit (body)</span><span>Số user (0 = không giới hạn)</span></div><div class="kv"><span>ttlDays (body)</span><span>Số ngày lưu 0–15 (0 = không hết hạn)</span></div></div>
+          <p class="muted">Request Body</p><pre class="terminal-output">{
+  &quot;imageUrl&quot;: &quot;https://...&quot;,
+  &quot;targetUrl&quot;: &quot;https://...&quot;,
+  &quot;userLimit&quot;: 10,
+  &quot;ttlDays&quot;: 7
+}</pre>
+          <p class="muted">Response thành công</p><pre class="terminal-output">{
+  &quot;ok&quot;: true,
+  &quot;sid&quot;: &quot;...&quot;,
+  &quot;targetUrl&quot;: &quot;https://...&quot;,
+  &quot;finalUrl&quot;: &quot;https://...&quot;,
+  &quot;cost&quot;: 10000,
+  &quot;expiresAt&quot;: &quot;2026-...&quot;,
+  &quot;newVcoin&quot;: 90000
 }</pre>
         </div>
 <div class="card" id="devapi-tempmail">

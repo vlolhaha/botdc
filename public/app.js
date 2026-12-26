@@ -6034,7 +6034,6 @@ async function loadAdminEconomy() {
     $('#admin-reward-link4m').value = c.linkRewards.link4m;
     $('#admin-reward-layma').value = c.linkRewards.layma;
     $('#admin-reward-bbmkts').value = c.linkRewards.bbmkts;
-    $('#admin-reward-ouo').value = c.linkRewards.ouo;
     $('#admin-reward-2ktraffic').value = c.linkRewards['2ktraffic'];
     $('#admin-cost-vm').value = c.deviceCosts.VM;
     $('#admin-cost-vsa').value = c.deviceCosts.VSA;
@@ -6069,7 +6068,6 @@ function readEconomyForm() {
       link4m: Math.max(1, Number($('#admin-reward-link4m').value) || 409),
       layma: Math.max(1, Number($('#admin-reward-layma').value) || 450),
       bbmkts: Math.max(1, Number($('#admin-reward-bbmkts').value) || 259),
-      ouo: Math.max(1, Number($('#admin-reward-ouo').value) || 250),
       '2ktraffic': Math.max(1, Number($('#admin-reward-2ktraffic').value) || 250),
     },
     deviceCosts: {

@@ -45,14 +45,6 @@ const PROVIDERS = {
         color: 0x22c55e,
         logo: 'https://bbmkts.com/images/iconbb.png',
     },
-    ouo: {
-        id: 'ouo',
-        name: 'ouo',
-        reward: 250,
-        dailyMax: 2,
-        color: 0xf59e0b,
-        logo: 'https://ouo.io/favicon.ico',
-    },
     '2ktraffic': {
         id: '2ktraffic',
         name: '2ktraffic',
@@ -101,8 +93,6 @@ function tokenFor(id) {
             return process.env.LINK4M_API_KEY || '';
         case 'layma':
             return process.env.LAYMA_TOKEN || '';
-        case 'ouo':
-            return process.env.OUO_API_KEY || '';
         case '2ktraffic':
             return adminKeyCache
                 || process.env['2K_KEY']
@@ -177,37 +167,6 @@ async function shorten(id, longUrl) {
         if (!res.ok) throw new Error(`Lỗi từ Link4M (${res.status}): ${reasonOf(raw, data)}`);
         if (data && data.status === 'success' && data.shortenedUrl) return data.shortenedUrl;
         throw new Error(`Lỗi từ Link4M: ${reasonOf(raw, data)}`);
-    }
-
-    // ouo.io: GET /api/<key>?s=<encoded target> -> plain text URL (có bản trả JSON).
-    if (provider.id === 'ouo') {
-        const token = tokenFor('ouo');
-        if (!token) throw new Error('ouo chưa được cấu hình (OUO_API_KEY).');
-        const apiUrl = `https://ouo.io/api/${encodeURIComponent(token)}?s=${encodeURIComponent(target)}`;
-        const res = await fetch(apiUrl, {
-            headers: { 'User-Agent': 'Mozilla/5.0', Accept: 'text/plain, application/json' },
-            redirect: 'manual',
-            signal: AbortSignal.timeout(15000),
-        });
-        // API trả 302 về trang chủ khi key sai — không đi theo redirect để báo lỗi thật.
-        if (res.status >= 300 && res.status < 400) {
-            throw new Error('Lỗi từ ouo: key ouo.io không hợp lệ hoặc API chuyển hướng.');
-        }
-        const raw = (await res.text()).trim();
-        if (!res.ok || !raw) throw new Error(`Lỗi từ ouo (${res.status}): ${reasonOf(raw)}`);
-
-        let data = null;
-        try { data = JSON.parse(raw); } catch (e) { /* response dạng text */ }
-        if (data && typeof data === 'object') {
-            const shortUrl = data.shortenedUrl || data.short_url || data.shortLink || data.url || data.link
-                || (data.data && (data.data.shortenedUrl || data.data.url || data.data.link));
-            if (typeof shortUrl === 'string' && /^https?:\/\//i.test(shortUrl)) return shortUrl;
-            throw new Error(`Lỗi từ ouo: ${reasonOf(raw, data)}`);
-        }
-        const text = typeof data === 'string' ? data : raw;
-        if (/^https?:\/\//i.test(text)) return text;
-        if (/^ouo\.io\//i.test(text)) return `https://${text}`;
-        throw new Error(`Lỗi từ ouo: ${reasonOf(raw)}`);
     }
 
     // 2ktraffic: GET /api/quicklink/api?api=KEY&url=... -> JSON hoặc text URL.

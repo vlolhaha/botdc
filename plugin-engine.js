@@ -104,7 +104,6 @@ function publicEnv(name) {
         LINK4M_READY: !!process.env.LINK4M_API_KEY,
         LAYMA_READY: !!process.env.LAYMA_TOKEN,
         BBMKTS_READY: !!(process.env.BBMKTS_API_TOKEN || process.env.VUOTNHANH_API_TOKEN),
-        OUO_READY: !!process.env.OUO_API_KEY,
         MEOWS_PROXY_READY: !!process.env.MEOWS_API_PROXY,
     };
     const key = String(name || '');

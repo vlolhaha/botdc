@@ -144,7 +144,7 @@ Không có `process`, `fs`, `child_process`, `http`, `net`, `os`, `express`, `di
 | `api.core.language` | `'JavaScript (CommonJS)'`. |
 | `api.core.now()` | ISO timestamp. |
 | `api.core.dbMode` | `'local'` hoặc `'supabase'`. |
-| `api.core.env(name)` | Đọc biến môi trường **đã whitelist** (`PORT`, `RENDER_DOMAIN`, `DB_MODE`, `DISCORD_READY`, `GITHUB_READY`, `OUO_READY`, ...). Không trả secret. |
+| `api.core.env(name)` | Đọc biến môi trường **đã whitelist** (`PORT`, `RENDER_DOMAIN`, `DB_MODE`, `DISCORD_READY`, `GITHUB_READY`, `HANAMI_READY`, `MEOWS_PROXY_READY`, ...). Không trả secret. |
 | `api.core.events()` | Danh sách event đang có subscriber. |
 | `api.core.pluginId` | ID plugin hiện tại. |
 | `api.plugin` | `{ id, name, sourceUrl }`. |
@@ -279,7 +279,7 @@ await api.services.meows('UG', { confirm: true });
 ```js
 await api.link.period();                  // kỳ BXH hiện tại
 api.link.rewards;                          // [300,150,75,40,...]
-api.link.providers;                        // link4m / layma / bbmkts / ouo (reward, dailyMax)
+api.link.providers;                        // link4m / layma / bbmkts / 2ktraffic (reward, dailyMax)
 api.link.get('bbmkts');                    // config của 1 provider
 api.link.reward('bbmkts');                 // 25
 api.link.dailyMax('bbmkts');               // 1

@@ -3368,7 +3368,6 @@ router.get('/api/tasks', requireAuth, ah(async (req, res) => {
         link4mReady: linkProviders.ready('link4m'),
         laymaReady: linkProviders.ready('layma'),
         bbmktsReady: linkProviders.ready('bbmkts'),
-        ouoReady: linkProviders.ready('ouo'),
         twoktrafficReady: linkProviders.ready('2ktraffic'),
         date: today,
         dailyClaimed: dailyClaimed > 0,

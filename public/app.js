@@ -1850,6 +1850,8 @@ $('#avatar-seller').addEventListener('click', () => {
 });
 $('#avatar-admin').addEventListener('click', () => { closeAvatarMenu(); switchView('admin'); });
 $('#avatar-manager')?.addEventListener('click', () => { closeAvatarMenu(); switchView('admin'); });
+$('#avatar-publisher')?.addEventListener('click', () => { closeAvatarMenu(); switchView('publisher'); });
+$('#avatar-advertisers')?.addEventListener('click', () => { closeAvatarMenu(); switchView('advertisers'); });
 
 function switchView(view) {
   if (!VIEW_TITLE_KEYS[view]) view = 'dashboard';

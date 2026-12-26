@@ -4308,12 +4308,20 @@ async function loadPublisher() {
   if (list) list.innerHTML = `<div class="empty">${esc(t('common.loading'))}</div>`;
   let provider = { reward: 50, used: 0, dailyMax: 5 };
   try {
-    const [tasks, history, dash] = await Promise.all([api('/api/tasks'), api('/api/tasks/link-history'), api('/api/advertisers/dash').catch(() => null)]);
+    const [tasks, history] = await Promise.all([api('/api/tasks'), api('/api/tasks/link-history')]);
     const providers = (tasks && tasks.providers) || [];
-    renderAdvertiserTaskSummary(dash, '#publisher-task-summary');
     provider = providers.find(p => p.id === 'publisher') || provider;
     const rows = ((history && history.history) || []).filter(r => (r.provider || '').toLowerCase() === 'publisher');
     const done = rows.filter(r => r.status === 'claimed').length;
+    // Dashboard Publisher: tổng hôm nay / hoàn thành / còn lại
+    const dashBox = $('#publisher-task-summary');
+    if (dashBox) {
+      const rem = provider.remaining != null ? provider.remaining : Math.max(0, (provider.dailyMax || 0) - (provider.used || 0));
+      dashBox.innerHTML = `
+        <div class="mini-row"><span>${esc(t('publisher.totalToday'))}</span><b>${num(rows.length)}/${num(provider.dailyMax || 0)}</b></div>
+        <div class="mini-row"><span>${esc(t('publisher.completedToday'))}</span><b>${num(done)}</b></div>
+        <div class="mini-row"><span>${esc(t('tasks.remaining'))}</span><b>${num(rem)}</b></div>`;
+    }
     if (stats) {
       stats.innerHTML = `
         <div class="mini-row"><span>${esc(t('publisher.totalToday'))}</span><b>${num(rows.length)}/${num(provider.dailyMax || 0)}</b></div>

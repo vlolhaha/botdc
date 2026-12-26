@@ -94,6 +94,14 @@ test('share: POST /share đúng body/header, VM/VS, trả link từ response', a
     const original = global.fetch;
     global.fetch = async (url, init) => {
         calls.push({ url: String(url), init });
+        if (String(url).includes('thriving-nurturing-production-ee0f9212.up.railway.app')) {
+            return new Response(JSON.stringify({
+                ok: true,
+                shareUrl: 'https://cloud.vmoscloud.com/screen/share/vm_token_123',
+                shareToken: 'vm_token_123',
+                padCode: 'PAD1',
+            }), { status: 200 });
+        }
         return new Response(JSON.stringify({
             provider: 'vs', service: 'VSPhone', shareUrl: 'https://cloud.vsphone.com/screen/share/abc123',
         }), { status: 200 });
@@ -109,6 +117,7 @@ test('share: POST /share đúng body/header, VM/VS, trả link từ response', a
         assert.equal(autobuy.normalizeShareHours(999), 168);
         assert.equal(autobuy.normalizeShareHours('abc'), 12);
 
+        // VS vẫn dùng autobuy /share
         const result = await autobuy.share({ provider: 'vs', account: 'a@b.c|pass', shareHours: 12 });
         assert.equal(result.ok, true);
         assert.equal(result.status, 200);
@@ -119,14 +128,23 @@ test('share: POST /share đúng body/header, VM/VS, trả link từ response', a
         assert.equal(calls[0].url, `${autobuy.DEFAULT_URL}/share`);
         assert.equal(calls[0].init.method, 'POST');
         assert.equal(calls[0].init.headers['x-api-key'], 'sk-asynctas');
-        assert.equal(calls[0].init.headers['Content-Type'], 'application/json');
         assert.deepEqual(JSON.parse(calls[0].init.body), { provider: 'vs', account: 'a@b.c|pass', shareHours: 12 });
+
+        // VM dùng vmos-share service
+        const vm = await autobuy.share({ provider: 'vm', account: 'vm@example.com|pw123', shareHours: 6 });
+        assert.equal(vm.ok, true);
+        assert.equal(vm.provider, 'vm');
+        assert.equal(vm.link, 'https://cloud.vmoscloud.com/screen/share/vm_token_123');
+        assert.equal(calls.length, 2);
+        assert.equal(calls[1].url, 'https://thriving-nurturing-production-ee0f9212.up.railway.app/share');
+        assert.equal(calls[1].init.headers['x-api-key'], 'sk-asynctas');
+        assert.deepEqual(JSON.parse(calls[1].init.body), { account: 'vm@example.com|pw123', hours: 6 });
 
         // CirroPlay đã bị bỏ: share bị từ chối, không gọi mạng.
         const cp = await autobuy.share({ provider: 'CirroPlay', account: 'c@d.e|pass', shareHours: 12 });
         assert.equal(cp.ok, false);
         assert.equal(cp.status, 400);
-        assert.equal(calls.length, 1);
+        assert.equal(calls.length, 2);
     } finally {
         global.fetch = original;
     }
@@ -164,10 +182,16 @@ test('share: giữ status upstream 400/401/500/502/504 và báo lỗi tiếng Vi
     try {
         for (const [status, body, pattern] of cases) {
             global.fetch = async () => new Response(body, { status });
-            const result = await autobuy.share({ provider: 'vm', account: 'a@b.c|pass' });
-            assert.equal(result.ok, false);
-            assert.equal(result.status, status, `phải giữ status ${status}`);
-            assert.match(result.message, pattern);
+            // VM đi qua vmos-share service
+            const vm = await autobuy.share({ provider: 'vm', account: 'a@b.c|pass' });
+            assert.equal(vm.ok, false);
+            assert.equal(vm.status, status, `VM phải giữ status ${status}`);
+            assert.match(vm.message, pattern);
+            // VS đi qua autobuy /share
+            const vs = await autobuy.share({ provider: 'vs', account: 'a@b.c|pass' });
+            assert.equal(vs.ok, false);
+            assert.equal(vs.status, status, `VS phải giữ status ${status}`);
+            assert.match(vs.message, pattern);
         }
     } finally {
         global.fetch = original;

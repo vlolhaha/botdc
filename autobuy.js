@@ -224,12 +224,82 @@ async function claim({ provider, account, claimProxies = '' } = {}) {
     }
 }
 
+const VMOS_SHARE_DEFAULT_URL = 'https://thriving-nurturing-production-ee0f9212.up.railway.app';
+const VMOS_SHARE_DEFAULT_KEY = 'sk-asynctas';
+
+function vmosShareBaseUrl() {
+    return String(process.env.VMOS_SHARE_URL || VMOS_SHARE_DEFAULT_URL).replace(/\/+$/, '');
+}
+function vmosShareApiKey() {
+    return String(process.env.VMOS_SHARE_API_KEY || VMOS_SHARE_DEFAULT_KEY).trim();
+}
+
+async function requestVmosShare(path, { body, timeoutMs = REQUEST_TIMEOUT_MS } = {}) {
+    const url = `${vmosShareBaseUrl()}${path}`;
+    const headers = { 'Content-Type': 'application/json', Accept: 'application/json' };
+    const key = vmosShareApiKey();
+    if (key) headers['x-api-key'] = key;
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    try {
+        const res = await fetch(url, {
+            method: 'POST',
+            headers,
+            body: body === undefined ? undefined : JSON.stringify(body),
+            signal: controller.signal,
+        });
+        const text = await res.text();
+        let data = null;
+        try { data = text ? JSON.parse(text) : null; } catch { data = null; }
+        return { ok: res.ok, status: res.status, data, text };
+    } finally {
+        clearTimeout(timer);
+    }
+}
+
 /**
- * Lấy link share cho 1 account đã mua: POST /share { provider, account, shareHours }.
- * Hỗ trợ VM/VS (gateway docs: vm|vs|umo|cp). Response upstream
- * `{ provider, service, ...data }`; link có thể nằm ở field tuỳ ý nên dùng findUrl.
- * Trạng thái HTTP upstream luôn được giữ trong `status` để caller (web/bot) báo
- * đúng 400/401/500/502/504.
+ * Lấy link share VM qua vmos-share service (vlolhaha/vmos-share).
+ * POST /share {account:"email|password", hours} -> {ok, shareUrl, shareToken,...}
+ */
+async function shareViaVmosShareService(account, shareHours) {
+    const hours = normalizeShareHours(shareHours);
+    try {
+        const res = await requestVmosShare('/share', { body: { account, hours } });
+        if (!res.ok || (res.data && res.data.ok === false)) {
+            return {
+                ok: false,
+                status: res.status,
+                provider: 'vm',
+                data: res.data || null,
+                message: parseError(res.status, res.data, res.text),
+            };
+        }
+        const data = res.data || {};
+        const link = data.shareUrl || data.share_url || findUrl(data);
+        return {
+            ok: true,
+            status: res.status,
+            provider: 'vm',
+            service: 'VMOS Cloud',
+            shareHours: hours,
+            data,
+            link,
+            shareToken: data.shareToken || null,
+            padCode: data.padCode || null,
+            message: link
+                ? `VMOS Cloud: đã tạo link share ${hours}h - ${link}`
+                : `VMOS Cloud: đã tạo share nhưng response không có link.`,
+            raw: res.text,
+        };
+    } catch (e) {
+        return { ok: false, provider: 'vm', message: `VMOS Share không kết nối được: ${e.message}` };
+    }
+}
+
+/**
+ * Lấy link share cho 1 account đã mua.
+ * - VM: dùng vmos-share service (POST /share) để lấy shareUrl /screen/share/<token>.
+ * - VS: dùng autobuy /share.
  */
 async function share({ provider, account, shareHours = SHARE_HOURS_DEFAULT } = {}) {
     const p = normalizeProvider(provider);
@@ -239,6 +309,9 @@ async function share({ provider, account, shareHours = SHARE_HOURS_DEFAULT } = {
     const acc = String(account || '').trim();
     if (!acc) return { ok: false, status: 400, message: 'Thiếu tài khoản để lấy link share.' };
     const hours = normalizeShareHours(shareHours);
+    if (p === 'vm') {
+        return shareViaVmosShareService(acc, hours);
+    }
     try {
         const res = await request('/share', {
             method: 'POST',

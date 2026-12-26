@@ -58,6 +58,11 @@ const STAR_DAILY_MAX = 3;
 const app = express();
 const PORT = process.env.PORT || 3000;
 
+// Chỉ chạy các tác vụ khởi động (listen, bot, scheduler, gọi mạng) khi file này
+// được chạy trực tiếp (`npm start`). Test `require('./server')` để lấy app/router
+// mà không bật bot, không listen cổng, không dùng DB/mạng thật.
+const RUN_AS_MAIN = require.main === module || process.env.START_AS_MAIN === '1';
+
 // Chỉ tin đúng số hop proxy của hạ tầng (mặc định 1: Railway/Render/Cloudflare).
 // trust proxy=true sẽ tin cả X-Forwarded-For do client tự gửi -> spoof được
 // ADMIN_IP_WHITELIST, rate limit và giới hạn trial. Đổi số hop bằng TRUST_PROXY_HOPS.
@@ -97,8 +102,11 @@ app.use(web.router);
 // Plugin mount động: /plugin/<id>/... (script được load từ Gist)
 app.use('/plugin', pluginEngine.dispatcher);
 
-// Load lại plugin từ Gist lúc khởi động (không cần deploy lại khi đổi script)
-pluginEngine.reloadAll().catch(e => console.error('[plugin] reloadAll lỗi:', e.message));
+// Load lại plugin từ Gist lúc khởi động (không cần deploy lại khi đổi script).
+// Test import server.js thì bỏ qua để không gọi mạng.
+if (RUN_AS_MAIN) {
+    pluginEngine.reloadAll().catch(e => console.error('[plugin] reloadAll lỗi:', e.message));
+}
 
 /** Fire-and-forget hook cho plugin. emit() tự catch lỗi. */
 function hook(event, payload = {}) {
@@ -632,7 +640,7 @@ app.get('/redeem', async (req, res) => {
   });
 
   // ===== Acapcha trên trang redeem: ô nhỏ tự hiện, ấn mở popup, chọn hình 2 lần =====
-  var cap = { token: '', selection: [], proofs: [], busy: false };
+  var cap = { token: '', nonce: '', skew: 0, selection: [], proofs: [], busy: false };
   var capGate = document.getElementById('redeem-cap-gate');
   var capGateText = document.getElementById('redeem-cap-gate-text');
   var capPopup = document.getElementById('redeem-cap-popup');
@@ -641,6 +649,133 @@ app.get('/redeem', async (req, res) => {
   var capGrid = document.getElementById('redeem-cap-grid');
   var capStatus = document.getElementById('redeem-cap-status');
   var capConfirm = document.getElementById('redeem-cap-confirm');
+
+  // ===== Thiết bị + khoá ECDSA: cùng origin với web chính nên dùng chung deviceId
+  // và IndexedDB 'acapcha-device'. Private key không bao giờ rời trình duyệt. =====
+  var DEVICE_ID_KEY = 'asynctas_device_id';
+  var KID_KEY = 'asynctas_acapcha_kid';
+  var IDB_NAME = 'acapcha-device';
+  var IDB_STORE = 'keys';
+  var keyPromise = null;
+  var keyKid = '';
+
+  function capDeviceId() {
+    try {
+      var id = localStorage.getItem(DEVICE_ID_KEY);
+      if (id) return id;
+      id = (window.crypto && crypto.randomUUID) ? crypto.randomUUID() : 'd-' + Date.now() + '-' + Math.random().toString(36).slice(2);
+      localStorage.setItem(DEVICE_ID_KEY, id);
+      return id;
+    } catch (e) {
+      return 'd-' + Date.now() + '-' + Math.random().toString(36).slice(2);
+    }
+  }
+
+  function idbOpen() {
+    return new Promise(function(resolve, reject) {
+      if (!window.indexedDB) return reject(new Error('IndexedDB không khả dụng'));
+      var req = indexedDB.open(IDB_NAME, 1);
+      req.onupgradeneeded = function() {
+        if (!req.result.objectStoreNames.contains(IDB_STORE)) req.result.createObjectStore(IDB_STORE);
+      };
+      req.onsuccess = function() { resolve(req.result); };
+      req.onerror = function() { reject(req.error || new Error('Không mở được IndexedDB')); };
+    });
+  }
+
+  function idbGet(key) {
+    return idbOpen().then(function(db) {
+      return new Promise(function(resolve, reject) {
+        var req = db.transaction(IDB_STORE, 'readonly').objectStore(IDB_STORE).get(key);
+        req.onsuccess = function() { resolve(req.result || null); };
+        req.onerror = function() { reject(req.error); };
+      }).finally(function() { db.close(); });
+    });
+  }
+
+  function idbPut(key, value) {
+    return idbOpen().then(function(db) {
+      return new Promise(function(resolve, reject) {
+        var tx = db.transaction(IDB_STORE, 'readwrite');
+        tx.objectStore(IDB_STORE).put(value, key);
+        tx.oncomplete = function() { resolve(); };
+        tx.onerror = function() { reject(tx.error); };
+      }).finally(function() { db.close(); });
+    });
+  }
+
+  function capDeviceKeys() {
+    if (!keyPromise) {
+      keyPromise = (function() {
+        if (!window.crypto || !crypto.subtle) return Promise.resolve(null);
+        return idbGet('device').then(function(saved) {
+          if (saved && saved.privateKey && saved.publicKey) return saved;
+          return crypto.subtle.generateKey({ name: 'ECDSA', namedCurve: 'P-256' }, false, ['sign', 'verify'])
+            .then(function(pair) { return idbPut('device', pair).then(function() { return pair; }); });
+        });
+      })().catch(function() { return null; });
+    }
+    return keyPromise;
+  }
+
+  function capFingerprint() {
+    try {
+      return {
+        screen: screen.width + 'x' + screen.height + 'x' + (screen.colorDepth || 0),
+        timezone: (Intl.DateTimeFormat().resolvedOptions().timeZone || '') + '|' + new Date().getTimezoneOffset(),
+        language: navigator.language || '',
+        cores: String(navigator.hardwareConcurrency || 0),
+        memory: String(navigator.deviceMemory || 0),
+        platform: navigator.platform || '',
+      };
+    } catch (e) { return {}; }
+  }
+
+  async function capEnsureRegistered() {
+    if (keyKid) return keyKid;
+    try { keyKid = localStorage.getItem(KID_KEY) || ''; } catch (e) { keyKid = ''; }
+    if (keyKid) return keyKid;
+    try {
+      var pair = await capDeviceKeys();
+      if (!pair) return '';
+      var jwk = await crypto.subtle.exportKey('jwk', pair.publicKey);
+      var r = await fetch('/redeem/acapcha/register', {
+        method: 'POST', credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          deviceId: capDeviceId(),
+          publicKey: { kty: jwk.kty, crv: jwk.crv, x: jwk.x, y: jwk.y },
+          fingerprint: capFingerprint(),
+        }),
+      });
+      var d = {}; try { d = await r.json(); } catch (e) {}
+      if (r.ok && d.ok && d.kid) {
+        keyKid = d.kid;
+        try { localStorage.setItem(KID_KEY, keyKid); } catch (e) {}
+      }
+    } catch (e) { /* thiết bị đã có khoá khác / IndexedDB bị chặn: server vẫn quyết định */ }
+    return keyKid;
+  }
+
+  /** Ký chuỗi token.nonce.ts; server bắt buộc chữ ký khi thiết bị đã đăng ký khoá. */
+  async function capSignedFields() {
+    var fields = { fingerprint: capFingerprint() };
+    if (!cap.nonce) return fields;
+    try {
+      var pair = await capDeviceKeys();
+      if (!pair) return fields;
+      var ts = Date.now() + (Number(cap.skew) || 0);
+      var message = cap.token + '.' + cap.nonce + '.' + ts;
+      var sig = await crypto.subtle.sign({ name: 'ECDSA', hash: 'SHA-256' }, pair.privateKey, new TextEncoder().encode(message));
+      var bytes = new Uint8Array(sig);
+      var binary = '';
+      for (var i = 0; i < bytes.length; i++) binary += String.fromCharCode(bytes[i]);
+      fields.ts = ts;
+      fields.signature = btoa(binary);
+    } catch (e) { /* không ký được thì để server từ chối minh bạch */ }
+    return fields;
+  }
+
   function capRandomPos() {
     var vw = window.innerWidth || 360, vh = window.innerHeight || 640;
     var w = capPopup.offsetWidth || 320, h = capPopup.offsetHeight || 400;
@@ -670,13 +805,19 @@ app.get('/redeem', async (req, res) => {
     }
   }
   async function capNewChallenge() {
-    cap.token = ''; cap.selection = []; capConfirm.disabled = true;
+    cap.token = ''; cap.nonce = ''; cap.selection = []; capConfirm.disabled = true;
     capRenderGrid(); capSetStatus('Đang tải…');
     try {
-      var r = await fetch('/redeem/acapcha/challenge', { method:'POST', credentials:'same-origin', headers:{'Content-Type':'application/json'}, body:'{}' });
+      await capEnsureRegistered();
+      var r = await fetch('/redeem/acapcha/challenge', { method:'POST', credentials:'same-origin',
+        headers:{'Content-Type':'application/json'},
+        body: JSON.stringify({ deviceId: capDeviceId() }) });
       var d = await r.json();
       if (!r.ok || !d.ok) throw new Error(d.error || 'Không tạo được Acapcha');
       cap.token = d.token;
+      cap.nonce = d.nonce || '';
+      // Bù lệch đồng hồ client/server để ts không bị từ chối oan.
+      cap.skew = Number.isFinite(Number(d.serverNow)) ? Number(d.serverNow) - Date.now() : 0;
       capImg.src = d.image || '';
       capTitle.textContent = 'Lần ' + (cap.proofs.length + 1) + '/2 — ' + (d.prompt || 'Chọn hình theo yêu cầu');
       capSetStatus(d.prompt || 'Chọn hình theo yêu cầu');
@@ -704,7 +845,18 @@ app.get('/redeem', async (req, res) => {
     if (cap.busy || !cap.token) return;
     cap.busy = true; capConfirm.disabled = true; capSetStatus('Đang kiểm tra…');
     try {
-      var r = await fetch('/redeem/acapcha/verify', { method:'POST', credentials:'same-origin', headers:{'Content-Type':'application/json'}, body: JSON.stringify({ token: cap.token, selection: cap.selection }) });
+      // Ký như web chính: server bắt buộc chữ ký khi thiết bị đã đăng ký khoá.
+      var signed = await capSignedFields();
+      var payload = { token: cap.token, selection: cap.selection, deviceId: capDeviceId() };
+      for (var k in signed) payload[k] = signed[k];
+      // Bước 1: kiểm trước (không tiêu token) để lỗi sai chữ ký/đáp án hiện ngay tại chỗ.
+      var pre = await fetch('/redeem/acapcha/verify', { method:'POST', credentials:'same-origin',
+        headers:{'Content-Type':'application/json'}, body: JSON.stringify({ ...payload, precheck: true }) });
+      var preData = {}; try { preData = await pre.json(); } catch (e) {}
+      if (!pre.ok || !preData.ok) throw new Error(preData.error || 'Chọn sai, thử lại');
+      // Bước 2: tiêu token thật + nhận proof. Server kiểm lại chữ ký, không tin client.
+      var r = await fetch('/redeem/acapcha/verify', { method:'POST', credentials:'same-origin',
+        headers:{'Content-Type':'application/json'}, body: JSON.stringify(payload) });
       var d = await r.json();
       if (!r.ok || !d.ok) throw new Error(d.error || 'Chọn sai, thử lại');
       cap.proofs.push(d.proof);
@@ -753,10 +905,69 @@ app.post('/redeem/verify', express.json(), async (req, res) => {
 });
 
 // Acapcha cho trang /redeem: tạo challenge (mode pick) và xác minh từng lần chọn.
+// Trang /redeem không có session nên thiết bị được nhận diện bằng deviceId do client
+// sinh + lưu localStorage, kèm khoá ECDSA đăng ký 1 lần (cùng cơ chế trang chính).
+const redeemAcapchaBuckets = new Map();
+function redeemAcapchaLimit(key, max, windowMs) {
+    const now = Date.now();
+    const hit = redeemAcapchaBuckets.get(key);
+    if (!hit || now - hit.start > windowMs) {
+        if (redeemAcapchaBuckets.size > 2000) {
+            for (const [k, v] of redeemAcapchaBuckets) if (now - v.start > windowMs) redeemAcapchaBuckets.delete(k);
+        }
+        redeemAcapchaBuckets.set(key, { start: now, count: 1 });
+        return true;
+    }
+    if (hit.count >= max) return false;
+    hit.count += 1;
+    return true;
+}
+
+function redeemDeviceId(req) {
+    const body = req.body && typeof req.body === 'object' ? req.body : {};
+    return String(body.deviceId || req.get('x-device-id') || '').trim().slice(0, 120);
+}
+
+app.post('/redeem/acapcha/register', express.json(), async (req, res) => {
+    try {
+        const ip = req.ip || 'unknown';
+        const deviceId = redeemDeviceId(req);
+        if (!deviceId) return res.status(400).json({ ok: false, error: 'Thiếu mã thiết bị.' });
+        if (!redeemAcapchaLimit(`redeem:reg:${ip}`, 20, 5 * 60 * 1000)) {
+            return res.status(429).json({ ok: false, error: 'Quá nhiều lần đăng ký Acapcha, vui lòng đợi.' });
+        }
+        const body = req.body && typeof req.body === 'object' ? req.body : {};
+        const result = await acapcha.registerDeviceKey({
+            deviceId,
+            publicJwk: body.publicKey || body.publicJwk,
+            fingerprint: body.fingerprint,
+        });
+        if (!result.ok) return res.status(400).json({ ok: false, error: `Acapcha: ${result.reason || 'không hợp lệ'}` });
+        res.json({ ok: true, kid: result.kid });
+    } catch (error) {
+        console.error('[redeem] lỗi đăng ký acapcha:', error);
+        res.status(500).json({ ok: false, error: 'Lỗi Server khi đăng ký Acapcha.' });
+    }
+});
+
 app.post('/redeem/acapcha/challenge', express.json(), async (req, res) => {
     try {
-        const challenge = await acapcha.createChallenge({ purpose: 'redeem', ip: req.ip || 'unknown', deviceId: '', mode: 'pick' });
-        res.json({ ok: true, token: challenge.token, image: challenge.image, prompt: challenge.prompt, width: challenge.width, height: challenge.height });
+        const ip = req.ip || 'unknown';
+        const deviceId = redeemDeviceId(req);
+        if (!redeemAcapchaLimit(`redeem:cap:${ip}`, 40, 5 * 60 * 1000)) {
+            return res.status(429).json({ ok: false, error: 'Quá nhiều lần tạo Acapcha, vui lòng đợi.' });
+        }
+        const challenge = await acapcha.createChallenge({ purpose: 'redeem', ip, deviceId, mode: 'pick' });
+        res.json({
+            ok: true,
+            token: challenge.token,
+            nonce: challenge.nonce,
+            serverNow: challenge.serverNow,
+            image: challenge.image,
+            prompt: challenge.prompt,
+            width: challenge.width,
+            height: challenge.height,
+        });
     } catch (error) {
         console.error('[redeem] lỗi tạo acapcha:', error);
         res.status(500).json({ ok: false, error: 'Lỗi Server khi tạo Acapcha.' });
@@ -766,13 +977,26 @@ app.post('/redeem/acapcha/challenge', express.json(), async (req, res) => {
 app.post('/redeem/acapcha/verify', express.json(), async (req, res) => {
     try {
         const body = req.body && typeof req.body === 'object' ? req.body : {};
-        const result = await acapcha.verifyChallenge({
+        const deviceId = redeemDeviceId(req);
+        const common = {
             token: body.token || '',
             purpose: 'redeem',
             ip: req.ip || 'unknown',
-            deviceId: '',
+            deviceId,
             selection: body.selection,
-        });
+            signature: body.signature || body.captchaSignature || '',
+            ts: body.ts == null ? body.captchaTs : body.ts,
+            fingerprint: body.fingerprint || body.captchaFingerprint,
+        };
+        // precheck = chỉ kiểm, chưa tiêu token (dùng lúc bấm xác nhận).
+        const precheck = body.precheck === true || body.precheck === '1';
+        if (precheck) {
+            const result = await acapcha.verifyChallenge({ ...common, precheck: true });
+            if (!result.ok) return res.status(400).json({ ok: false, error: `Acapcha: ${result.reason || 'không hợp lệ'}` });
+            return res.json({ ok: true, precheck: true });
+        }
+        // Chấp nhận đường 1 bước (tương thích client cũ): kiểm + tiêu + phát proof.
+        const result = await acapcha.verifyChallenge(common);
         if (!result.ok) return res.status(400).json({ ok: false, error: `Acapcha: ${result.reason || 'không hợp lệ'}` });
         res.json({ ok: true, proof: result.proof });
     } catch (error) {
@@ -894,15 +1118,22 @@ app.post('/redeem/claim', express.json(), async (req, res) => {
 });
 
 // Nạp cấu hình kinh tế. Migration x10 KHÔNG chạy ở đây — admin bấm tay trong Admin Hub.
-economy.load().then(() => {
-    console.log('[economy] đã nạp cấu hình kinh tế.');
-}).catch(e => console.error('[economy] load lỗi:', e.message));
+// Test import chỉ cần route, không nạp cấu hình.
+if (RUN_AS_MAIN) {
+    economy.load().then(() => {
+        console.log('[economy] đã nạp cấu hình kinh tế.');
+    }).catch(e => console.error('[economy] load lỗi:', e.message));
+}
 
-const server = app.listen(PORT, () => console.log(`\n✅ Web Server đang chạy: http://localhost:${PORT}`));
-// Chống slowloris / kết nối treo.
-server.requestTimeout = 30 * 1000;
-server.headersTimeout = 20 * 1000;
-server.keepAliveTimeout = 10 * 1000;
+const server = RUN_AS_MAIN
+    ? app.listen(PORT, () => console.log(`\n✅ Web Server đang chạy: http://localhost:${PORT}`))
+    : null;
+if (server) {
+    // Chống slowloris / kết nối treo.
+    server.requestTimeout = 30 * 1000;
+    server.headersTimeout = 20 * 1000;
+    server.keepAliveTimeout = 10 * 1000;
+}
 
 // Trả thưởng bảng xếp hạng vượt link tự động vào Chủ nhật hàng tuần (giờ VN)
 async function runWeeklyPayoutWithHook(source) {
@@ -926,6 +1157,9 @@ async function runWeeklyPayoutWithHook(source) {
         throw e;
     }
 }
+// Lịch trả thưởng + dọn link-history + probe IP chỉ chạy khi khởi động thật.
+// Test import server.js thì bỏ qua để không đụng DB/mạng.
+if (RUN_AS_MAIN) {
 setInterval(() => {
     runWeeklyPayoutWithHook('auto').catch(e => console.error('[weekly] lỗi:', e.message));
 }, WEEKLY_PAYOUT_INTERVAL_MS);
@@ -959,7 +1193,10 @@ setInterval(() => {
         console.log(`[IP] Thử Hanami: HTTP ${r.status} - ${t.trim().startsWith('{') ? 'JSON (không bị chặn)' : 'HTML (bị Cloudflare chặn)'}`);
     } catch (e) { console.log('[IP] Thử Hanami lỗi:', e.message); }
 })();
+} // end RUN_AS_MAIN (weekly payout + link-history + IP probe)
 
+// Chỉ dựng bot/handler/scheduler khi chạy thật; test chỉ require app HTTP ở trên.
+if (RUN_AS_MAIN) {
 // ==========================================
 // PHẦN 2: DISCORD BOT
 // ==========================================
@@ -4175,6 +4412,7 @@ setInterval(() => {
     console.warn(`[BOT] ${reason}`);
     if (supervised) scheduleProcessRestart(reason);
 }, 60 * 1000).unref?.();
+} // end RUN_AS_MAIN (Discord bot)
 
 // bắt unhandledRejection để bot không crash
 process.on('unhandledRejection', (err) => {
@@ -4183,3 +4421,6 @@ process.on('unhandledRejection', (err) => {
 process.on('uncaughtException', (err) => {
     console.error('[BOT] uncaughtException:', err?.message || err);
 });
+
+// Test cần app HTTP và server (null khi chỉ import) mà không bật bot/listen.
+module.exports = { app, server, RUN_AS_MAIN };

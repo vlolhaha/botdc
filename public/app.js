@@ -534,6 +534,20 @@ async function acapchaPayload() {
   };
 }
 
+/** Body để server kiểm chữ ký + đáp án của challenge hiện tại (dùng cho precheck). */
+async function acapchaChallengeBody() {
+  const challenge = acapchaState.challenge;
+  if (!challenge) return null;
+  return {
+    captchaToken: challenge.token,
+    purpose: acapchaState.purpose,
+    deviceId: getDeviceId(),
+    captchaTrace: acapchaState.trace,
+    ...(challenge.mode === 'pick' ? { captchaSelection: acapchaState.selection } : {}),
+    ...(await acapchaSignedFields()),
+  };
+}
+
 /** Di chuyển mảnh kéo bằng bàn phím, ghi trail nội suy như thao tác chuột. */
 function acapchaKeyboardMove(dx, dy) {
   const last = acapchaState.trace[acapchaState.trace.length - 1];
@@ -705,9 +719,29 @@ function bindAcapchaBoard() {
   board.addEventListener('touchmove', e => { if (acapchaState.drawing && e.cancelable) e.preventDefault(); }, { passive: false });
   $('#acapcha-refresh')?.addEventListener('click', () => prepareAcapcha(acapchaState.purpose));
   $('#acapcha-close')?.addEventListener('click', closeAcapchaPopup);
-  $('#acapcha-confirm')?.addEventListener('click', () => {
+  $('#acapcha-confirm')?.addEventListener('click', async () => {
     if (!acapchaComplete()) {
       setAcapchaStatus(t('acapcha.retry'), true);
+      return;
+    }
+    const btn = $('#acapcha-confirm');
+    if (btn) btn.disabled = true;
+    setAcapchaStatus(t('acapcha.checking'));
+    // Xác minh ngay với server (chữ ký thiết bị + đáp án) nhưng KHÔNG tiêu token:
+    // lỗi hiện tại chỗ thay vì chỉ lộ ra lúc submit form.
+    const body = await acapchaChallengeBody();
+    if (!body) {
+      if (btn) btn.disabled = false;
+      setAcapchaStatus(t('acapcha.retry'), true);
+      return;
+    }
+    try {
+      await api('/api/acapcha/precheck', { method: 'POST', body: JSON.stringify(body) });
+    } catch (err) {
+      if (btn) btn.disabled = false;
+      setAcapchaStatus(err.message || t('acapcha.retry'), true);
+      // Sai đáp án / hết hạn / chữ ký hỏng: lấy thử thách mới để làm lại.
+      if (!err.status || err.status >= 400) await prepareAcapcha(acapchaState.purpose);
       return;
     }
     acapchaState.done = true;

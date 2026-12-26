@@ -1487,6 +1487,38 @@ router.post('/api/acapcha/challenge', ah(async (req, res) => {
     res.json({ ok: true, ...challenge, challengeLevel: trustLevel, board: { width: challenge.width, height: challenge.height } });
 }));
 
+/**
+ * Acapcha: kiểm chữ ký thiết bị ngay khi người dùng bấm xác nhận, KHÔNG tiêu token.
+ * Nhờ vậy lỗi "chữ ký không hợp lệ" hiện ra tại chỗ thay vì chỉ lộ lúc submit form.
+ * Token vẫn còn nguyên cho lần submit thật (enforceAcapcha tiêu thụ 1 lần).
+ */
+router.post('/api/acapcha/precheck', ah(async (req, res) => {
+    const ip = req.ip || 'unknown';
+    const body = req.body && typeof req.body === 'object' ? req.body : {};
+    const deviceId = String(body.deviceId || req.get('x-device-id') || '').trim();
+    const bypass = isWhitelistedAdminIp(req);
+    if (!rateLimit(`acapcha:pre:${ip}`, 40, 5 * 60 * 1000, bypass)) {
+        return res.status(429).json({ error: 'Quá nhiều lần kiểm Acapcha, vui lòng đợi.' });
+    }
+    const purpose = String(body.purpose || 'login') === 'register' ? 'register' : 'login';
+    const result = await acapcha.verifyChallenge({
+        token: body.captchaToken || '',
+        purpose,
+        ip,
+        deviceId,
+        trace: body.captchaTrace || [],
+        selection: body.captchaSelection,
+        signature: body.captchaSignature || '',
+        ts: body.captchaTs,
+        fingerprint: body.captchaFingerprint,
+        precheck: true,
+    });
+    if (!result.ok) {
+        return res.status(400).json({ ok: false, error: `Acapcha: ${result.reason || 'không hợp lệ'}`, acapchaRequired: true });
+    }
+    res.json({ ok: true, precheck: true });
+}));
+
 router.get('/api/me', ah(async (req, res) => {
     if (!req.webUser) return res.json({ user: null });
     const user = await userPayload(req.webUser);

@@ -157,15 +157,6 @@
           <button class="nav-subitem" type="button" data-view="transfer" data-i18n="nav.transfer">Chuyển tiền</button>
         </div>
       </div>
-      <div id="nav-group-advertisers" class="nav-group">
-        <button id="nav-advertisers-toggle" class="nav-item nav-group-toggle" type="button" data-nav-group="advertisers" aria-expanded="false" aria-controls="nav-sub-advertisers">
-          <span class="ico" data-icon="users"></span><span data-i18n="nav.advertisersGroup">Quảng cáo</span><span class="nav-caret" aria-hidden="true"></span>
-        </button>
-        <div id="nav-sub-advertisers" class="nav-sub hidden">
-          <button class="nav-subitem" type="button" data-view="publisher" data-i18n="nav.publisher">Publisher</button>
-          <button class="nav-subitem" type="button" data-view="advertisers" data-i18n="nav.advertisers">Advertisers</button>
-        </div>
-      </div>
       <div id="nav-group-leaderboard" class="nav-group">
         <button id="nav-leaderboard-toggle" class="nav-item nav-group-toggle" type="button" data-nav-group="leaderboard" aria-expanded="false" aria-controls="nav-sub-leaderboard">
           <span class="ico" data-icon="leaderboard"></span><span data-i18n="nav.leaderboard">Xếp hạng</span><span class="nav-caret" aria-hidden="true"></span>
@@ -1328,6 +1319,10 @@
         <div class="section-head">
           <div><h3 data-i18n="publisher.title">Publisher</h3><p class="muted" data-i18n="publisher.desc">Tạo link nhiệm vụ publisher và kiểm tra link đã hoàn thành hay chưa.</p></div>
         </div>
+        <div class="card">
+          <div class="card-head"><h3><span class="ico" data-icon="chart"></span><span data-i18n="publisher.dashboardTitle">Dashboard Publisher</span></h3></div>
+          <div id="publisher-task-summary" class="admin-items"></div>
+        </div>
         <div class="grid two-col">
           <div class="card">
             <div class="card-head"><h3><span class="ico" data-icon="search"></span><span data-i18n="publisher.checkTitle">Kiểm tra link</span></h3><span id="publisher-status-pill" class="pill">—</span></div>
@@ -1343,10 +1338,6 @@
           </div>
         </div>
         <div class="card">
-          <div class="card-head"><h3><span class="ico" data-icon="orders"></span><span data-i18n="advertisers.summaryTitle">Tổng nhiệm vụ</span></h3></div>
-          <div id="advertiser-task-summary" class="admin-items"></div>
-        </div>
-        <div class="card">
           <div class="card-head"><h3><span class="ico" data-icon="orders"></span><span data-i18n="publisher.linksTitle">Link publisher của bạn</span></h3><button id="publisher-refresh" class="btn btn-ghost btn-sm" type="button"><span class="ico" data-icon="refresh"></span><span data-i18n="admin.refresh">Làm mới</span></button></div>
           <div id="publisher-links" class="mini-list"></div>
         </div>
@@ -1356,6 +1347,10 @@
       <section id="view-advertisers" class="view">
         <div class="section-head">
           <div><h3 data-i18n="advertisers.title">Advertisers</h3><p class="muted" data-i18n="advertisers.desc">Thuê traffic: trả 1000 Vcoin cho mỗi user hoàn thành, dữ liệu lưu tạm 1–15 ngày.</p></div>
+        </div>
+        <div class="card">
+          <div class="card-head"><h3><span class="ico" data-icon="chart"></span><span data-i18n="advertisers.dashboardTitle">Dashboard Advertisers</span></h3><button id="advertisers-create-focus" class="btn btn-primary btn-sm" type="button"><span class="ico" data-icon="bolt"></span><span data-i18n="advertisers.getCode">Lấy mã</span></button></div>
+          <div id="advertisers-task-summary" class="admin-items"></div>
         </div>
         <div class="grid two-col">
           <div class="card">
@@ -1382,10 +1377,6 @@
               <li><span data-i18n="advertisers.guide4">Hết nhiệm vụ, user sẽ thấy thông báo "hiện tại ko có nhiệm vụ vào".</span></li>
             </ul>
           </div>
-        </div>
-        <div class="card">
-          <div class="card-head"><h3><span class="ico" data-icon="orders"></span><span data-i18n="advertisers.summaryTitle">Tổng nhiệm vụ</span></h3></div>
-          <div id="advertiser-task-summary" class="admin-items"></div>
         </div>
         <div class="card">
           <div class="card-head"><h3><span class="ico" data-icon="orders"></span><span data-i18n="advertisers.listTitle">Quảng cáo của tôi</span></h3><button id="advertisers-refresh" class="btn btn-ghost btn-sm" type="button"><span class="ico" data-icon="refresh"></span><span data-i18n="admin.refresh">Làm mới</span></button></div>

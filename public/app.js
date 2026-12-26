@@ -4310,7 +4310,7 @@ async function loadPublisher() {
   try {
     const [tasks, history, dash] = await Promise.all([api('/api/tasks'), api('/api/tasks/link-history'), api('/api/advertisers/dash').catch(() => null)]);
     const providers = (tasks && tasks.providers) || [];
-    renderAdvertiserTaskSummary(dash);
+    renderAdvertiserTaskSummary(dash, '#publisher-task-summary');
     provider = providers.find(p => p.id === 'publisher') || provider;
     const rows = ((history && history.history) || []).filter(r => (r.provider || '').toLowerCase() === 'publisher');
     const done = rows.filter(r => r.status === 'claimed').length;
@@ -4401,9 +4401,9 @@ function renderAdvertisersList(tasks) {
   }));
 }
 
-/** Tóm tắt task advertiser: tổng / đang chạy / đã hết hạn (dùng cho card "Tổng nhiệm vụ"). */
-function renderAdvertiserTaskSummary(data) {
-  const box = $('#advertiser-task-summary');
+/** Tóm tắt task advertiser: tổng / đang chạy / đã hết hạn. */
+function renderAdvertiserTaskSummary(data, boxId = '#advertisers-task-summary') {
+  const box = $(boxId);
   if (!box) return;
   if (!data || !Array.isArray(data.tasks)) {
     box.innerHTML = `<div class="empty">${esc(t('common.loading'))}</div>`;
@@ -4422,7 +4422,7 @@ async function loadAdvertisers() {
   if (box) box.innerHTML = `<div class="empty">${esc(t('common.loading'))}</div>`;
   try {
     const data = await api('/api/advertisers/dash');
-    renderAdvertiserTaskSummary(data);
+    renderAdvertiserTaskSummary(data, '#advertisers-task-summary');
     renderAdvertisersList(data.tasks || []);
   } catch (err) {
     if (box) box.innerHTML = `<div class="empty">${esc(err.message)}</div>`;
@@ -4437,6 +4437,7 @@ $('#advertisers-ttl')?.addEventListener('input', () => {
   if (el.value !== '' && Number(el.value) !== v) el.value = v;
 });
 $('#advertisers-refresh')?.addEventListener('click', () => loadAdvertisers());
+$('#advertisers-create-focus')?.addEventListener('click', () => { $('#advertisers-target')?.focus(); document.getElementById('advertisers-create-btn')?.scrollIntoView({behavior:'smooth', block:'center'}); });
 $('#advertisers-create-btn')?.addEventListener('click', async () => {
   const box = $('#advertisers-result');
   const imageUrl = ($('#advertisers-image')?.value || '').trim();

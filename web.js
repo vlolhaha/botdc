@@ -3378,6 +3378,23 @@ router.get('/api/tasks', requireAuth, ah(async (req, res) => {
     });
 }));
 
+// Kiểm tra "còn nhiệm vụ" cho từng provider: số lần đã dùng hôm nay + còn bao nhiêu lần.
+router.get('/api/tasks/check', requireAuth, ah(async (req, res) => {
+    const providerId = String(req.query.provider || '').trim();
+    const provider = linkProviders.get(providerId);
+    if (!provider) return res.status(400).json({ error: 'Dịch vụ không hợp lệ.' });
+    const key = balanceKey(req.webUser);
+    const today = getTodayString();
+    const used = await db.checkDailyLimit(key, provider.id, today);
+    res.json({
+        ok: true,
+        provider: provider.id,
+        used,
+        remaining: Math.max(0, provider.dailyMax - used),
+        dailyMax: provider.dailyMax,
+    });
+}));
+
 router.post('/api/tasks/link', requireAuth, ah(async (req, res) => {
     const provider = linkProviders.get(req.body.provider || 'link4m');
     if (!provider) return res.status(400).json({ error: 'Dịch vụ không hợp lệ.' });

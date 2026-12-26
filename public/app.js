@@ -1147,7 +1147,7 @@ function maybeShowWelcomePopup(user) {
     localStorage.setItem(key, '1');
   } catch (e) { /* chế độ riêng tư: vẫn hiện 1 lần trong phiên */ }
   const body = document.createElement('div');
-  body.innerHTML = `<p class="muted">${esc(t('auth.welcomeAdvice'))}</p>`;
+  body.innerHTML = `<p class="muted">${esc(t('auth.welcomeAdvice'))}</p><p class="muted">${t('auth.welcomeWebNote')}</p>`;
   openModal({
     title: t('auth.welcomeTitle'),
     body,

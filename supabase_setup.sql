@@ -17,6 +17,20 @@ create table if not exists user_coins (
   balance bigint not null default 0
 );
 
+-- Cộng/trừ số dư nguyên tử để các instance đồng thời không ghi đè mất coin.
+create or replace function public.increment_user_coins(p_user_id text, p_delta bigint)
+returns bigint
+language sql
+as $$
+  insert into public.user_coins as current_row (user_id, balance)
+  values (p_user_id, greatest(0, coalesce(p_delta, 0)))
+  on conflict (user_id) do update
+    set balance = greatest(0, current_row.balance + coalesce(p_delta, 0))
+  returning balance;
+$$;
+revoke all on function public.increment_user_coins(text, bigint) from public;
+grant execute on function public.increment_user_coins(text, bigint) to service_role;
+
 create table if not exists sessions (
   id text primary key,
   user_id text not null,

@@ -233,6 +233,7 @@ function mapChatMessage(row) {
  * nguyên tử ở DB để tránh mất delta.
  */
 const balanceLocks = new Map();
+let coinRpcUnavailable = false;
 function withBalanceLock(key, fn) {
     const name = String(key);
     const previous = balanceLocks.get(name) || Promise.resolve();
@@ -272,15 +273,37 @@ module.exports = {
             await module.exports.bumpCoinVersion(userId);
             return row.balance;
         }
-        // Serialize theo user để 2 request đồng thời không ghi đè mất delta.
+        // RPC ở DB serialize được giữa nhiều process/instance; lock local giữ tương thích
+        // cho các request trong process và cho deployment chưa chạy schema mới.
         return await withBalanceLock(`coin:${userId}`, async () => {
-            const rows = await supabaseFetch(`user_coins?user_id=eq.${enc(userId)}`);
-            const current = rows.length > 0 ? Number(rows[0].balance) || 0 : 0;
-            const newBalance = Math.max(0, current + delta);
-            if (rows.length === 0) {
-                await supabaseFetch('user_coins', 'POST', { user_id: String(userId), balance: newBalance });
-            } else {
-                await supabaseFetch(`user_coins?user_id=eq.${enc(userId)}`, 'PATCH', { balance: newBalance });
+            let newBalance;
+            if (!coinRpcUnavailable) {
+                try {
+                    const result = await supabaseFetch('rpc/increment_user_coins', 'POST', {
+                        p_user_id: String(userId), p_delta: delta,
+                    });
+                    if (result === null || result === undefined || result === '') {
+                        throw new Error('RPC increment_user_coins không trả số dư.');
+                    }
+                    newBalance = Number(result);
+                    if (!Number.isFinite(newBalance)) throw new Error('RPC increment_user_coins trả số dư không hợp lệ.');
+                } catch (error) {
+                    const message = String(error && error.message || error);
+                    const missingRpc = /PGRST202|Could not find the function.*increment_user_coins|function .*increment_user_coins.*(not exist|not found|schema cache)/i.test(message);
+                    if (!missingRpc) throw error;
+                    coinRpcUnavailable = true;
+                    console.warn('[coins] RPC increment_user_coins chưa có; tạm dùng fallback read/modify/write. Chạy supabase_setup.sql để bật cộng xu atomic.');
+                }
+            }
+            if (newBalance === undefined) {
+                const rows = await supabaseFetch(`user_coins?user_id=eq.${enc(userId)}`);
+                const current = rows.length > 0 ? Number(rows[0].balance) || 0 : 0;
+                newBalance = Math.max(0, current + delta);
+                if (rows.length === 0) {
+                    await supabaseFetch('user_coins', 'POST', { user_id: String(userId), balance: newBalance });
+                } else {
+                    await supabaseFetch(`user_coins?user_id=eq.${enc(userId)}`, 'PATCH', { balance: newBalance });
+                }
             }
             await module.exports.bumpCoinVersion(userId);
             return newBalance;

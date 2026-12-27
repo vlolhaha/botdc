@@ -17,6 +17,7 @@ process.env.DISABLE_CLOUD_STATUS_PROBE = '1';
 const express = require('express');
 const acapcha = require('../acapcha');
 const db = require('../database');
+const invites = require('../invites');
 const { app: serverApp } = require('../server');
 
 let server = null;
@@ -373,6 +374,85 @@ test('chưa xác minh trình duyệt thì không claim; sau /redeem/verify thì 
     assert.equal(verify.status, 200);
     const claim = await post('/redeem/claim', { sid, captchaProofs: proofs }, cookie);
     assert.equal(claim.status, 200, JSON.stringify(claim.data));
+});
+
+test('publisher redeem page renders its task without throwing on an undefined browser id', async () => {
+    await startServer();
+    const { sid } = await createRedeemSession('publisher');
+    const original = db.listAdvertisersTasks;
+    db.listAdvertisersTasks = async () => [{
+        id: 'task-redeem-test', target_url: 'https://example.com', image_url: '',
+        user_limit: 0, completed: 0, created_at: new Date().toISOString(),
+    }];
+    try {
+        const page = await fetch(`${baseUrl}/redeem?sid=${sid}`);
+        assert.equal(page.status, 200);
+        assert.match(await page.text(), /Mở nhiệm vụ quảng cáo/);
+    } finally { db.listAdvertisersTasks = original; }
+});
+
+test('xác minh trình duyệt báo lưu thất bại thay vì thành công giả', async () => {
+    await startServer();
+    const { sid } = await createRedeemSession();
+    const page = await fetch(`${baseUrl}/redeem?sid=${sid}`);
+    const cookie = browserCookieFrom(page);
+    const originalSetKv = db.setKv;
+    db.setKv = async (key, value) => {
+        if (key === `redeem_meta:${sid}`) throw new Error('test KV failure');
+        return originalSetKv(key, value);
+    };
+    try {
+        const verify = await post('/redeem/verify', { sid }, cookie);
+        assert.equal(verify.status, 503);
+        assert.match(verify.data.error, /Không lưu được xác minh trình duyệt/);
+    } finally { db.setKv = originalSetKv; }
+});
+
+test('hai claim đồng thời cùng link chỉ cộng xu một lần', async () => {
+    await startServer();
+    const { sid, userId } = await createRedeemSession();
+    const page = await fetch(`${baseUrl}/redeem?sid=${sid}`);
+    const cookie = browserCookieFrom(page);
+    const verify = await post('/redeem/verify', { sid }, cookie);
+    assert.equal(verify.status, 200);
+    const before = await db.getCoins(userId);
+    const [proofsA, proofsB] = await Promise.all([
+        twoProofs(`browser-race-a-${Date.now()}`),
+        twoProofs(`browser-race-b-${Date.now()}`),
+    ]);
+    const results = await Promise.all([
+        post('/redeem/claim', { sid, captchaProofs: proofsA }, cookie),
+        post('/redeem/claim', { sid, captchaProofs: proofsB }, cookie),
+    ]);
+    assert.equal(results.filter(result => result.status === 200).length, 1, JSON.stringify(results.map(r => r.data)));
+    assert.equal(await db.getCoins(userId), before + 409);
+});
+
+test('reward lookup lỗi tạm thời không tiêu proof hoặc link session', async () => {
+    await startServer();
+    const { sid, userId } = await createRedeemSession();
+    const page = await fetch(`${baseUrl}/redeem?sid=${sid}`);
+    const cookie = browserCookieFrom(page);
+    const verify = await post('/redeem/verify', { sid }, cookie);
+    assert.equal(verify.status, 200);
+    const proofs = await twoProofs(`browser-retry-${Date.now()}`);
+    const before = await db.getCoins(userId);
+
+    const original = invites.linkRewardFor;
+    invites.linkRewardFor = async () => { throw new Error('temporary reward lookup failure'); };
+    try {
+        const failed = await post('/redeem/claim', { sid, captchaProofs: proofs }, cookie);
+        assert.equal(failed.status, 500);
+    } finally { invites.linkRewardFor = original; }
+
+    const payload = await acapcha.verifyToken(proofs[0]);
+    assert.ok(payload);
+    assert.equal(await db.getKv('acapcha:proof:jti:' + sha256Hex(payload.jti)), null, 'lookup failure must happen before proof consumption');
+    assert.ok(await db.getSession(sid), 'failed lookup must leave the redeem session available');
+
+    const retry = await post('/redeem/claim', { sid, captchaProofs: proofs }, cookie);
+    assert.equal(retry.status, 200, JSON.stringify(retry.data));
+    assert.equal(retry.data.newBalance, before + 409);
 });
 
 test('cookie trình duyệt bị encode sai không làm lỗi 500', async () => {

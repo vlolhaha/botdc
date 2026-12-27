@@ -434,14 +434,20 @@ function redeemWebBase(req) {
 }
 
 async function getRedeemMeta(sid) {
-    try { return JSON.parse((await db.getKv(`redeem_meta:${sid}`)) || '{}') || {}; }
-    catch (e) { return {}; }
+    const raw = await db.getKv(`redeem_meta:${sid}`);
+    if (!raw) return {};
+    try { return JSON.parse(raw) || {}; } catch (e) { return {}; }
 }
 
 async function setRedeemMeta(sid, meta) {
     // Có `at` để job dọn KV hết hạn biết entry cũ.
-    try { await db.setKv(`redeem_meta:${sid}`, JSON.stringify({ ...(meta || {}), at: Date.now() })); }
-    catch (e) { console.error('[redeem] không lưu được meta:', e.message); }
+    try {
+        await db.setKv(`redeem_meta:${sid}`, JSON.stringify({ ...(meta || {}), at: Date.now() }));
+        return true;
+    } catch (e) {
+        console.error('[redeem] không lưu được meta:', e.message);
+        return false;
+    }
 }
 
 /** JSON an toàn để nhúng vào <script> inline: escape <, >, U+2028/2029. */
@@ -627,7 +633,7 @@ app.get('/redeem', async (req, res) => {
         if (isPublisher) {
             advertiserTask = await pickActiveAdvertiserTask();
             if (!advertiserTask) return renderRedeemError(res, 'hiện tại ko có nhiệm vụ vào', { webUrl: fallbackWeb });
-            await setRedeemMeta(sid, { ...meta, browserId: meta.browserId || browserId, advertiserTaskId: advertiserTask.id });
+            await setRedeemMeta(sid, { ...meta, advertiserTaskId: advertiserTask.id });
         }
         const advertiserHtml = isPublisher && advertiserTask
             ? `<a href="${escapeHtml(advertiserTask.target_url || '#')}" target="_blank" rel="noopener" style="display:block;margin:12px 0;text-align:center;color:var(--accent);font-weight:700">${advertiserTask.image_url && /^https?:\/\//i.test(String(advertiserTask.image_url)) ? `<img src="${escapeHtml(advertiserTask.image_url)}" alt="Nhiệm vụ quảng cáo" style="max-width:100%;border-radius:12px;display:block;margin:0 auto 8px" />` : ''}<span>Mở nhiệm vụ quảng cáo</span></a>`
@@ -700,7 +706,11 @@ app.get('/redeem', async (req, res) => {
     var r = await fetch(path, { method:'POST', credentials:'same-origin',
       headers:{'Content-Type':'application/json'}, body: JSON.stringify(payload) });
     var d = {}; try { d = await r.json(); } catch (e) {}
-    if (!r.ok || !d.ok) throw new Error(d.error || ('Lỗi ' + r.status));
+    if (!r.ok || !d.ok) {
+      var err = new Error(d.error || ('Lỗi ' + r.status));
+      err.data = d; err.status = r.status;
+      throw err;
+    }
     return d;
   }
   verifyBtn.addEventListener('click', async function(){
@@ -723,7 +733,33 @@ app.get('/redeem', async (req, res) => {
       document.getElementById('redeem-reward').textContent = '+' + d.reward + ' xu';
       setStatus('Nhận thành công! Số dư: ' + d.newBalance + ' xu · Tuần này: ' + d.weeklyCount + '.', 'ok');
       claimBtn.classList.add('hidden');
-    } catch (e) { setStatus(e.message, 'error'); }
+    } catch (e) {
+      setStatus(e.message, 'error');
+      if (e.data && e.data.acapchaRequired) {
+        // Proofs chỉ sống ngắn; nếu hết hạn thì mở lại luồng captcha ngay,
+        // không để nút nhận xu mắc kẹt với proof cũ đến khi user reload trang.
+        cap.proofs = []; cap.token = ''; cap.selection = [];
+        capGate.classList.remove('verified');
+        capGateText.textContent = 'Ấn để xác minh không phải robot';
+        claimBtn.classList.add('hidden');
+        capPopup.classList.add('hidden');
+        setStatus(e.message + ' Hãy xác minh Acapcha lại rồi nhận xu.', 'error');
+      } else if (e.status === 403 && /Xác minh trình duyệt thất bại/i.test(e.message)) {
+        // Cho phép verify lại nếu cookie/meta browser binding bị mất sau khi
+        // người dùng đã bấm verify lần đầu.
+        verifyBtn.classList.remove('hidden');
+        claimBtn.classList.add('hidden');
+      } else if (e.status >= 500 || !e.status) {
+        // Server/mạng có thể lỗi sau khi đã tiêu proof. Bỏ proof cũ để người
+        // dùng có thể thử lại; server vẫn bảo đảm session chỉ cộng xu một lần.
+        cap.proofs = []; cap.token = ''; cap.selection = [];
+        capGate.classList.remove('verified');
+        capGateText.textContent = 'Ấn để xác minh không phải robot';
+        claimBtn.classList.add('hidden');
+        capPopup.classList.add('hidden');
+        setStatus('Lỗi tạm thời khi nhận xu. Hãy xác minh Acapcha lại rồi thử nhận lại.', 'error');
+      }
+    }
     finally { claimBtn.disabled = false; }
   });
 
@@ -746,16 +782,24 @@ app.get('/redeem', async (req, res) => {
   var IDB_STORE = 'keys';
   var keyPromise = null;
   var keyKid = '';
+  var volatileDeviceId = '';
 
+  function newCapDeviceId() {
+    return (window.crypto && crypto.randomUUID) ? crypto.randomUUID() : 'd-' + Date.now() + '-' + Math.random().toString(36).slice(2);
+  }
   function capDeviceId() {
+    if (volatileDeviceId) return volatileDeviceId;
     try {
       var id = localStorage.getItem(DEVICE_ID_KEY);
       if (id) return id;
-      id = (window.crypto && crypto.randomUUID) ? crypto.randomUUID() : 'd-' + Date.now() + '-' + Math.random().toString(36).slice(2);
+      id = newCapDeviceId();
       localStorage.setItem(DEVICE_ID_KEY, id);
       return id;
     } catch (e) {
-      return 'd-' + Date.now() + '-' + Math.random().toString(36).slice(2);
+      // Private/in-app browsers can deny localStorage. Keep one stable id in
+      // memory for this page; a new id per request makes every challenge fail binding.
+      if (!volatileDeviceId) volatileDeviceId = newCapDeviceId();
+      return volatileDeviceId;
     }
   }
 
@@ -867,7 +911,15 @@ app.get('/redeem', async (req, res) => {
     try { keyKid = localStorage.getItem(KID_KEY) || ''; } catch (e) { keyKid = ''; }
     try {
       var pair = await capDeviceKeys();
-      if (!pair) return keyKid;
+      if (!pair) {
+        // If this browser blocks IndexedDB/WebCrypto but localStorage survived,
+        // the saved deviceId may already have a server key we cannot sign with.
+        // Use a page-local id without registering a key; verifyChallenge supports
+        // that legacy/limited-browser path and still validates the image selection.
+        volatileDeviceId = newCapDeviceId();
+        keyKid = '';
+        return '';
+      }
       var localKid = await capLocalKid(pair);
       // kid đã lưu khác kid của khoá đang có => IndexedDB đã bị xoá, phải thay khoá.
       if (localKid && keyKid === localKid) return keyKid;
@@ -963,7 +1015,8 @@ app.get('/redeem', async (req, res) => {
       capTitle.textContent = 'Lần ' + (cap.proofs.length + 1) + '/2 — ' + (d.prompt || 'Chọn hình theo yêu cầu');
       capSetStatus(d.prompt || 'Chọn hình theo yêu cầu');
       capRenderGrid();
-    } catch (e) { capSetStatus(e.message, true); }
+      return true;
+    } catch (e) { capSetStatus(e.message, true); return false; }
   }
   function capOpen() {
     if (cap.proofs.length >= 2) return;
@@ -1001,8 +1054,8 @@ app.get('/redeem', async (req, res) => {
       cap.proofs.push(d.proof);
       if (cap.proofs.length < 2) {
         cap.busy = false;
-        await capNewChallenge();
-        capSetStatus('Đúng! Chọn tiếp lần 2.');
+        var nextLoaded = await capNewChallenge();
+        if (nextLoaded) capSetStatus('Đúng! Chọn tiếp lần 2.');
       } else {
         capClose(); capVerifiedUi();
         setStatus('Acapcha xong. ' + (claimBtn.classList.contains('hidden') ? 'Bấm xác minh trình duyệt để nhận xu.' : 'Bấm nhận xu.'), 'ok');
@@ -1030,7 +1083,7 @@ app.get('/redeem', async (req, res) => {
 app.post('/redeem/verify', express.json(), async (req, res) => {
     try {
         const sid = String((req.body && req.body.sid) || '').trim();
-        const sessionData = await db.getSession(sid).catch(() => null);
+        const sessionData = await db.getSession(sid);
         if (!sessionData) return res.status(403).json({ ok: false, error: 'Link này đã được sử dụng hoặc đã hết hạn.' });
         const meta = await getRedeemMeta(sid);
         const browserId = ensureBrowserCookie(req, res);
@@ -1040,9 +1093,12 @@ app.post('/redeem/verify', express.json(), async (req, res) => {
         const allowed = allowedBrowserIds(meta);
         const nextAllowed = allowed.includes(browserId) ? allowed : [...allowed, browserId].slice(-8);
         if (nextAllowed.length !== allowed.length || meta.verifiedBrowserId !== browserId) {
-            await setRedeemMeta(sid, {
+            const saved = await setRedeemMeta(sid, {
                 ...meta, browserId, allowedBrowsers: nextAllowed, verifiedBrowserId: browserId,
             });
+            if (!saved) {
+                return res.status(503).json({ ok: false, error: 'Không lưu được xác minh trình duyệt. Mạng đang chập chờn, hãy bấm thử lại.' });
+            }
         }
         const { reward, providerName, bonus } = await redeemProviderInfo(sessionData);
         return res.json({ ok: true, reward, bonus, providerName });
@@ -1190,19 +1246,19 @@ app.post('/redeem/claim', express.json(), async (req, res) => {
         }
         // Kiểm tra session còn hợp lệ/đúng hạn TRƯỚC khi tiêu (db.getSession đã
         // tự từ chối + xoá session hết hạn).
-        const preSession = await db.getSession(sid).catch(() => null);
+        const preSession = await db.getSession(sid);
         if (!preSession) {
             return res.status(403).json({ ok: false, error: 'Link này đã được sử dụng hoặc đã hết hạn.' });
         }
+        // Tính thưởng/đọc các dữ liệu liên quan trước khi tiêu proof captcha.
+        // Nếu kho hoặc invite lookup lỗi tạm thời thì user không phải giải lại Acapcha.
+        const { reward, providerName, bonus } = await redeemProviderInfo(preSession);
         for (const proof of proofs) {
             const consumed = await acapcha.consumeToken(proof);
             if (!consumed) {
                 return res.status(403).json({ ok: false, error: 'Acapcha đã được dùng. Hãy làm lại.', acapchaRequired: true });
             }
         }
-
-        // Tính thưởng TRƯỚC khi tiêu session: lỗi ở invites không làm mất link.
-        const { reward, providerName, bonus } = await redeemProviderInfo(preSession);
 
         const sessionData = await db.getAndDeleteSession(sid);
         if (!sessionData) return res.status(403).json({ ok: false, error: 'Link này đã được sử dụng hoặc đã hết hạn.' });

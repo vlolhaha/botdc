@@ -473,7 +473,24 @@ async function pruneOld(namespace, dateField = 'createdAt', days = 7) {
  * không lọc thêm theo ngày ở đây để giữ được "tin mới nhất" neo hội thoại.
  * Tin cũ hơn được lưu phía client (localStorage).
  */
+/**
+ * Khi chưa có DATABASE_URL nhưng Supabase REST đã bật, chat lưu vào bảng
+ * chat_messages để không mất khi redeploy (đĩa Render tạm).
+ */
+function chatUsesDb() {
+    return !useSql() && typeof db.isRemote === 'function' && db.isRemote()
+        && typeof db.listChatMessages === 'function';
+}
+
 async function listMessages() {
+    if (chatUsesDb()) {
+        try {
+            const rows = await db.listChatMessages();
+            return (rows || []).filter(Boolean).sort((a, b) => timestamp(a) - timestamp(b));
+        } catch (e) {
+            console.error('[chat] đọc Supabase lỗi, fallback local:', e.message);
+        }
+    }
     const data = await read('chat');
     const rows = (data.messages || []).filter(Boolean);
     return rows.slice().sort((a, b) => timestamp(a) - timestamp(b));
@@ -515,6 +532,15 @@ async function addMessage(message) {
     };
     const att = sanitizeAttachment(message.attachment);
     if (att) row.attachment = att;
+    if (chatUsesDb()) {
+        try {
+            await db.addChatMessage(row);
+            await pruneChat(config('chat').days);
+            return row;
+        } catch (e) {
+            console.error('[chat] ghi Supabase lỗi, fallback local:', e.message);
+        }
+    }
     await appendJson('chat', row, 0);
     await pruneChat(config('chat').days);
     return row;
@@ -526,6 +552,30 @@ async function addMessage(message) {
  */
 async function pruneChat(days = 7) {
     const cutoffMs = Date.now() - (Number(days) || 7) * 86400000;
+    if (chatUsesDb()) {
+        try {
+            const rows = await db.listChatMessages(5000);
+            const latestByPair = new Map();
+            for (const m of rows) {
+                const a = String(m.from || '');
+                const b = String(m.to || '');
+                const pair = a < b ? `${a}\t${b}` : `${b}\t${a}`;
+                const t = Date.parse(m.createdAt) || 0;
+                const prev = latestByPair.get(pair);
+                if (!prev || t >= prev.t) latestByPair.set(pair, { id: m.id, t });
+            }
+            const keepIds = new Set([...latestByPair.values()].map(v => v.id));
+            const ids = rows.filter(m => {
+                if (keepIds.has(m.id)) return false;
+                const t = Date.parse(m.createdAt) || 0;
+                return t > 0 && t < cutoffMs;
+            }).map(m => m.id);
+            if (ids.length) await db.deleteChatMessages(ids);
+        } catch (e) {
+            console.error('[chat] prune Supabase lỗi:', e.message);
+        }
+        return;
+    }
     if (useSql()) {
         await withTransaction(async client => {
             await lockNamespace(client, 'chat');

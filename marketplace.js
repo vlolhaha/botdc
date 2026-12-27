@@ -388,8 +388,13 @@ function publicOrder(order, forBuyer = false) {
 
 /** Tồn thực tế: ưu tiên số nhỏ hơn giữa stock và line_count để sửa dữ liệu cũ bị lệch. */
 function effectiveStock(item) {
-    const values = [Number(item && item.stock), Number(item && item.line_count)]
-        .filter(Number.isFinite).map(v => Math.max(0, v));
+    // Bỏ qua null/undefined/rỗng: Number(null) = 0 sẽ làm hàng còn tồn bị báo "còn 0".
+    const toCount = value => {
+        if (value === null || value === undefined || value === '') return null;
+        const n = Number(value);
+        return Number.isFinite(n) ? Math.max(0, Math.floor(n)) : null;
+    };
+    const values = [toCount(item && item.stock), toCount(item && item.line_count)].filter(v => v !== null);
     return values.length ? Math.min(...values) : 0;
 }
 

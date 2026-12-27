@@ -49,6 +49,7 @@ const EMPTY_DB = {
     card2k_deposits: [],
     link_history: [],
     publisher_links: [],
+    chat_messages: [],
 };
 
 let local = null;
@@ -212,6 +213,19 @@ async function supabaseFetch(endpoint, method = 'GET', body = null, extraHeaders
 }
 
 const enc = encodeURIComponent;
+
+/** Row bảng chat_messages → shape chuẩn mà giao diện chat đang dùng. */
+function mapChatMessage(row) {
+    if (!row) return null;
+    return {
+        id: String(row.id),
+        from: String(row.from_id),
+        to: String(row.to_id),
+        content: String(row.content || ''),
+        attachment: row.attachment || null,
+        createdAt: row.created_at || row.createdAt || null,
+    };
+}
 
 /**
  * Hàng đợi theo key cho read-modify-write số dư.
@@ -1641,5 +1655,52 @@ module.exports = {
         await del('shop_items', `created_by=eq.${enc(id)}`);
         for (const key of keys) await del('kv', `key=eq.${enc(key)}`);
         await del('web_users', `id=eq.${enc(id)}`);
+    },
+
+    /** true khi đang dùng Supabase REST (không phải file JSON cục bộ). */
+    isRemote() {
+        return !USE_LOCAL;
+    },
+
+    // ==================== CHAT MESSAGES (Supabase fallback khi chưa có DATABASE_URL) ====================
+    async addChatMessage(row) {
+        const record = {
+            id: String(row.id),
+            from_id: String(row.from),
+            to_id: String(row.to),
+            content: String(row.content || ''),
+            attachment: row.attachment || null,
+            created_at: row.createdAt || new Date().toISOString(),
+        };
+        if (USE_LOCAL) return insert('chat_messages', record);
+        const res = await supabaseFetch('chat_messages', 'POST', record);
+        return res && res[0];
+    },
+
+    async listChatMessages(limit = 5000) {
+        const max = Math.min(5000, Math.max(1, parseInt(limit, 10) || 5000));
+        if (USE_LOCAL) {
+            return [...table('chat_messages')]
+                .sort((a, b) => String(a.created_at).localeCompare(String(b.created_at)))
+                .slice(-max)
+                .map(mapChatMessage);
+        }
+        const rows = await supabaseFetch(`chat_messages?select=*&order=created_at.asc&limit=${max}`);
+        return (rows || []).map(mapChatMessage);
+    },
+
+    async deleteChatMessages(ids = []) {
+        const list = [...new Set((ids || []).map(String).filter(Boolean))];
+        if (!list.length) return 0;
+        if (USE_LOCAL) {
+            let removed = 0;
+            for (const id of list) removed += removeRows('chat_messages', { id });
+            return removed;
+        }
+        let removed = 0;
+        for (const id of list) {
+            try { await supabaseFetch(`chat_messages?id=eq.${enc(id)}`, 'DELETE'); removed += 1; } catch (e) { /* ignore */ }
+        }
+        return removed;
     },
 };

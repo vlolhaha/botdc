@@ -527,6 +527,19 @@ create index if not exists link_history_user_key_created_idx
 create index if not exists link_history_expires_at_idx
   on public.link_history (expires_at);
 
+-- ---------- Chat: tin nhắn (fallback Supabase khi chưa có DATABASE_URL) ----------
+create table if not exists public.chat_messages (
+  id text primary key,
+  from_id text not null default '',
+  to_id text not null default '',
+  content text not null default '',
+  attachment jsonb,
+  created_at timestamptz not null default now()
+);
+create index if not exists chat_messages_created_idx on public.chat_messages (created_at);
+create index if not exists chat_messages_pair_idx on public.chat_messages (from_id, to_id);
+alter table public.chat_messages enable row level security;
+
 -- ---------- Bật RLS (chỉ service_role truy cập) ----------
 alter table user_coins enable row level security;
 alter table sessions enable row level security;

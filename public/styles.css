@@ -740,6 +740,9 @@ a.nav-item { text-decoration: none; }
   box-shadow: inset 0 0 0 1px rgba(255,255,255,.05);
 }
 
+.performance-toggle { display: flex; align-items: center; gap: 10px; margin-top: 14px; cursor: pointer; }
+.performance-toggle input { width: 18px; height: 18px; accent-color: var(--accent); }
+
 /* ============ THEME: BUBBLE (iOS 26+ liquid glass) ============ */
 [data-theme="bubble"] {
   --bg: #050c14;
@@ -3616,3 +3619,36 @@ body.admin-mode .sidebar-brand-texts { display: flex; flex-direction: column; ga
   #view-cloud-manager .cm-shell { grid-template-columns: 1fr; }
   #view-cloud-manager .cm-sidebar { position: static; max-height: none; }
 }
+
+/* Lite mode: giảm repaint/blur/animation; không đổi hành vi hay nội dung. */
+[data-performance="low"] body,
+[data-performance="low"][data-theme="bubble"] body,
+[data-performance="low"][data-theme="classic"] body {
+  background-attachment: scroll !important;
+}
+[data-performance="low"] body::before { display: none !important; }
+[data-performance="low"][data-theme="bubble"] body,
+[data-performance="low"][data-theme="classic"] body {
+  background-image: linear-gradient(180deg, #0a1622, #050c14) !important;
+}
+[data-performance="low"] *,
+[data-performance="low"] *::before,
+[data-performance="low"] *::after {
+  animation: none !important;
+  transition: none !important;
+  scroll-behavior: auto !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}
+[data-performance="low"] .card,
+[data-performance="low"] .auth-card,
+[data-performance="low"] .sidebar,
+[data-performance="low"] .topbar,
+[data-performance="low"] .product,
+[data-performance="low"] .modal,
+[data-performance="low"] .modal-root {
+  box-shadow: none !important;
+}
+[data-performance="low"] .product:hover,
+[data-performance="low"] .btn:active,
+[data-performance="low"] .nav-item:active { transform: none !important; }

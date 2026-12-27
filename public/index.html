@@ -13,11 +13,13 @@
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
 <link rel="icon" type="image/png" href="https://i.postimg.cc/gkbfN52c/Logo-asynctas-1x.png" />
-<link rel="stylesheet" href="/styles.css?v=20261225c" />
+<link rel="stylesheet" href="/styles.css?v=20261227-lite1" />
 <script>
   // Áp theme và ngôn ngữ ngay để không bị flash classic / sai ngôn ngữ.
   try { document.documentElement.dataset.theme = localStorage.getItem('asynctas_theme') || 'bubble'; }
   catch (e) { document.documentElement.dataset.theme = 'bubble'; }
+  try { document.documentElement.dataset.performance = localStorage.getItem('asynctas_low_performance') === '1' ? 'low' : 'normal'; }
+  catch (e) { document.documentElement.dataset.performance = 'normal'; }
   try {
     var lang = localStorage.getItem('asynctas_language') || 'vi';
     document.documentElement.lang = lang.indexOf('en') === 0 ? 'en' : 'vi';
@@ -1506,6 +1508,11 @@
             </div>
           </div>
           <div class="card">
+            <div class="card-head"><h3><span class="ico" data-icon="settings"></span><span data-i18n="profile.performanceTitle">Chế độ nhẹ</span></h3><span id="performance-current" class="pill">Tắt</span></div>
+            <p class="muted" data-i18n="profile.performanceDesc">Giảm hiệu ứng, làm mới dữ liệu ít thường xuyên hơn để web mượt hơn trên máy yếu.</p>
+            <label class="performance-toggle"><input id="low-performance-toggle" type="checkbox" /><span data-i18n="profile.performanceEnable">Bật chế độ nhẹ cho máy yếu</span></label>
+          </div>
+          <div class="card">
             <div class="card-head"><h3><span class="ico" data-icon="profile"></span><span data-i18n="profile.avatarTitle">Ảnh đại diện</span></h3><span id="avatar-preview" class="profile-avatar"></span></div>
             <p class="muted" data-i18n="profile.avatarDesc">Dán link ảnh http(s) để thay avatar Discord. Không có ảnh sẽ dùng identicon theo tài khoản.</p>
             <label><span data-i18n="profile.avatarUrl">URL avatar</span><input id="avatar-url-input" placeholder="https://..." /></label>
@@ -2753,14 +2760,14 @@ ERRORS: {"error":"..."} với HTTP 4xx/5xx</pre>
 </div>
 
 <script src="/icons.js?v=20261217a"></script>
-<script src="/i18n.js?v=20261226b"></script>
+<script src="/i18n.js?v=20261227-lite1"></script>
 <script src="/badge-utils.js?v=20261220a"></script>
 <script src="/nav-utils.js?v=20261222a"></script>
 <script src="/cloud-stock.js?v=20261222a"></script>
 <script src="/identicon.js?v=20261222a"></script>
 <script src="/qrcode.js?v=20261222a"></script>
 <script src="/terminal-token.js?v=20261219a"></script>
-<script src="/app.js?v=20261226b"></script>
+<script src="/app.js?v=20261227-lite1"></script>
 <script src="/cloud-manager-utils.js?v=20261220a"></script>
 <script src="/cloud-manager.js?v=20261217a"></script>
 </body>

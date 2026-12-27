@@ -1441,6 +1441,27 @@ async function enterApp(user) {
 }
 
 // ==================== THEME / LANGUAGE / USER ====================
+function lowPerformanceEnabled() {
+  return document.documentElement.dataset.performance === 'low';
+}
+
+function syncPerformanceControl() {
+  const enabled = lowPerformanceEnabled();
+  const toggle = $('#low-performance-toggle');
+  if (toggle) toggle.checked = enabled;
+  const label = $('#performance-current');
+  if (label) setText(label, t(enabled ? 'profile.performanceOn' : 'profile.performanceOff'));
+}
+
+function applyPerformanceMode(enabled) {
+  const value = !!enabled;
+  document.documentElement.dataset.performance = value ? 'low' : 'normal';
+  try { localStorage.setItem('asynctas_low_performance', value ? '1' : '0'); } catch (e) { /* ignore */ }
+  syncPerformanceControl();
+  if (typeof restartRoutinePolling === 'function') restartRoutinePolling();
+  if (state.view === 'cloudstatus' || state.view === 'buydevice') startCloudStatusPolling();
+}
+
 function applyTheme(theme) {
   const value = theme === 'classic' ? 'classic' : 'bubble';
   document.documentElement.dataset.theme = value;
@@ -1883,11 +1904,15 @@ $$('[data-theme-choice]').forEach(btn => btn.addEventListener('click', async () 
   } catch (err) { toast(err.message, 'error'); }
 }));
 
+$('#low-performance-toggle')?.addEventListener('change', e => applyPerformanceMode(e.currentTarget.checked));
+syncPerformanceControl();
+
 $$('[data-language-choice]').forEach(btn => btn.addEventListener('click', () => changeLanguage(btn.dataset.languageChoice)));
 $('#lang-toggle').addEventListener('click', () => changeLanguage(getLanguage() === 'vi' ? 'en' : 'vi'));
 
 window.addEventListener('asynctas:languagechange', () => {
   updateLanguageChrome();
+  syncPerformanceControl();
   if (state.skipLangRefresh) return;
   renderIcons(document);
   renderProviderLogos(document);
@@ -4165,10 +4190,13 @@ if (gmailTaskBtn) gmailTaskBtn.addEventListener('click', async e => {
 });
 
 function startCloudStatusPolling() {
-  if (cloudStatusTimer) return;
+  if (cloudStatusTimer) clearInterval(cloudStatusTimer);
+  const interval = lowPerformanceEnabled() ? 60000 : 30000;
   cloudStatusTimer = setInterval(() => {
-    if (state.view === 'cloudstatus' || state.view === 'buydevice') loadCloudStatus().catch(() => {});
-  }, 5000);
+    if (!document.hidden && state.user && (state.view === 'cloudstatus' || state.view === 'buydevice')) {
+      loadCloudStatus().catch(() => {});
+    }
+  }, interval);
 }
 function stopCloudStatusPolling() {
   if (!cloudStatusTimer) return;
@@ -7526,23 +7554,28 @@ let lastChatUnread = 0;
 let chatUnreadSeeded = false;
 
 async function loadChatContacts(silent = false) {
-  try {
-    const data = await api('/api/messages/contacts');
-    state.chat.contacts = data.contacts || [];
-    state.chat.contactsLoaded = true;
-    const sum = state.chat.contacts.reduce((n, c) => n + Number(c.unread || 0), 0);
-    const count = state.chat.contacts.length ? sum : (state.user && state.user.unreadMessages) || 0;
-    if (chatUnreadSeeded && count > lastChatUnread) {
-      playNotificationSound();
-      if (!state.chat.open) toast(t('chat.newMessage'), 'notice');
-    }
-    chatUnreadSeeded = true;
-    lastChatUnread = count;
-    setUnreadCount(count);
-    renderChatContacts();
-    // Poll 10s: hạng của người đang chat đổi thì nền khung chat đổi theo.
-    syncChatWith();
-  } catch (err) { if (!silent) toast(err.message, 'error'); }
+  if (state.chat.contactsLoad) return state.chat.contactsLoad;
+  const request = (async () => {
+    try {
+      const data = await api('/api/messages/contacts');
+      state.chat.contacts = data.contacts || [];
+      state.chat.contactsLoaded = true;
+      const sum = state.chat.contacts.reduce((n, c) => n + Number(c.unread || 0), 0);
+      const count = state.chat.contacts.length ? sum : (state.user && state.user.unreadMessages) || 0;
+      if (chatUnreadSeeded && count > lastChatUnread) {
+        playNotificationSound();
+        if (!state.chat.open) toast(t('chat.newMessage'), 'notice');
+      }
+      chatUnreadSeeded = true;
+      lastChatUnread = count;
+      setUnreadCount(count);
+      renderChatContacts();
+      syncChatWith();
+    } catch (err) { if (!silent) toast(err.message, 'error'); }
+  })();
+  state.chat.contactsLoad = request;
+  try { return await request; }
+  finally { if (state.chat.contactsLoad === request) state.chat.contactsLoad = null; }
 }
 
 function renderChatContacts() {
@@ -8131,9 +8164,6 @@ async function checkServerNotification() {
 }
 
 $('#admin-notify-btn')?.addEventListener('click', openAdminNotificationModal);
-setInterval(checkServerNotification, 5000);
-setInterval(() => { if (state.user && !state.chat.open) loadChatContacts(true); }, 5000);
-document.addEventListener('visibilitychange', () => { if (!document.hidden) checkServerNotification(); });
 
 // ==================== VERSION TAG (SYNC COIN KHÔNG RELOAD) ====================
 let appVersionTag = null;
@@ -8172,12 +8202,31 @@ async function checkAppVersion() {
   } catch (e) { /* âm thầm, không làm phiền user */ }
 }
 
-setInterval(checkAppVersion, 8000);
-// Mã 2FA trên web tự đổi theo kỳ 15s; chỉ poll khi đang mở Hồ sơ và đã bật 2FA.
-setInterval(() => {
-  if (state.user && state.user.twofaEnabled && state.view === 'profile') refreshTwofaCode().catch(() => {});
-}, 2000);
-document.addEventListener('visibilitychange', () => { if (!document.hidden) checkAppVersion(); });
+// Poll nền chậm hơn, dừng khi tab ẩn; Lite mode giãn thêm để giảm CPU/network.
+let routineTimers = [];
+function restartRoutinePolling() {
+  routineTimers.forEach(timer => clearInterval(timer));
+  routineTimers = [];
+  const low = lowPerformanceEnabled();
+  const schedule = (fn, delay) => routineTimers.push(setInterval(() => {
+    if (!document.hidden && state.user) fn();
+  }, delay));
+  schedule(() => checkServerNotification().catch(() => {}), low ? 45000 : 15000);
+  schedule(() => {
+    if (!state.chat.open) loadChatContacts(true).catch(() => {});
+  }, low ? 60000 : 20000);
+  schedule(() => checkAppVersion().catch(() => {}), low ? 30000 : 12000);
+  schedule(() => {
+    if (state.user && state.user.twofaEnabled && state.view === 'profile') refreshTwofaCode().catch(() => {});
+  }, low ? 5000 : 2000);
+}
+restartRoutinePolling();
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) return;
+  checkServerNotification().catch(() => {});
+  checkAppVersion().catch(() => {});
+  if (state.view === 'cloudstatus' || state.view === 'buydevice') loadCloudStatus().catch(() => {});
+});
 
 // ==================== KHOÁ TÀI KHOẢN ====================
 let accountLockTimer = null;

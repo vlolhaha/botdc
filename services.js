@@ -215,8 +215,10 @@ async function buyHanamiOnce(cloudId, server, inputData) {
         data = JSON.parse(raw);
     } catch (e) {
         console.error(`[buycloud] Hanami trả về không phải JSON (HTTP ${result.status}):`, raw.slice(0, 300));
+        const isHtml = /<(?:!doctype\s+html|html|body)\b/i.test(raw);
         const snippet = raw.replace(/<(script|style)[\s\S]*?<\/\1>/gi, ' ').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 200);
-        const message = `Dịch vụ máy cloud trả về HTML thay vì JSON (HTTP ${result.status}): ${snippet.replace(/`/g, "'")}`;
+        const kind = isHtml ? 'HTML' : 'dữ liệu không hợp lệ';
+        const message = `Dịch vụ máy cloud trả ${kind} thay vì JSON (HTTP ${result.status})${snippet ? `: ${snippet.replace(/`/g, "'")}` : ''}`;
         return { ok: false, message, raw, data: null, source: result.source, outOfStock: false, retryable: true, attempts: 1 };
     }
     const outOfStock = isHanamiOutOfStock(data, raw);
@@ -256,16 +258,63 @@ async function buyHanami(cloudId, server, inputData, { autoRetry = true, retries
 }
 
 /** Đăng ký 1 tài khoản VMOS. Trả về { account, mail, password }. */
-async function regVmosAccount() {
-    const response = await fetch('https://wxygtmfttyidwnhjdwdw.supabase.co/functions/v1/get-key', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', apikey: process.env.APIKEY },
-        body: JSON.stringify({ clientId: crypto.randomUUID() }),
-    });
-    const data = await response.json();
-    if (!data.content) throw new Error('API get-key không trả tài khoản VMOS (kiểm tra APIKEY còn hạn).');
-    const [mail, ...passParts] = data.content.split('|');
-    return { account: mail, password: passParts.join('|'), copyText: data.content };
+async function regVmosAccount({
+    fetcher = (url, options) => fetch(url, options),
+    apiKey = process.env.APIKEY,
+    url = 'https://wxygtmfttyidwnhjdwdw.supabase.co/functions/v1/get-key',
+} = {}) {
+    if (!apiKey) {
+        const error = new Error('Bot chưa cấu hình APIKEY cho dịch vụ cấp tài khoản VMOS.');
+        error.expose = true;
+        throw error;
+    }
+    let response;
+    let raw = '';
+    try {
+        response = await fetcher(url, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', Accept: 'application/json', apikey: apiKey },
+            body: JSON.stringify({ clientId: crypto.randomUUID() }),
+            signal: AbortSignal.timeout(30000),
+        });
+        raw = await response.text();
+    } catch (error) {
+        throw new Error(`Không gọi được API cấp tài khoản VMOS: ${String(error.message || error).slice(0, 160)}`);
+    }
+
+    let data = null;
+    try { data = raw ? JSON.parse(raw) : null; } catch (error) { /* response không phải JSON */ }
+    if (!data || typeof data !== 'object') {
+        const snippet = raw.replace(/<(script|style)[\s\S]*?<\/\1>/gi, ' ')
+            .replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 160);
+        const error = new Error(`API cấp tài khoản VMOS trả dữ liệu không hợp lệ (HTTP ${response.status})${snippet ? `: ${snippet}` : ''}`);
+        error.expose = true;
+        throw error;
+    }
+    if (!response.ok) {
+        const detail = String(data.message || data.msg || data.error || '').slice(0, 160);
+        const error = new Error(`API cấp tài khoản VMOS lỗi HTTP ${response.status}${detail ? `: ${detail}` : ''}`);
+        error.expose = true;
+        throw error;
+    }
+    const content = typeof data.content === 'string'
+        ? data.content.trim()
+        : (typeof (data.data && data.data.content) === 'string' ? data.data.content.trim() : '');
+    if (!content) {
+        const detail = String(data.message || data.msg || data.error || '').slice(0, 160);
+        const error = new Error(`API get-key không trả tài khoản VMOS${detail ? `: ${detail}` : ' (kiểm tra APIKEY còn hạn và kho còn tài khoản).'}`);
+        error.expose = true;
+        throw error;
+    }
+    const separator = content.indexOf('|');
+    if (separator <= 0 || !content.slice(separator + 1).trim()) {
+        const error = new Error('API get-key trả sai định dạng tài khoản VMOS; cần email|mật khẩu.');
+        error.expose = true;
+        throw error;
+    }
+    const mail = content.slice(0, separator).trim();
+    const password = content.slice(separator + 1).trim();
+    return { account: mail, mail, password, copyText: `${mail}|${password}` };
 }
 
 // ==================== CTVM: CLAIM MÁY VMOS (thay Hanami cho VMOS) ====================

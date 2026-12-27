@@ -7730,7 +7730,7 @@ async function loadChatMessages(silent = false) {
   if (!state.chat.with) return;
   const root = $('#chat-messages');
   const me = state.user && (state.user.id || state.user.userId);
-  // Hiện cache local ngay để không mất tin cũ đã bị cloud xoá (>7 ngày).
+  // Hiện cache local ngay để không mất tin cũ đã bị cloud xoá (>30 ngày).
   if (!silent || !state.chat.messages.length) {
     const cached = (me && state.chat.with) ? readChatCache(me, state.chat.with) : [];
     if (cached.length) { state.chat.messages = cached; renderChatMessages(); }

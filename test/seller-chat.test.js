@@ -102,24 +102,24 @@ test('seller reject: đưa yêu cầu về none + ghi lý do', async () => {
     assert.equal(seller.note, 'hồ sơ chưa đủ');
 });
 
-// ==================== CHAT: GIỮ 7 NGÀY + NEO TIN MỚI NHẤT ====================
+// ==================== CHAT: GIỮ 30 NGÀY + NEO TIN MỚI NHẤT ====================
 
-test('chat retention: tin >7 ngày bị xoá khỏi cloud nhưng giữ 1 tin mới nhất / hội thoại', async () => {
-    const old1 = { id: 'old-1', from: 'a', to: 'b', content: 'cũ 1', createdAt: new Date(Date.now() - 20 * 86400000).toISOString() };
-    const old2 = { id: 'old-2', from: 'a', to: 'b', content: 'cũ 2', createdAt: new Date(Date.now() - 10 * 86400000).toISOString() };
+test('chat retention: tin >30 ngày bị xoá khỏi cloud nhưng giữ 1 tin mới nhất / hội thoại', async () => {
+    const old1 = { id: 'old-1', from: 'a', to: 'b', content: 'cũ 1', createdAt: new Date(Date.now() - 50 * 86400000).toISOString() };
+    const old2 = { id: 'old-2', from: 'a', to: 'b', content: 'cũ 2', createdAt: new Date(Date.now() - 40 * 86400000).toISOString() };
     const fresh = { id: 'new-1', from: 'a', to: 'b', content: 'mới', createdAt: new Date().toISOString() };
 
-    // Có tin mới trong 7 ngày: chỉ giữ tin mới, tin cũ >7 ngày bị xoá.
+    // Có tin mới trong 30 ngày: chỉ giữ tin mới, tin cũ >30 ngày bị xoá.
     await gistStore.writeJson('chat', [old1, old2, fresh]);
-    await gistStore.pruneChat(7);
+    await gistStore.pruneChat(30);
     const after = await gistStore.readJson('chat');
     assert.deepEqual(after.map(m => m.id).sort(), ['new-1']);
 
-    // Cả hội thoại đều >7 ngày: vẫn giữ đúng 1 tin mới nhất làm mốc.
-    const veryOld = { id: 'old-a', from: 'c', to: 'd', content: 'rất cũ', createdAt: new Date(Date.now() - 40 * 86400000).toISOString() };
-    const newerOld = { id: 'old-b', from: 'c', to: 'd', content: 'cũ hơn chút', createdAt: new Date(Date.now() - 9 * 86400000).toISOString() };
+    // Cả hội thoại đều >30 ngày: vẫn giữ đúng 1 tin mới nhất làm mốc.
+    const veryOld = { id: 'old-a', from: 'c', to: 'd', content: 'rất cũ', createdAt: new Date(Date.now() - 60 * 86400000).toISOString() };
+    const newerOld = { id: 'old-b', from: 'c', to: 'd', content: 'cũ hơn chút', createdAt: new Date(Date.now() - 35 * 86400000).toISOString() };
     await gistStore.writeJson('chat', [veryOld, newerOld]);
-    await gistStore.pruneChat(7);
+    await gistStore.pruneChat(30);
     const kept = await gistStore.readJson('chat');
     assert.deepEqual(kept.map(m => m.id), ['old-b']);
 });

@@ -7,11 +7,12 @@ const db = require('./database');
 const storage = require('./sql-store');
 
 const KV_KEY = 'admin_notification';
-const DEFAULT_TTL_MS = 10 * 60 * 1000;
+const DEFAULT_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 const MAX_MESSAGE_LENGTH = 500;
-// Thông báo riêng cho từng user (vd. được duyệt seller) lưu trong SQL store 7 ngày.
-const NOTICE_NAMESPACE = 'user_notices';
-const NOTICE_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+// Notice user lưu trong DB KV (dùng chung giữa instance), tồn tại 30 ngày.
+const NOTICE_NAMESPACE = 'user_notices'; // namespace cũ, giữ để migrate dữ liệu
+const NOTICE_KEY_PREFIX = 'user-notice:';
+const NOTICE_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 
 let discordSender = null;
 
@@ -71,25 +72,64 @@ async function publish({ message, by = '', ttlMs = DEFAULT_TTL_MS } = {}) {
     return { notification, discord };
 }
 
-// Trang web poll /api/notification mỗi 5s/user. Không đọc kho mỗi lần:
-// cache chung 60s (chỉ 1 request kho/phút/instance), ghi mới thì xoá cache.
-const NOTICES_CACHE_MS = 60 * 1000;
+// Cache ngắn để tránh đọc KV cho mọi poll mà vẫn đồng bộ nhanh giữa instance.
+const NOTICES_CACHE_MS = 10 * 1000;
 let noticesCache = { at: 0, rows: [] };
+let legacyMigrationPromise = null;
+
+function parseStoredNotice(value) {
+    try {
+        const row = typeof value === 'string' ? JSON.parse(value) : value;
+        return row && typeof row === 'object' && row.id && row.userId && row.message ? row : null;
+    } catch (e) { return null; }
+}
+
+/** Chuyển notice cũ khỏi file/SQL namespace local sang KV dùng chung giữa instance. */
+async function migrateLegacyNotices() {
+    if (!legacyMigrationPromise) {
+        legacyMigrationPromise = (async () => {
+            const legacy = await storage.readJson(NOTICE_NAMESPACE, []);
+            const rows = Array.isArray(legacy) ? legacy : [];
+            const now = Date.now();
+            const active = rows.filter(row => row && row.id && row.userId && row.message
+                && (!row.expiresAt || Date.parse(row.expiresAt) > now));
+            for (const row of active) {
+                await db.setKv(`${NOTICE_KEY_PREFIX}${row.id}`, JSON.stringify(row));
+            }
+            if (rows.length) await storage.writeJson(NOTICE_NAMESPACE, []);
+            return active;
+        })().catch(error => {
+            legacyMigrationPromise = null;
+            throw error;
+        });
+    }
+    return legacyMigrationPromise;
+}
 
 async function readNoticeRows() {
     const now = Date.now();
     if (noticesCache.at && now - noticesCache.at < NOTICES_CACHE_MS) return noticesCache.rows;
     try {
-        const loaded = await storage.readJson(NOTICE_NAMESPACE, []);
-        noticesCache = { at: now, rows: Array.isArray(loaded) ? loaded : [] };
+        await migrateLegacyNotices();
+        const stored = await db.listKv(NOTICE_KEY_PREFIX);
+        const rows = [];
+        for (const item of stored || []) {
+            const row = parseStoredNotice(item && item.value);
+            if (!row) continue;
+            if (row.expiresAt && Date.parse(row.expiresAt) <= now) {
+                await db.deleteKv(item.key).catch(() => {});
+                continue;
+            }
+            rows.push(row);
+        }
+        noticesCache = { at: now, rows };
     } catch (e) {
-        // Kho lỗi: giữ cache cũ. Trước đây chỗ này ghi cache rỗng 60s nên
-        // thông báo còn hạn biến mất tạm thời khỏi menu chuông.
+        // Kho lỗi: giữ cache cũ; không biến lỗi backend thành danh sách rỗng.
     }
     return noticesCache.rows;
 }
 
-/** Lưu 1 thông báo riêng cho user vào SQL store (tồn tại 7 ngày mặc định). */
+/** Lưu 1 thông báo riêng cho user vào DB KV dùng chung giữa mọi instance. */
 async function pushUserNotice(userId, message, { ttlMs = NOTICE_TTL_MS } = {}) {
     const id = String(userId || '').trim();
     if (!id) return null;
@@ -101,9 +141,9 @@ async function pushUserNotice(userId, message, { ttlMs = NOTICE_TTL_MS } = {}) {
         createdAt: new Date().toISOString(),
         expiresAt: new Date(Date.now() + Math.max(60 * 1000, Number(ttlMs) || NOTICE_TTL_MS)).toISOString(),
     };
-    // Không giới hạn theo số lượng: thông báo phải sống đủ 7 ngày, cap 1000
-    // trước đây đẩy thông báo còn hạn ra khỏi kho. Dòng hết hạn được dọn khi ghi.
-    await storage.appendJson(NOTICE_NAMESPACE, entry, 0);
+    // Mỗi notice có key riêng để ghi atomically; không bị mất khi deploy/restart
+    // hoặc khi request kế tiếp được xử lý bởi instance khác.
+    await db.setKv(`${NOTICE_KEY_PREFIX}${entry.id}`, JSON.stringify(entry));
     noticesCache = { at: 0, rows: [] }; // lần đọc sau lấy dữ liệu mới
     return entry;
 }
@@ -140,6 +180,8 @@ module.exports = {
     listUserNotices,
     KV_KEY,
     DEFAULT_TTL_MS,
+    NOTICE_TTL_MS,
+    NOTICE_KEY_PREFIX,
     MAX_MESSAGE_LENGTH,
     setDiscordSender,
     normalizeMessage,

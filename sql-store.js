@@ -21,8 +21,8 @@ const SCHEMA_PATH = path.join(__dirname, 'migrations', '001_gist_to_postgres.sql
 const ENTRY_TABLE = 'store_entries';
 
 const KINDS = {
-    // Tin nhắn cloud chỉ giữ 7 ngày; khi prune vẫn giữ 1 tin mới nhất / hội thoại (client lưu tiếp).
-    chat: { field: 'messages', days: 7, local: 'gist-chat.json' },
+    // Giữ lịch sử chat cloud 30 ngày; khi prune vẫn giữ tin mới nhất / hội thoại làm mốc.
+    chat: { field: 'messages', days: 30, local: 'gist-chat.json' },
     orders: { field: 'orders', days: 7, local: 'gist-orders.json' },
     links: { field: 'links', days: 7, local: 'gist-links.json' },
     // Trạng thái VMOS + VSPhone do job nền ghi mỗi 5 phút; web/bot chỉ đọc làm fallback.
@@ -469,7 +469,7 @@ async function pruneOld(namespace, dateField = 'createdAt', days = 7) {
 
 // ==================== CHAT ====================
 /**
- * Đọc chat từ cloud. Cloud chỉ giữ 7 ngày + 1 tin mới nhất / hội thoại (pruneChat);
+ * Đọc chat từ cloud. Cloud giữ 30 ngày + 1 tin mới nhất / hội thoại (pruneChat);
  * không lọc thêm theo ngày ở đây để giữ được "tin mới nhất" neo hội thoại.
  * Tin cũ hơn được lưu phía client (localStorage).
  */

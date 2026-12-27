@@ -243,13 +243,41 @@ create table if not exists acoin_balances (
   updated_at timestamptz default now()
 );
 
--- Vcoin: chỉ phát sinh từ nạp tiền, giá trị 1:1 với coin, tiêu được như coin
--- nhưng không chuyển sang coin/ACOIN và không rút được.
+-- Vcoin: chỉ phát sinh từ nạp tiền, giá trị 1:1 với coin, tiêu như coin nhưng không rút/chuyển được.
 create table if not exists vcoin_balances (
   user_id text primary key,
   balance bigint not null default 0,
-  updated_at timestamptz default now()
+  updated_at timestamptz not null default now()
 );
+
+-- Advertisers tasks: publisher link tasks + traffic count, TTL 1-15 ngày.
+create table if not exists advertisers_tasks (
+  id text primary key,
+  user_key text not null,
+  target_url text not null default '',
+  image_url text not null default '',
+  user_limit integer not null default 1,
+  completed integer not null default 0,
+  total_traffic integer not null default 0,
+  expires_at timestamptz,
+  created_at timestamptz not null default now()
+);
+create index if not exists advertisers_tasks_expires_idx
+  on advertisers_tasks (expires_at) where expires_at is not null;
+
+-- ---------- Publisher links: link rút gọn (vượt xong chuyển hướng về link gốc) ----------
+create table if not exists publisher_links (
+  id text primary key,
+  user_key text not null default '',
+  code text not null unique,
+  target_url text not null default '',
+  title text not null default '',
+  clicks integer not null default 0,
+  last_click_at timestamptz,
+  created_at timestamptz not null default now()
+);
+create index if not exists publisher_links_user_idx on publisher_links (user_key);
+create index if not exists publisher_links_code_idx on publisher_links (code);
 
 create table if not exists device_accounts (
   device_id text primary key,
@@ -406,6 +434,26 @@ alter table complaints add column if not exists updated_at timestamptz default n
 alter table acoin_balances add column if not exists balance bigint not null default 0;
 alter table acoin_balances add column if not exists updated_at timestamptz default now();
 
+alter table vcoin_balances add column if not exists balance bigint not null default 0;
+alter table vcoin_balances add column if not exists updated_at timestamptz default now();
+
+alter table advertisers_tasks add column if not exists user_key text not null default '';
+alter table advertisers_tasks add column if not exists target_url text not null default '';
+alter table advertisers_tasks add column if not exists image_url text not null default '';
+alter table advertisers_tasks add column if not exists user_limit integer not null default 1;
+alter table advertisers_tasks add column if not exists completed integer not null default 0;
+alter table advertisers_tasks add column if not exists total_traffic integer not null default 0;
+alter table advertisers_tasks add column if not exists expires_at timestamptz;
+alter table advertisers_tasks add column if not exists created_at timestamptz default now();
+
+alter table publisher_links add column if not exists user_key text not null default '';
+alter table publisher_links add column if not exists code text not null default '';
+alter table publisher_links add column if not exists target_url text not null default '';
+alter table publisher_links add column if not exists title text not null default '';
+alter table publisher_links add column if not exists clicks integer not null default 0;
+alter table publisher_links add column if not exists last_click_at timestamptz;
+alter table publisher_links add column if not exists created_at timestamptz default now();
+
 alter table device_accounts add column if not exists user_id text not null default '';
 alter table device_accounts add column if not exists created_at timestamptz default now();
 
@@ -561,6 +609,8 @@ alter table orders enable row level security;
 alter table reviews enable row level security;
 alter table complaints enable row level security;
 alter table acoin_balances enable row level security;
+alter table vcoin_balances enable row level security;
+alter table advertisers_tasks enable row level security;
 alter table device_accounts enable row level security;
 alter table card2k_orders enable row level security;
 alter table card2k_deposits enable row level security;

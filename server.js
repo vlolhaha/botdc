@@ -2151,10 +2151,12 @@ async function handleBuycloudModal(interaction) {
             await db.creditSpent(userId, debit).catch(() => {});
             throw error;
         }
-        // Lỗi provider: hoàn xu, chỉ báo message chung như các luồng mua (AutoBuy giữ message tiếng Việt).
+        // Lỗi provider: hoàn xu, báo đúng lý do provider trả về.
         if (!result.ok) {
             await db.creditSpent(userId, debit).catch(() => {});
-            return await interaction.editReply({ content: `❌ ${backend === 'autobuy' ? (result.message || services.STOCK_ERROR_MESSAGE) : services.STOCK_ERROR_MESSAGE}` });
+            const raw = result.message ? String(result.message).replace(/\s+/g, ' ').trim().slice(0, 300) : '';
+            console.error(`[buycloud] ${provider} thất bại: ${raw || '(không có message)'}${result.outOfStock ? ' (hết máy)' : ''}`);
+            return await interaction.editReply({ content: `❌ ${raw || services.STOCK_ERROR_MESSAGE}` });
         }
         const newBalance = debit.spendable;
         let content = `✅ **Mua ${CLOUD_NAMES[provider] || provider} thành công!** Đã trừ ${cost} xu (còn ${newBalance} xu).\n${result.message}`;

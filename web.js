@@ -2841,13 +2841,14 @@ router.post('/api/device/buycloud', requireAuth, ah(async (req, res) => {
             await db.creditSpent(key, debit).catch(() => {});
             throw error;
         }
-        // Lỗi provider: hoàn xu. Hanami chỉ báo message chung, không lộ chi tiết.
+        // Lỗi provider: hoàn xu. Trả lại đúng message provider trả về để biết lý do thật.
         if (!result || result.ok === false) {
             await db.creditSpent(key, debit).catch(() => {});
+            const raw = result && result.message
+                ? String(result.message).replace(/\s+/g, ' ').trim().slice(0, 300) : '';
+            console.error(`[buycloud] ${provider} thất bại: ${raw || '(không có message)'}${result && result.outOfStock ? ' (hết máy)' : ''}`);
             return res.status(400).json({
-                error: backend === 'autobuy'
-                    ? (result && result.message) || services.STOCK_ERROR_MESSAGE
-                    : services.STOCK_ERROR_MESSAGE,
+                error: raw || services.STOCK_ERROR_MESSAGE,
             });
         }
 

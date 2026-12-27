@@ -221,7 +221,9 @@ async function buyHanamiOnce(cloudId, server, inputData) {
     }
     const outOfStock = isHanamiOutOfStock(data, raw);
     const ok = result.ok && hanamiLooksSuccess(data, raw);
-    const message = collectStrings(data).join(' · ').slice(0, 500) || (outOfStock ? HANAMI_OUT_OF_STOCK : 'Không rõ');
+    const collected = collectStrings(data).join(' · ').trim();
+    const rawSnippet = String(raw || '').replace(/\s+/g, ' ').trim().slice(0, 200);
+    const message = (collected || (outOfStock ? HANAMI_OUT_OF_STOCK : rawSnippet) || 'Không rõ').slice(0, 500);
     return {
         ok,
         message,

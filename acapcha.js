@@ -15,6 +15,9 @@ const TTL_MS = 90 * 1000;
 const KEY_PREFIX = 'acapcha:key:';
 /** Hash đường vẽ đã dùng, giữ 24h để chặn replay. */
 const REPLAY_PREFIX = 'acapcha:replay:';
+/** Mode pick chỉ có 246 tập ô đúng: giữ replay ngắn để người làm nhiều link/ngày
+ *  không bị chặn oan do trùng lựa chọn (challenge vẫn chỉ dùng 1 lần). */
+const PICK_REPLAY_TTL_MS = 5 * 60 * 1000;
 /** Khoá HMAC ký proof; ưu tiên env CAPTCHA_HMAC_KEY, không có thì sinh 1 lần trong KV. */
 const HMAC_KEY_KV = 'captcha_hmac_key';
 /** jti của proof đã dùng, để proof chỉ dùng 1 lần. */
@@ -24,8 +27,9 @@ const SIGNATURE_WINDOW_MS = 60 * 1000;
 const REPLAY_TTL_MS = 24 * 60 * 60 * 1000;
 /** Proof HMAC sống 120 giây, đủ để auth dùng lại sau khi captcha xong. */
 const PROOF_TTL_MS = 120 * 1000;
-/** Tỉ lệ trường fingerprint tối thiểu phải khớp khi xác minh. */
-const FP_MATCH_MIN = 0.7;
+/** Tỉ lệ trường fingerprint tối thiểu phải khớp khi xác minh (3/6: chịu xoay màn hình,
+ *  trình duyệt chống fingerprint/randomize vài trường, nhưng vẫn chặn đổi trình duyệt). */
+const FP_MATCH_MIN = 0.5;
 const FP_FIELDS = ['screen', 'timezone', 'language', 'cores', 'memory', 'platform'];
 
 const BOARD_WIDTH = 300;
@@ -588,19 +592,19 @@ function trailHash(trace) {
     return normalized ? sha256(normalized) : '';
 }
 
-/** Hash này đã được dùng trong 24h qua chưa (dùng chung cho trail và pick). */
-async function isReplayHash(hash) {
+/** Hash này đã được dùng gần đây chưa (dùng chung cho trail và pick). */
+async function isReplayHash(hash, ttlMs = REPLAY_TTL_MS) {
     if (!hash) return false;
     const raw = await db.getKv(REPLAY_PREFIX + hash);
     if (!raw) return false;
     let at = 0;
     try { at = Number(JSON.parse(raw).at) || 0; } catch (e) { at = 0; }
-    return Date.now() - at < REPLAY_TTL_MS;
+    return Date.now() - at < ttlMs;
 }
 
-async function rememberReplayHash(hash) {
+async function rememberReplayHash(hash, ttlMs = REPLAY_TTL_MS) {
     if (!hash) return;
-    await db.setKv(REPLAY_PREFIX + hash, JSON.stringify({ at: Date.now() }));
+    await db.setKv(REPLAY_PREFIX + hash, JSON.stringify({ at: Date.now(), ttl: ttlMs }));
 }
 
 async function isTrailReplayed(trace) {
@@ -633,6 +637,7 @@ async function issueToken(options = {}) {
         sub: String(opts.deviceHash || ''),
         kid: String(opts.kid || ''),
         act: String(opts.purpose || 'login'),
+        purpose: String(opts.purpose || 'login'),
         exp: Date.now() + PROOF_TTL_MS,
         jti: crypto.randomBytes(12).toString('base64url'),
     };
@@ -1009,7 +1014,10 @@ async function verifyChallenge(options = {}) {
         const purpose = opts.purpose == null ? 'login' : String(opts.purpose);
         if (String(record.purpose) !== purpose) return fail('Sai mục đích captcha');
         const ip = opts.ip == null ? '' : String(opts.ip);
-        if (record.ipHash !== sha256(ip)) return fail('Sai địa chỉ IP');
+        // Với /redeem, người dùng thường đổi mạng (4G/Wi-Fi) hoặc đi qua proxy giữa
+        // lúc tải challenge và lúc bấm xác nhận; token chỉ dùng 1 lần + chữ ký thiết bị
+        // đã đủ chặn replay nên không bắt buộc IP phải y hệt như lúc tạo.
+        if (purpose !== 'redeem' && record.ipHash !== sha256(ip)) return fail('Sai địa chỉ IP');
         const deviceId = opts.deviceId == null ? '' : String(opts.deviceId);
         const deviceHash = sha256(deviceId);
         const boundHash = String(record.deviceHash || '');
@@ -1078,10 +1086,11 @@ async function verifyChallenge(options = {}) {
         // Precheck chỉ kiểm tra trước nên KHÔNG ghi hash (nếu ghi thì lần submit thật
         // cùng lựa chọn sẽ bị coi là replay và bị chặn oan).
         if (!precheck) {
-            if (await isReplayHash(replayHash)) {
+            const replayTtl = record.mode === 'pick' ? PICK_REPLAY_TTL_MS : REPLAY_TTL_MS;
+            if (await isReplayHash(replayHash, replayTtl)) {
                 return fail(record.mode === 'pick' ? 'Lựa chọn đã được dùng' : 'Đường vẽ đã được dùng');
             }
-            await rememberReplayHash(replayHash);
+            await rememberReplayHash(replayHash, replayTtl);
         }
         const proof = await issueToken({ deviceHash, kid: deviceKey ? deviceKey.kid : '', purpose });
         return { ok: true, proof };
@@ -1139,6 +1148,7 @@ module.exports = {
     TTL_MS,
     SIGNATURE_WINDOW_MS,
     REPLAY_TTL_MS,
+    PICK_REPLAY_TTL_MS,
     PROOF_TTL_MS,
     FP_MATCH_MIN,
     BOARD_WIDTH,

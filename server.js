@@ -401,7 +401,10 @@ function readBrowserCookie(req) {
     const raw = req.headers.cookie || '';
     for (const part of raw.split(';')) {
         const [key, ...rest] = part.trim().split('=');
-        if (key === BROWSER_COOKIE) return decodeURIComponent(rest.join('='));
+        if (key === BROWSER_COOKIE) {
+            const value = rest.join('=');
+            try { return decodeURIComponent(value); } catch (e) { return value; }
+        }
     }
     return '';
 }
@@ -410,6 +413,20 @@ function setBrowserCookie(res, value) {
     res.cookie(BROWSER_COOKIE, value, {
         httpOnly: true, sameSite: 'lax', path: '/', maxAge: 30 * 24 * 60 * 60 * 1000,
     });
+}
+
+/** Có cookie trình duyệt thì dùng, chưa có thì tạo mới + gắn ngay cho request hiện tại. */
+function ensureBrowserCookie(req, res) {
+    let browserId = readBrowserCookie(req);
+    if (browserId) return browserId;
+    browserId = crypto.randomBytes(16).toString('hex');
+    setBrowserCookie(res, browserId);
+    return browserId;
+}
+
+/** Danh sách trình duyệt đã qua bước /redeem/verify cho 1 session. */
+function allowedBrowserIds(meta) {
+    return Array.isArray(meta && meta.allowedBrowsers) ? meta.allowedBrowsers : [];
 }
 
 function redeemWebBase(req) {
@@ -594,14 +611,14 @@ app.get('/redeem', async (req, res) => {
         const meta = await getRedeemMeta(sid);
         const theme = ['bubble', 'classic'].includes(meta.theme) ? meta.theme : 'bubble';
         const webUrl = meta.webUrl || fallbackWeb;
-        let browserId = readBrowserCookie(req);
-        if (!browserId) {
-            browserId = crypto.randomBytes(16).toString('hex');
-            setBrowserCookie(res, browserId);
+        ensureBrowserCookie(req, res);
+        // KHÔNG gán browserId vào meta ở lần GET đầu tiên: bot xem trước link
+        // (Discord/Telegram/antivirus) hoặc người mở bằng trình duyệt khác sẽ
+        // "chiếm" binding và làm người thật không bao giờ claim được xu.
+        // Trình duyệt hợp lệ được ghi nhận ở /redeem/verify (đã tương tác thật).
+        if (!meta.theme || !meta.webUrl) {
+            await setRedeemMeta(sid, { ...meta, theme: meta.theme || theme, webUrl: meta.webUrl || webUrl });
         }
-        // Link tạo từ Discord không có trình duyệt gốc: gán trình duyệt ở lần mở
-        // đầu tiên để /verify và /claim binding đúng (không chấm điểm bypass).
-        if (!meta.browserId) await setRedeemMeta(sid, { ...meta, browserId, theme, webUrl });
 
         const { reward, providerName } = await redeemProviderInfo(sessionData);
         // Link publisher: tự động ghép nhiệm vụ advertisers đang chạy; không có thì báo hết nhiệm vụ.
@@ -1016,9 +1033,16 @@ app.post('/redeem/verify', express.json(), async (req, res) => {
         const sessionData = await db.getSession(sid).catch(() => null);
         if (!sessionData) return res.status(403).json({ ok: false, error: 'Link này đã được sử dụng hoặc đã hết hạn.' });
         const meta = await getRedeemMeta(sid);
-        const browserId = readBrowserCookie(req);
-        if (!meta.browserId || !browserId || meta.browserId !== browserId) {
-            return res.status(403).json({ ok: false, error: 'Trình duyệt này không khớp với trình duyệt đã tạo link. Hãy mở lại link bằng đúng trình duyệt đã bấm "Vượt link".' });
+        const browserId = ensureBrowserCookie(req, res);
+        // Ghi nhận trình duyệt đã xác minh ở BƯỚC 1 để /redeem/claim kiểm tra
+        // đúng chính trình duyệt này. Cho phép mở link từ trình duyệt khác/tab khác
+        // (cookie dùng chung) mà không bị khoá cứng theo browserId lúc tạo link.
+        const allowed = allowedBrowserIds(meta);
+        const nextAllowed = allowed.includes(browserId) ? allowed : [...allowed, browserId].slice(-8);
+        if (nextAllowed.length !== allowed.length || meta.verifiedBrowserId !== browserId) {
+            await setRedeemMeta(sid, {
+                ...meta, browserId, allowedBrowsers: nextAllowed, verifiedBrowserId: browserId,
+            });
         }
         const { reward, providerName, bonus } = await redeemProviderInfo(sessionData);
         return res.json({ ok: true, reward, bonus, providerName });
@@ -1057,7 +1081,9 @@ app.post('/redeem/acapcha/register', express.json(), async (req, res) => {
         const ip = req.ip || 'unknown';
         const deviceId = redeemDeviceId(req);
         if (!deviceId) return res.status(400).json({ ok: false, error: 'Thiếu mã thiết bị.' });
-        if (!redeemAcapchaLimit(`redeem:reg:${ip}`, 20, 5 * 60 * 1000)) {
+        // Nhiều người dùng chung IP (4G/CGNAT, wifi công cộng) nên để hạn mức rộng
+        // hơn; mỗi thiết bị vẫn chỉ đăng ký được 1 khoá và mọi lần giải đều cần chữ ký.
+        if (!redeemAcapchaLimit(`redeem:reg:${ip}`, 60, 5 * 60 * 1000)) {
             return res.status(429).json({ ok: false, error: 'Quá nhiều lần đăng ký Acapcha, vui lòng đợi.' });
         }
         const body = req.body && typeof req.body === 'object' ? req.body : {};
@@ -1080,7 +1106,7 @@ app.post('/redeem/acapcha/challenge', express.json(), async (req, res) => {
     try {
         const ip = req.ip || 'unknown';
         const deviceId = redeemDeviceId(req);
-        if (!redeemAcapchaLimit(`redeem:cap:${ip}`, 40, 5 * 60 * 1000)) {
+        if (!redeemAcapchaLimit(`redeem:cap:${ip}`, 120, 5 * 60 * 1000)) {
             return res.status(429).json({ ok: false, error: 'Quá nhiều lần tạo Acapcha, vui lòng đợi.' });
         }
         const challenge = await acapcha.createChallenge({ purpose: 'redeem', ip, deviceId, mode: 'pick' });
@@ -1137,8 +1163,16 @@ app.post('/redeem/claim', express.json(), async (req, res) => {
         const sid = String((req.body && req.body.sid) || '').trim();
         const meta = await getRedeemMeta(sid);
         const browserId = readBrowserCookie(req);
-        if (!meta.browserId || !browserId || meta.browserId !== browserId) {
-            return res.status(403).json({ ok: false, error: 'Xác minh trình duyệt thất bại. Vui lòng tải lại trang và thử lại.' });
+        // Chỉ cần trình duyệt hiện tại đã qua /redeem/verify (hoặc đúng trình duyệt
+        // gốc của link); không chặn oan khi cookie thay đổi giữa lúc tạo link và lúc nhận.
+        const bound = meta.verifiedBrowserId || meta.browserId || '';
+        const browserOk = !!browserId
+            && (allowedBrowserIds(meta).includes(browserId) || (bound && bound === browserId));
+        if (!browserOk) {
+            return res.status(403).json({
+                ok: false,
+                error: 'Xác minh trình duyệt thất bại. Vui lòng bấm "Xác minh trình duyệt" lại rồi nhận xu.',
+            });
         }
         // Acapcha: bắt buộc 2 lần xác minh hợp lệ, mỗi proof dùng 1 lần.
         const proofs = Array.isArray(req.body && req.body.captchaProofs)
@@ -1149,7 +1183,8 @@ app.post('/redeem/claim', express.json(), async (req, res) => {
         }
         for (const proof of proofs) {
             const payload = await acapcha.verifyToken(proof);
-            if (!payload || String(payload.purpose) !== 'redeem') {
+            // issueToken lưu mục đích ở `act` (và `purpose` để tương thích).
+            if (!payload || String(payload.act || payload.purpose) !== 'redeem') {
                 return res.status(403).json({ ok: false, error: 'Acapcha không hợp lệ hoặc đã hết hạn. Hãy làm lại.', acapchaRequired: true });
             }
         }

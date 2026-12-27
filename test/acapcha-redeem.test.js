@@ -55,15 +55,18 @@ function sign(privateKey, message) {
     return crypto.sign('sha256', Buffer.from(message), { key: privateKey, dsaEncoding: 'ieee-p1363' }).toString('base64');
 }
 
-async function post(routePath, body) {
+async function post(routePath, body, cookie = '') {
     const res = await fetch(baseUrl + routePath, {
         method: 'POST',
-        headers: { 'content-type': 'application/json' },
+        headers: {
+            'content-type': 'application/json',
+            ...(cookie ? { cookie } : {}),
+        },
         body: JSON.stringify(body || {}),
     });
     let data = null;
     try { data = await res.json(); } catch (e) { data = null; }
-    return { status: res.status, data };
+    return { status: res.status, data, res };
 }
 
 async function readRecord(token) {
@@ -291,4 +294,111 @@ test('rotate giữ nguyên khi không gửi cờ: client cũ không tự thay kh
     assert.equal(again.data.kid, (await post('/api/acapcha/register', { deviceId, publicKey: first.publicJwk })).data.kid);
     const blocked = await post('/redeem/acapcha/register', { deviceId, publicKey: second.publicJwk, rotate: '0' });
     assert.equal(blocked.status, 400, JSON.stringify(blocked.data));
+});
+
+// ==================== Xác minh trình duyệt trên /redeem ====================
+
+async function createRedeemSession(provider = 'link4m') {
+    const sid = crypto.randomBytes(8).toString('hex');
+    const userId = `u-browser-${sid}`;
+    await db.createSession(sid, userId, provider);
+    await db.setKv(`redeem_meta:${sid}`, JSON.stringify({ browserId: null, theme: 'bubble', webUrl: baseUrl }));
+    return { sid, userId };
+}
+
+function browserCookieFrom(res) {
+    const cookies = typeof res.headers.getSetCookie === 'function'
+        ? res.headers.getSetCookie()
+        : [res.headers.get('set-cookie') || ''];
+    const hit = cookies.find(c => c.startsWith('asynctas_browser='));
+    return hit ? hit.split(';')[0] : '';
+}
+
+async function twoProofs(deviceId) {
+    const keyPair = await setupDevice(deviceId);
+    const proofs = [];
+    for (let i = 0; i < 2; i++) {
+        const { challenge, record } = await newChallenge(deviceId);
+        const ts = Date.now();
+        const sig = sign(keyPair.privateKey, `${challenge.token}.${challenge.nonce}.${ts}`);
+        const res = await post('/redeem/acapcha/verify', {
+            token: challenge.token, deviceId, selection: record.pick.cells,
+            signature: sig, ts, fingerprint: {
+                screen: '390x844x24', timezone: 'Asia/Ho_Chi_Minh|420',
+                language: 'vi-VN', cores: '8', memory: '0', platform: 'Linux armv8l',
+            },
+        });
+        assert.equal(res.status, 200, JSON.stringify(res.data));
+        proofs.push(res.data.proof);
+    }
+    return proofs;
+}
+
+test('bot xem trước link gán browserId khác: người thật vẫn xác minh và nhận xu được', async () => {
+    await startServer();
+    const { sid, userId } = await createRedeemSession();
+    // Giả lập link bị Discord/Telegram preview mở trước với cookie/browserId lạ.
+    await db.setKv(`redeem_meta:${sid}`, JSON.stringify({
+        browserId: 'preview-bot-browser', theme: 'bubble', webUrl: baseUrl,
+    }));
+    const before = await db.getCoins(userId);
+
+    const page = await fetch(`${baseUrl}/redeem?sid=${sid}`);
+    assert.equal(page.status, 200);
+    const cookie = browserCookieFrom(page);
+    assert.ok(cookie, '/redeem phải gắn cookie trình duyệt');
+    assert.notEqual(cookie, 'asynctas_browser=preview-bot-browser');
+
+    const verify = await post('/redeem/verify', { sid }, cookie);
+    assert.equal(verify.status, 200, JSON.stringify(verify.data));
+
+    const proofs = await twoProofs(`browser-recover-${Date.now()}`);
+    const claim = await post('/redeem/claim', { sid, captchaProofs: proofs }, cookie);
+    assert.equal(claim.status, 200, JSON.stringify(claim.data));
+    assert.ok(claim.data.newBalance > before);
+});
+
+test('chưa xác minh trình duyệt thì không claim; sau /redeem/verify thì claim được', async () => {
+    await startServer();
+    const { sid } = await createRedeemSession();
+    const page = await fetch(`${baseUrl}/redeem?sid=${sid}`);
+    const cookie = browserCookieFrom(page);
+    const proofs = await twoProofs(`browser-lock-${Date.now()}`);
+
+    const blocked = await post('/redeem/claim', { sid, captchaProofs: proofs }, cookie);
+    assert.equal(blocked.status, 403);
+    assert.match(blocked.data.error, /Xác minh trình duyệt thất bại/);
+
+    const verify = await post('/redeem/verify', { sid }, cookie);
+    assert.equal(verify.status, 200);
+    const claim = await post('/redeem/claim', { sid, captchaProofs: proofs }, cookie);
+    assert.equal(claim.status, 200, JSON.stringify(claim.data));
+});
+
+test('cookie trình duyệt bị encode sai không làm lỗi 500', async () => {
+    await startServer();
+    const { sid } = await createRedeemSession();
+    const res = await fetch(`${baseUrl}/redeem?sid=${sid}`, {
+        headers: { cookie: 'asynctas_browser=%E0%A4%A' },
+    });
+    assert.equal(res.status, 200);
+});
+
+test('redeem captcha: đổi IP giữa lúc tạo và lúc xác minh vẫn qua', async () => {
+    await startServer();
+    const deviceId = `redeem-ip-${Date.now()}`;
+    const keyPair = await setupDevice(deviceId);
+    const { challenge, record } = await newChallenge(deviceId); // IP 127.0.0.1 từ post()
+    const ts = Date.now();
+    const res = await fetch(`${baseUrl}/redeem/acapcha/verify`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'x-forwarded-for': '203.0.113.99' },
+        body: JSON.stringify({
+            token: challenge.token, deviceId, selection: record.pick.cells,
+            signature: sign(keyPair.privateKey, `${challenge.token}.${challenge.nonce}.${ts}`), ts,
+        }),
+    });
+    const data = await res.json();
+    assert.equal(res.status, 200, JSON.stringify(data));
+    assert.ok(data.proof);
 });

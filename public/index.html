@@ -615,8 +615,9 @@
           <div class="card">
             <div class="card-head"><h3><span class="ico" data-icon="bolt"></span><span data-i18n="device.quickTitle">Mua nhanh</span></h3></div>
             <div class="device-actions">
-              <button class="btn btn-soft" data-meows="UG" data-provider-logo="ugphone" data-stock-provider="ug">UGPhone — <span data-device-cost="UG">490</span> xu</button>
-              <button class="btn btn-soft" data-meows="UG2" data-provider-logo="ugphone" data-stock-provider="ug">UGPhone 2 — <span data-device-cost="UG2">300</span> xu</button>
+              <!-- Tạm ẩn mua UGPhone qua Meows -->
+              <button class="btn btn-soft" data-meows="UG" data-provider-logo="ugphone" data-stock-provider="ug" hidden style="display:none">UGPhone — <span data-device-cost="UG">490</span> xu</button>
+              <button class="btn btn-soft" data-meows="UG2" data-provider-logo="ugphone" data-stock-provider="ug" hidden style="display:none">UGPhone 2 — <span data-device-cost="UG2">300</span> xu</button>
               <button class="btn btn-soft" data-autobuy="vs" data-provider-logo="vsphone" data-stock-provider="vs">VSPhone — <span data-device-cost="VSA">150</span> xu</button>
             </div>
             <div id="meows-result" class="result-box hidden"></div>
@@ -885,8 +886,6 @@
       <label class="field">
         <span>Nguồn account</span>
         <select id="cmBuyProvider">
-          <option value="meows:UG">UGPhone</option>
-          <option value="meows:UG2">UGPhone 2</option>
           <option value="autobuy:vs">VSPhone</option>
           <option value="autobuy:vm">VMOS</option>
         </select>

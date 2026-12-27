@@ -913,6 +913,12 @@ function resetMeowsBuyCooldown() {
     meowsBuyBlockedReason = '';
 }
 
+/** Tạm ẩn mua UGPhone qua Meows: mặc định ẩn, đặt MEOWS_UG_PAUSED=0 để bật lại. */
+const MEOWS_UG_PAUSED_MESSAGE = 'Mua UGPhone qua Meows đang tạm ẩn.';
+function meowsUgPaused() {
+    return String(process.env.MEOWS_UG_PAUSED ?? '1') !== '0';
+}
+
 /**
  * Mua device qua Meows. Trả { account, password, token, userId, copyText, details, message }.
  * UmoCloud chạy nền: trả kind 'umocloud-task' kèm taskId để caller theo dõi,
@@ -927,6 +933,11 @@ async function buyMeows(provider, {
     const key = String(provider || '').toUpperCase();
     const config = MEOWS_BUY_CONFIG[key];
     if (!config) throw new Error('Provider không hợp lệ.');
+    if ((key === 'UG' || key === 'UG2') && meowsUgPaused()) {
+        const err = new Error(MEOWS_UG_PAUSED_MESSAGE);
+        err.expose = true;
+        throw err;
+    }
 
     const blocked = meowsBuyBlockedError();
     if (blocked) throw blocked;
@@ -2810,6 +2821,8 @@ module.exports = {
     HANAMI_OUT_OF_STOCK,
     MEOWS_UA,
     resetMeowsBuyCooldown,
+    meowsUgPaused,
+    MEOWS_UG_PAUSED_MESSAGE,
     CLOUD_NAMES,
     REG_COST,
     STOCK_ERROR_MESSAGE,

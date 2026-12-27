@@ -2085,7 +2085,7 @@ client.once('clientReady', async () => {
             .addUserOption(o => o.setName('user').setDescription('Thành viên cần bỏ ban').setRequired(false))
             .addStringOption(o => o.setName('id').setDescription('Hoặc ID Discord').setRequired(false))
             .addStringOption(o => o.setName('lydo').setDescription('Lý do').setRequired(false))
-    ].map(c => c.toJSON());
+    ].map(c => c.toJSON()).filter(c => !(c.name === 'asynctas' && services.meowsUgPaused()));
 
     try {
         const rest = new REST({ version: '10' }).setToken(process.env.DISCORD_TOKEN);
@@ -2236,8 +2236,10 @@ function buildRegPanel(ownerId) {
     const paidRow = new ActionRowBuilder().addComponents(
         regButton(`reg:vmos:${ownerId}`, `VMOS · ${prices.VM} xu`, ButtonStyle.Success, 'REG_EMOJI_VMOS', '🌐', false),
         regButton(`reg:vmos-auto:${ownerId}`, `VMOS · ${prices.VM} xu`, ButtonStyle.Success, 'REG_EMOJI_VMOS', '🌐', false),
-        regButton(`reg:meows-ug:${ownerId}`, `UGPhone · ${prices.UG} xu`, ButtonStyle.Primary, 'REG_EMOJI_UGPHONE', '🟢', false),
-        regButton(`reg:meows-ug2:${ownerId}`, `UGPhone 2 · ${prices.UG2} xu`, ButtonStyle.Primary, 'REG_EMOJI_UGPHONE', '🟢', false),
+        ...(services.meowsUgPaused() ? [] : [
+            regButton(`reg:meows-ug:${ownerId}`, `UGPhone · ${prices.UG} xu`, ButtonStyle.Primary, 'REG_EMOJI_UGPHONE', '🟢', false),
+            regButton(`reg:meows-ug2:${ownerId}`, `UGPhone 2 · ${prices.UG2} xu`, ButtonStyle.Primary, 'REG_EMOJI_UGPHONE', '🟢', false),
+        ]),
         regButton(`reg:vsphone:${ownerId}`, `VSPhone · ${prices.VSA || 150} xu`, ButtonStyle.Primary, 'REG_EMOJI_VSVIP', '💎', false)
     );
     const freeRow = new ActionRowBuilder().addComponents(
@@ -2463,6 +2465,10 @@ async function handleRegButton(interaction) {
     try {
         if (service === 'vmos-free') {
             await claimVmosFreeForUser(interaction, userId);
+            return;
+        }
+        if ((service === 'meows-ug' || service === 'meows-ug2') && services.meowsUgPaused()) {
+            await interaction.editReply({ content: `❌ ${services.MEOWS_UG_PAUSED_MESSAGE}` });
             return;
         }
         if (service === 'vmos') await regVmos(interaction, userId);
@@ -3873,6 +3879,9 @@ async function handleInteractionInner(interaction) {
     // LỆNH /asynctas (giữ handler alias cũ /meows) — mua UGPhone / UmoCloud.
     if (interaction.commandName === 'asynctas' || interaction.commandName === 'meows') {
         const provider = String(interaction.options.getString('provider') || '').toUpperCase();
+        if ((provider === 'UG' || provider === 'UG2') && services.meowsUgPaused()) {
+            return interaction.reply({ content: `❌ ${services.MEOWS_UG_PAUSED_MESSAGE}`, flags: MessageFlags.Ephemeral });
+        }
         const cost = economy.snapshot().deviceCosts[provider];
         if (!cost) return interaction.reply({ content: '❌ Dịch vụ không hợp lệ.', flags: MessageFlags.Ephemeral });
 

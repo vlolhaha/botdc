@@ -3094,6 +3094,10 @@ router.post('/api/device/meows', requireAuth, ah(async (req, res) => {
     const provider = String(req.body.provider || '').toUpperCase();
     // VSPhone account là luồng AutoBuy đã tách route riêng: giữ alias cũ.
     if (provider === 'VS') return buyVsphoneAccount(req, res);
+    // Tạm ẩn mua UGPhone qua Meows (bật lại bằng MEOWS_UG_PAUSED=0).
+    if ((provider === 'UG' || provider === 'UG2') && services.meowsUgPaused()) {
+        return res.status(400).json({ error: services.MEOWS_UG_PAUSED_MESSAGE });
+    }
     const cost = economy.snapshot().deviceCosts[provider];
     if (!cost) return res.status(400).json({ error: 'Dịch vụ không hợp lệ.' });
 

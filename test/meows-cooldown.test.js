@@ -2,7 +2,7 @@
 /**
  * Meows 401/429: cookie hết hạn phải báo rõ, 429 cooldown phải tự chờ rồi gửi lại.
  */
-const { test, after, before } = require('node:test');
+const { test, after, before, beforeEach } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('fs');
 const os = require('os');
@@ -19,6 +19,10 @@ const realFetch = global.fetch;
 
 before(async () => {
     await db.setKv('meows_cookie', '.COOKIESECURITY=test-token');
+});
+
+beforeEach(() => {
+    if (typeof services.resetMeowsBuyCooldown === 'function') services.resetMeowsBuyCooldown();
 });
 
 after(() => {
@@ -79,6 +83,25 @@ test('withStockMessage: giữ nguyên lỗi expose, lỗi thường vẫn che th
         /Cookie Meows không hợp lệ/);
     await assert.rejects(() => services.withStockMessage(async () => { throw new Error('raw provider error'); }),
         /Kho đang hết hàng/);
+});
+
+test('buyMeows: botBlocked 429 (khoá chống spam) thì không gọi lại Meows trong thời gian khoá', async () => {
+    let calls = 0;
+    const request = async () => {
+        calls += 1;
+        return {
+            ok: false, status: 429, source: 'direct', failures: [],
+            raw: JSON.stringify({
+                success: false, botBlocked: true, cooldown: false, waitSeconds: 600,
+                error: 'Phát hiện spam/auto mua quá nhanh. Tạm khóa quyền nhận máy trong 10 phút.',
+            }),
+        };
+    };
+    await assert.rejects(() => services.buyMeows('UG2', { request }), /tạm khoá|giới hạn tần suất/i);
+    assert.equal(calls, 1);
+    // Lần bấm tiếp theo bị chặn tại local, không gọi thêm Meows.
+    await assert.rejects(() => services.buyMeows('UG2', { request }), /tạm khoá mua máy/i);
+    assert.equal(calls, 1);
 });
 
 test('meows-shop: 429 cooldown chờ rồi gửi lại, mua Gmail vẫn thành công', async () => {

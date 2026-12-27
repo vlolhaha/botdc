@@ -261,7 +261,7 @@ async function regVmosAccount() {
         body: JSON.stringify({ clientId: crypto.randomUUID() }),
     });
     const data = await response.json();
-    if (!data.content) throw new Error('Không lấy được dữ liệu.');
+    if (!data.content) throw new Error('API get-key không trả tài khoản VMOS (kiểm tra APIKEY còn hạn).');
     const [mail, ...passParts] = data.content.split('|');
     return { account: mail, password: passParts.join('|'), copyText: data.content };
 }
@@ -866,7 +866,10 @@ function meowsApiError(response, data, raw) {
         if (status === 429) {
             const waitSeconds = Math.max(0, parseInt(data && data.waitSeconds, 10) || 0);
             const wait = waitSeconds > 0 ? ` Thử lại sau ${waitSeconds} giây.` : '';
-            return `Meows đang giới hạn tần suất (HTTP 429).${wait}${detail}`;
+            const prefix = data && data.botBlocked
+                ? 'Meows đang tạm khoá mua máy do chống spam'
+                : 'Meows đang giới hạn tần suất';
+            return `${prefix} (HTTP 429).${wait}${detail}`;
         }
         return `API trả HTTP ${status}${detail}`;
     }
@@ -886,6 +889,29 @@ function meowsApiError(response, data, raw) {
 }
 
 /**
+ * Meows khoá tạm khi phát hiện spam/auto mua quá nhanh (thường 10 phút).
+ * Ghi nhớ thời điểm mở khoá để các lần bấm tiếp theo không gọi Meows thêm
+ * (gọi tiếp chỉ kéo dài thời gian khoá và làm mọi user khác cũng lỗi).
+ */
+let meowsBuyBlockedUntil = 0;
+let meowsBuyBlockedReason = '';
+
+function meowsBuyBlockedError() {
+    const left = meowsBuyBlockedUntil - Date.now();
+    if (left <= 0) return null;
+    const seconds = Math.max(1, Math.ceil(left / 1000));
+    const err = new Error(`Meows đang tạm khoá mua máy, thử lại sau ${seconds} giây.${meowsBuyBlockedReason ? ` (${meowsBuyBlockedReason})` : ''}`);
+    err.expose = true;
+    return err;
+}
+
+// Chỉ dùng cho test: xoá trạng thái khoá tạm.
+function resetMeowsBuyCooldown() {
+    meowsBuyBlockedUntil = 0;
+    meowsBuyBlockedReason = '';
+}
+
+/**
  * Mua device qua Meows. Trả { account, password, token, userId, copyText, details, message }.
  * UmoCloud chạy nền: trả kind 'umocloud-task' kèm taskId để caller theo dõi,
  * hoặc chờ xong khi truyền waitMs (dùng cho bot Discord).
@@ -894,11 +920,14 @@ async function buyMeows(provider, {
     waitMs = 0,
     request = requestWithFallback,
     sleep = (ms) => new Promise(resolve => setTimeout(resolve, ms)),
-    maxCooldownRetries = 2,
+    maxCooldownRetries = 1,
 } = {}) {
     const key = String(provider || '').toUpperCase();
     const config = MEOWS_BUY_CONFIG[key];
     if (!config) throw new Error('Provider không hợp lệ.');
+
+    const blocked = meowsBuyBlockedError();
+    if (blocked) throw blocked;
 
     const cookie = await getMeowsCookie();
     if (!cookie) throw new Error('Admin chưa lưu cookie dịch vụ nhanh (Quản trị → Cookie).');
@@ -924,12 +953,21 @@ async function buyMeows(provider, {
         raw = result.raw;
         data = null;
         try { data = JSON.parse(raw); } catch (e) { /* giữ raw để báo lỗi */ }
-        // 429 cooldown = Meows CHƯA xử lý đơn: chờ đúng waitSeconds rồi gửi lại (không sợ mua trùng).
-        const cooldown = Number(result.status) === 429 && data && data.cooldown !== false;
-        if (cooldown && attempt < maxCooldownRetries) {
+        if (Number(result.status) === 429) {
             const waitSeconds = Math.max(1, parseInt(data && data.waitSeconds, 10) || 3);
-            await sleep(waitSeconds * 1000);
-            continue;
+            const botBlocked = !!(data && data.botBlocked);
+            // Khoá chống spam hoặc chờ lâu: dừng hẳn, ghi nhớ để không gọi tiếp.
+            if (botBlocked || waitSeconds > 5) {
+                meowsBuyBlockedUntil = Date.now() + waitSeconds * 1000;
+                meowsBuyBlockedReason = String((data && (data.error || data.message)) || '').slice(0, 160);
+                break;
+            }
+            // Cooldown ngắn (vd 2-3 giây): chỉ thử lại 1 lần sau đúng waitSeconds.
+            if (attempt < maxCooldownRetries && data && data.cooldown !== false) {
+                await sleep(waitSeconds * 1000);
+                continue;
+            }
+            break;
         }
         break;
     }
@@ -2769,6 +2807,7 @@ module.exports = {
     HANAMI_URL,
     HANAMI_OUT_OF_STOCK,
     MEOWS_UA,
+    resetMeowsBuyCooldown,
     CLOUD_NAMES,
     REG_COST,
     STOCK_ERROR_MESSAGE,

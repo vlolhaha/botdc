@@ -2585,6 +2585,8 @@ async function replyInteractionError(interaction, error) {
  */
 function guardInteractionAck(interaction) {
     if (!interaction.isChatInputCommand?.()) return () => {};
+    // Lệnh mở modal không được tự defer (đã defer thì không showModal được).
+    if (interaction.commandName === 'buycloud') return () => {};
     const originalDefer = interaction.deferReply.bind(interaction);
     const originalReply = interaction.reply.bind(interaction);
     const timer = setTimeout(() => {
@@ -4527,7 +4529,15 @@ async function handleInteractionInner(interaction) {
 
 // Bọc toàn bộ handler: lỗi ở bất kỳ lệnh/nút/modal nào cũng được phản hồi cho Discord.
 client.on('interactionCreate', interaction => handleInteraction(interaction)
-    .catch(error => replyInteractionError(interaction, error)));
+    .catch(error => {
+        // Interaction đã hết hạn/đã ack (10062): bỏ qua, không cố reply nữa (tránh spam lỗi).
+        const code = Number(error && (error.code || (error.rawError && error.rawError.code)));
+        if (code === 10062 || /Unknown interaction/i.test(String(error && error.message))) {
+            console.warn('[bot] interaction hết hạn (10062), bỏ qua:', interaction.commandName || interaction.customId || '?');
+            return null;
+        }
+        return replyInteractionError(interaction, error);
+    }));
 
 // Ban tạm: quét mỗi phút; chạy lại ngay khi bot ready để xử lý mục quá hạn lúc offline.
 setInterval(() => processTempBans().catch(e => console.error('[tban]', e.message)), 60 * 1000).unref?.();

@@ -1,6 +1,4 @@
 const { test, after, before } = require('node:test');
-// Test mua UG qua Meows: bật lại cờ tạm ẩn để test luồng mua.
-process.env.MEOWS_UG_PAUSED = '0';
 const assert = require('node:assert/strict');
 const fs = require('fs');
 const os = require('os');

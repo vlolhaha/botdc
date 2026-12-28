@@ -2829,6 +2829,11 @@ router.post('/api/device/buycloud', requireAuth, ah(async (req, res) => {
     if (busyUsers.has(key)) return res.status(409).json({ error: 'Bạn đang có thao tác khác, thử lại sau.' });
     busyUsers.add(key);
     try {
+        const debit = await db.tryDebitSpendable(key, cost);
+        if (!debit.ok) {
+            return res.status(400).json({ error: `Bạn không đủ xu (cần ${cost}). Số dư: ${debit.spendable} xu.` });
+        }
+
         // Xử lý từng backend cụ thể
         let result;
         if (backend === 'ctvm' && provider === 'VM') {
@@ -2855,7 +2860,13 @@ router.post('/api/device/buycloud', requireAuth, ah(async (req, res) => {
             if (backend !== 'autobuy' && !cloudId) return res.status(400).json({ error: 'Dịch vụ này chưa hỗ trợ provider đã chọn.' });
             result = backend === 'autobuy'
                 ? await autobuy.claim({ provider: provider.toLowerCase(), account: inputData })
-                : await services.buyHanami(cloudId, server, inputData);
+                : await services.buyHanami(cloudId, server, inputData).catch(async error => {
+                    console.error(`[buycloud] ${provider} lỗi:`, error.message);
+                    await db.creditSpent(key, debit).catch(() => {});
+                    const safeError = new Error(services.userFacingCloudMessage(error.message));
+                    safeError.status = error.status;
+                    throw safeError;
+                });
         }
         
         // Lỗi provider: hoàn xu. Trả lại đúng message provider trả về để biết lý do thật.
@@ -2865,7 +2876,7 @@ router.post('/api/device/buycloud', requireAuth, ah(async (req, res) => {
                 ? String(result.message).replace(/\s+/g, ' ').trim().slice(0, 300) : '';
             console.error(`[buycloud] ${provider} thất bại: ${raw || '(không có message)'}${result && result.outOfStock ? ' (hết máy)' : ''}`);
             return res.status(400).json({
-                error: raw || services.STOCK_ERROR_MESSAGE,
+                error: services.userFacingCloudMessage(raw || services.STOCK_ERROR_MESSAGE),
             });
         }
 
@@ -2875,7 +2886,7 @@ router.post('/api/device/buycloud', requireAuth, ah(async (req, res) => {
             itemId: `cloud-${provider.toLowerCase()}`,
             itemName: `${name} cloud claim`,
             price: cost,
-            accounts: result.copyText || result.message || inputData,
+            accounts: result.copyText || services.userFacingCloudMessage(result.message) || inputData,
         });
         // Tuỳ chọn "lấy link share" (mặc định BẬT ở form): lỗi share chỉ là
         // cảnh báo, KHÔNG làm hỏng giao dịch mua máy đã thành công.
@@ -2891,9 +2902,9 @@ router.post('/api/device/buycloud', requireAuth, ah(async (req, res) => {
         }
         res.json({
             ok: true,
-            message: result.message,
+            message: services.userFacingCloudMessage(result.message),
             provider: name,
-            backend,
+            ...(backend === 'hanami' ? {} : { backend }),
             server,
             cost,
             newBalance,
@@ -3111,10 +3122,6 @@ router.post('/api/device/meows', requireAuth, ah(async (req, res) => {
     const provider = String(req.body.provider || '').toUpperCase();
     // VSPhone account là luồng AutoBuy đã tách route riêng: giữ alias cũ.
     if (provider === 'VS') return buyVsphoneAccount(req, res);
-    // Tạm ẩn mua UGPhone qua Meows (bật lại bằng MEOWS_UG_PAUSED=0).
-    if ((provider === 'UG' || provider === 'UG2') && services.meowsUgPaused()) {
-        return res.status(400).json({ error: services.MEOWS_UG_PAUSED_MESSAGE });
-    }
     const cost = economy.snapshot().deviceCosts[provider];
     if (!cost) return res.status(400).json({ error: 'Dịch vụ không hợp lệ.' });
 

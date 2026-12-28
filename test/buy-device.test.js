@@ -16,10 +16,10 @@ after(() => {
     try { fs.rmSync(TMP_DB, { force: true }); } catch (e) { /* ignore */ }
 });
 
-test('Buy Device: VM/VS/UG đều dùng Hanami; CirroPlay/UMO/BB không còn', () => {
-    assert.deepEqual([...services.BUY_CLOUD_BACKENDS.VM], ['hanami']);
+test('Buy Device: backend hợp lệ theo provider; CirroPlay/UMO/BB không còn', () => {
+    assert.deepEqual([...services.BUY_CLOUD_BACKENDS.VM], ['hanami', 'ctvm']);
     assert.deepEqual([...services.BUY_CLOUD_BACKENDS.VS], ['hanami']);
-    assert.deepEqual([...services.BUY_CLOUD_BACKENDS.UG], ['hanami']);
+    assert.deepEqual([...services.BUY_CLOUD_BACKENDS.UG], ['hanami', 'ug']);
     assert.equal(services.BUY_CLOUD_BACKENDS.UMO, undefined);
     assert.equal(services.BUY_CLOUD_BACKENDS.BB, undefined);
 
@@ -42,8 +42,8 @@ test('Buy Device: VM/VS/UG đều dùng Hanami; CirroPlay/UMO/BB không còn', (
     const vs = services.parseBuyCloudChoice('VS', 'hanami');
     assert.equal(vs.backend, 'hanami');
 
-    // CTVM/AutoBuy không còn là backend hợp lệ của Buy Device.
-    assert.equal(services.parseBuyCloudChoice('VM', 'ctvm').backend, '');
+    // CTVM chỉ được chọn riêng cho VMOS; backend ngoài danh sách vẫn bị từ chối.
+    assert.equal(services.parseBuyCloudChoice('VM', 'ctvm').backend, 'ctvm');
     assert.equal(services.parseBuyCloudChoice('VM', 'autobuy').backend, '');
     assert.equal(services.parseBuyCloudChoice('VS', 'autobuy').backend, '');
 

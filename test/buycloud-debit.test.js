@@ -35,12 +35,12 @@ function buy(provider = 'UG', backend = 'hanami', inputData = '{"UGPHONE-Token":
     });
 }
 
-test('Hanami lỗi ok:false: hoàn xu, không mất tiền mà không có máy', async () => {
+test('Buy Device: ẩn tên backend trong lỗi trả về và hoàn xu', async () => {
     await setCoins(100);
-    services.buyHanami = async () => ({ ok: false, message: 'Hết máy', outOfStock: true });
+    services.buyHanami = async () => ({ ok: false, message: 'Hanami báo hết máy', outOfStock: true });
     await assert.rejects(
         () => buy(),
-        error => error.status === 400,
+        error => error.status === 400 && !/hanami/i.test(error.message) && /dịch vụ/i.test(error.message),
     );
     assert.equal(await db.getCoins(key), 100);
 });
@@ -52,13 +52,15 @@ test('Hanami throw/timeout: hoàn xu đúng 1 lần', async () => {
     assert.equal(await db.getCoins(key), 100);
 });
 
-test('Hanami thành công: chỉ trừ xu 1 lần', async () => {
+test('Buy Device: không lộ backend Hanami trong phản hồi và chỉ trừ xu 1 lần', async () => {
     await setCoins(100);
-    services.buyHanami = async () => ({ ok: true, message: 'Đã tạo máy' });
+    services.buyHanami = async () => ({ ok: true, message: 'Hanami đã tạo máy' });
     const data = await buy();
     assert.equal(data.ok, true);
     assert.equal(data.provider, 'UGPhone');
-    assert.equal(data.backend, 'hanami');
+    assert.equal(data.backend, undefined);
+    assert.doesNotMatch(data.message, /hanami/i);
+    assert.match(data.message, /dịch vụ/i);
     assert.equal(await db.getCoins(key), 90);
 });
 

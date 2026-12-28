@@ -1985,10 +1985,10 @@ client.once('clientReady', async () => {
         new SlashCommandBuilder().setName('buycloud').setDescription('Mua máy Cloud (mọi provider 10 xu)')
             .addStringOption(o => o.setName('provider').setDescription('Loại cloud').setRequired(true)
                 .addChoices(
-                    { name: 'VMOS (Hanami)', value: 'VM_HANAMI' },
+                    { name: 'VMOS', value: 'VM_HANAMI' },
                     { name: 'VMOS (CTVM)', value: 'VM_CTVM' },
                     { name: 'VSPhone', value: 'VS_HANAMI' },
-                    { name: 'UGPhone (Hanami)', value: 'UG_HANAMI' },
+                    { name: 'UGPhone', value: 'UG_HANAMI' },
                     { name: 'UGPhone (UG)', value: 'UG' }
                 ))
             .addStringOption(o => o.setName('server').setDescription('Khu vực (bắt buộc với UGPhone)').setRequired(false)
@@ -2180,7 +2180,7 @@ client.once('clientReady', async () => {
             .addUserOption(o => o.setName('user').setDescription('Thành viên cần bỏ ban').setRequired(false))
             .addStringOption(o => o.setName('id').setDescription('Hoặc ID Discord').setRequired(false))
             .addStringOption(o => o.setName('lydo').setDescription('Lý do').setRequired(false))
-    ].map(c => c.toJSON()).filter(c => !(c.name === 'asynctas' && services.meowsUgPaused()));
+    ].map(c => c.toJSON());
 
     try {
         const rest = new REST({ version: '10' }).setToken(process.env.DISCORD_TOKEN);
@@ -2264,7 +2264,7 @@ async function handleBuycloudModal(interaction) {
             await db.creditSpent(userId, debit).catch(() => {});
             const raw = result.message ? String(result.message).replace(/\s+/g, ' ').trim().slice(0, 300) : '';
             console.error(`[buycloud] ${provider} thất bại: ${raw || '(không có message)'}${result.outOfStock ? ' (hết máy)' : ''}`);
-            return await interaction.editReply({ content: `❌ ${raw || services.STOCK_ERROR_MESSAGE}` });
+            return await interaction.editReply({ content: `❌ ${services.userFacingCloudMessage(raw || services.STOCK_ERROR_MESSAGE)}` });
         }
         
         // Trừ xu có điều kiện trước khi gọi provider (Vcoin trước, rồi coin); hoàn đúng ví nếu lỗi.
@@ -2273,8 +2273,8 @@ async function handleBuycloudModal(interaction) {
         if (!debit.ok) return await interaction.editReply({ content: `❌ Không đủ xu (cần ${cost}). Số dư: ${debit.spendable} xu.` });
         
         const newBalance = debit.spendable;
-        let backendText = backend === 'ctvm' ? ' (CTVM)' : backend === 'ug' ? ' (UG)' : backend === 'hanami' ? ' (Hanami)' : '';
-        let content = `✅ **Mua ${CLOUD_NAMES[provider] || provider}${backendText} thành công!** Đã trừ ${cost} xu (còn ${newBalance} xu).\n${result.message}`;
+        let backendText = backend === 'ctvm' ? ' (CTVM)' : backend === 'ug' ? ' (UG)' : '';
+        let content = `✅ **Mua ${CLOUD_NAMES[provider] || provider}${backendText} thành công!** Đã trừ ${cost} xu (còn ${newBalance} xu).\n${services.userFacingCloudMessage(result.message)}`;
         
         // Tuỳ chọn lấy link share: lỗi share chỉ cảnh báo, giao dịch mua vẫn thành công.
         // Chỉ VM/VS lấy được link share; UGPhone thì không.
@@ -2295,7 +2295,9 @@ async function handleBuycloudModal(interaction) {
         await interaction.editReply({ content: content.slice(0, 1900) });
     } catch (error) {
         console.error('[buycloud] lỗi:', error, error.cause);
-        await interaction.editReply({ content: `❌ Lỗi kết nối: ${error.message}${error.cause ? ' - ' + (error.cause.code || error.cause.message) : ''}` });
+        const safeMessage = services.userFacingCloudMessage(error.message);
+        const safeCause = error.cause ? services.userFacingCloudMessage(error.cause.code || error.cause.message) : '';
+        await interaction.editReply({ content: `❌ Lỗi kết nối: ${safeMessage}${safeCause ? ' - ' + safeCause : ''}` });
     }
 }
 
@@ -2353,10 +2355,8 @@ function buildRegPanel(ownerId) {
     const paidRow = new ActionRowBuilder().addComponents(
         regButton(`reg:vmos:${ownerId}`, `VMOS · ${prices.VM} xu`, ButtonStyle.Success, 'REG_EMOJI_VMOS', '🌐', false),
         regButton(`reg:vmos-auto:${ownerId}`, `VMOS · ${prices.VM} xu`, ButtonStyle.Success, 'REG_EMOJI_VMOS', '🌐', false),
-        ...(services.meowsUgPaused() ? [] : [
-            regButton(`reg:meows-ug:${ownerId}`, `UGPhone · ${prices.UG} xu`, ButtonStyle.Primary, 'REG_EMOJI_UGPHONE', '🟢', false),
-            regButton(`reg:meows-ug2:${ownerId}`, `UGPhone 2 · ${prices.UG2} xu`, ButtonStyle.Primary, 'REG_EMOJI_UGPHONE', '🟢', false),
-        ]),
+        regButton(`reg:meows-ug:${ownerId}`, `UGPhone · ${prices.UG} xu`, ButtonStyle.Primary, 'REG_EMOJI_UGPHONE', '🟢', false),
+        regButton(`reg:meows-ug2:${ownerId}`, `UGPhone 2 · ${prices.UG2} xu`, ButtonStyle.Primary, 'REG_EMOJI_UGPHONE', '🟢', false),
         regButton(`reg:vsphone:${ownerId}`, `VSPhone · ${prices.VSA || 150} xu`, ButtonStyle.Primary, 'REG_EMOJI_VSVIP', '💎', false)
     );
     const freeRow = new ActionRowBuilder().addComponents(
@@ -2582,10 +2582,6 @@ async function handleRegButton(interaction) {
     try {
         if (service === 'vmos-free') {
             await claimVmosFreeForUser(interaction, userId);
-            return;
-        }
-        if ((service === 'meows-ug' || service === 'meows-ug2') && services.meowsUgPaused()) {
-            await interaction.editReply({ content: `❌ ${services.MEOWS_UG_PAUSED_MESSAGE}` });
             return;
         }
         if (service === 'vmos') await regVmos(interaction, userId);
@@ -3996,9 +3992,6 @@ async function handleInteractionInner(interaction) {
     // LỆNH /asynctas (giữ handler alias cũ /meows) — mua UGPhone / UmoCloud.
     if (interaction.commandName === 'asynctas' || interaction.commandName === 'meows') {
         const provider = String(interaction.options.getString('provider') || '').toUpperCase();
-        if ((provider === 'UG' || provider === 'UG2') && services.meowsUgPaused()) {
-            return interaction.reply({ content: `❌ ${services.MEOWS_UG_PAUSED_MESSAGE}`, flags: MessageFlags.Ephemeral });
-        }
         const cost = economy.snapshot().deviceCosts[provider];
         if (!cost) return interaction.reply({ content: '❌ Dịch vụ không hợp lệ.', flags: MessageFlags.Ephemeral });
 

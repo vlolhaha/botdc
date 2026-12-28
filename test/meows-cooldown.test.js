@@ -1,6 +1,4 @@
 'use strict';
-// Test mua UG qua Meows: bật lại cờ tạm ẩn để test luồng mua.
-process.env.MEOWS_UG_PAUSED = '0';
 /**
  * Meows 401/429: cookie hết hạn phải báo rõ, 429 cooldown phải tự chờ rồi gửi lại.
  */

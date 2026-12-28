@@ -138,12 +138,12 @@ test('fallback stream: không bịa endpoint, chỉ trả hướng dẫn kèm m�
     assert.match(guidance.message, /chưa có API/);
 });
 
-test('mua TÀI KHOẢN UG vẫn qua Meows; Buy Device UG dùng Hanami, không còn KingDev', () => {
+test('mua TÀI KHOẢN UG vẫn qua Meows; Buy Device không còn dùng KingDev', () => {
     // Mua account: giữ nguyên luồng Meows.
     assert.equal(typeof services.buyMeowsUgTrial, 'function');
     assert.equal(services.MEOWS_COSTS.UG, 490);
     // Buy Device: UG chuyển sang Hanami (cloud_id "UG").
-    assert.deepEqual([...services.BUY_CLOUD_BACKENDS.UG], ['hanami']);
+    assert.deepEqual([...services.BUY_CLOUD_BACKENDS.UG], ['hanami', 'ug']);
     assert.equal(services.parseBuyCloudChoice('UG', 'kingdev').backend, '');
     assert.equal(services.hanamiCloudId('UG'), 'UG');
     // Module KingDev vẫn giữ cho code cũ nhưng không còn UI Buy Device.

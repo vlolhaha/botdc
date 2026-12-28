@@ -46,7 +46,7 @@ function buy(body = {}) {
 test('Hanami + share BẬT: mua thành công, share 12h, trả link, chỉ trừ xu 1 lần', async () => {
     const data = await buy({ share: true, shareHours: 12 });
     assert.equal(data.ok, true);
-    assert.equal(data.backend, 'hanami');
+    assert.equal(data.backend, undefined);
     assert.equal(data.share.ok, true);
     assert.equal(data.share.link, 'https://share.example/abc');
     assert.deepEqual(shareCalls, [{ provider: 'vm', account: 'a@b.c|pass', shareHours: 12 }]);
@@ -75,7 +75,7 @@ test('Provider UG: mua qua Hanami, bỏ qua share (chỉ VM/VS)', async () => {
     const data = await buy({ provider: 'UG', backend: 'hanami', server: 'SG', inputData: '{"UGPHONE-Token":"t"}', share: true });
     assert.equal(data.ok, true);
     assert.equal(data.provider, 'UGPhone');
-    assert.equal(data.backend, 'hanami');
+    assert.equal(data.backend, undefined);
     assert.equal(data.share.skipped, true);
     assert.equal(shareCalls.length, 0);
 });

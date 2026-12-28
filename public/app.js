@@ -6716,6 +6716,11 @@ async function loadStatusProxy() {
     const toggle = $('#admin-hanami-proxy-toggle');
     if (toggle) toggle.checked = !!hp.enabled;
   } catch (e) { /* bỏ qua: giữ trạng thái hiện tại */ }
+  try {
+    const tor = await api('/api/admin/meows-tor');
+    const toggle = $('#admin-meows-tor-toggle');
+    if (toggle) toggle.checked = !!tor.enabled;
+  } catch (e) { /* bỏ qua: giữ trạng thái hiện tại */ }
   const pill = $('#status-proxy-source');
   const active = data.envProxy || data.proxy;
   setText(pill, active ? active : t('admin.noProxy'));
@@ -7257,6 +7262,20 @@ $('#admin-hanami-proxy-toggle')?.addEventListener('change', async e => {
     const data = await api('/api/admin/hanami-proxy', { method: 'POST', body: JSON.stringify({ enabled: wanted }) });
     toggle.checked = !!data.enabled;
     toast(t(data.enabled ? 'admin.hanamiProxyOn' : 'admin.hanamiProxyOff'));
+  } catch (err) {
+    toggle.checked = !wanted;
+    toast(err.message, 'error');
+  } finally { toggle.disabled = false; }
+});
+
+$('#admin-meows-tor-toggle')?.addEventListener('change', async e => {
+  const toggle = e.currentTarget;
+  const wanted = !!toggle.checked;
+  toggle.disabled = true;
+  try {
+    const data = await api('/api/admin/meows-tor', { method: 'POST', body: JSON.stringify({ enabled: wanted }) });
+    toggle.checked = !!data.enabled;
+    toast(data.enabled ? 'Tor đã bật' : 'Tor đã tắt');
   } catch (err) {
     toggle.checked = !wanted;
     toast(err.message, 'error');

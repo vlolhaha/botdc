@@ -26,14 +26,23 @@ const GROUP_NAME = 'Gmail';
 // Có thể ép subType mặc định bằng service_name (ví dụ MEOWS_SHOP_SUBTYPE="Gmail thường").
 const SUBTYPE_ENV = 'MEOWS_SHOP_SUBTYPE';
 const ITEM_NAME = 'Gmail Domain live 1h-2h (có hộp thư/box)';
+// subType mặc định lấy Google Workspace (Gmail Domain live random 10 min - 24h).
+// API /api/buy/24 trả account_info từ /api/history-order-accounts/<orderId>.
+const WORKSPACE_SUBTYPE = 'Gmail Domain 🔥 live random 10 min - 24h 🔥Trùng dv🔥';
 // Mô tả hiển thị trong Shop (chỉ là text, không ảnh hưởng luồng mua).
 const ITEM_DESCRIPTION = [
-    'Tài khoản Gmail giao tự động.',
+    'Tài khoản Google Workspace (Gmail Domain) giao tự động.',
     'Định dạng: Email|Mật khẩu.',
-    'Chọn loại Gmail (subType) theo giá và tồn kho hiển thị.',
+    'Mặc định mua loại Gmail Domain live random 10 min - 24h; có thể đổi subType theo giá và tồn kho.',
     'Sau khi thanh toán, hệ thống chờ API trả tài khoản rồi lưu vào Lịch sử đơn hàng.',
 ].join('\n');
 const LEGACY_DESCRIPTIONS = [
+    [
+        'Tài khoản Gmail giao tự động.',
+        'Định dạng: Email|Mật khẩu.',
+        'Chọn loại Gmail (subType) theo giá và tồn kho hiển thị.',
+        'Sau khi thanh toán, hệ thống chờ API trả tài khoản rồi lưu vào Lịch sử đơn hàng.',
+    ].join('\n'),
     [
         'Tài khoản Gmail giao tự động từ API Meows.',
         'Định dạng: Email|Mật khẩu.',
@@ -72,9 +81,24 @@ function isApiItemId(id) {
 
 function rowsFrom(data) {
     if (Array.isArray(data)) return data;
-    if (data && Array.isArray(data.data)) return data.data;
-    if (data && Array.isArray(data.items)) return data.items;
+    if (!data || typeof data !== 'object') return [];
+    for (const key of ['data', 'items', 'orders', 'list', 'records']) {
+        if (Array.isArray(data[key])) return data[key];
+    }
+    if (data.data && typeof data.data === 'object') return rowsFrom(data.data);
     return [];
+}
+
+/** Đọc account_info từ 1 dòng history: chuỗi, nhiều dòng, mảng hoặc object. */
+function accountStrings(row) {
+    if (!row || typeof row !== 'object') return [];
+    const raw = row.account_info !== undefined ? row.account_info : row.account;
+    if (Array.isArray(raw)) return raw.map(x => String(x || '').trim()).filter(Boolean);
+    if (raw && typeof raw === 'object') {
+        return [raw.account_info, raw.account, raw.email, raw.login]
+            .map(x => String(x || '').trim()).filter(Boolean);
+    }
+    return String(raw || '').split(/\r?\n/).map(x => x.trim()).filter(Boolean);
 }
 
 function parseCount(value) {
@@ -123,6 +147,13 @@ async function apiRequest(pathname, {
         else if (auth !== 'optional') throw new Error('Admin chưa lưu cookie dịch vụ (Quản trị → Cookie).');
     }
 
+    // Mua/history bắt buộc dùng đúng cookie: KHÔNG đi qua reader (xoá Cookie)
+    // hay www.meows.vn (khác domain với cookie meows.vn).
+    const authenticated = auth !== false && auth !== 'optional';
+    const sources = authenticated
+        ? { includeReader: false, includeWww: false }
+        : { includeReader, includeWww: true };
+
     let result;
     let data = null;
     for (let attempt = 0; ; attempt += 1) {
@@ -132,7 +163,7 @@ async function apiRequest(pathname, {
             body: body ? JSON.stringify(body) : undefined,
             signal: AbortSignal.timeout(timeout),
             timeout,
-        }, { includeReader, includeWww: true });
+        }, sources);
         data = null;
         try { data = JSON.parse(result.raw); } catch (e) { /* giữ raw để báo lỗi */ }
         // 429 cooldown = Meows CHƯA xử lý đơn: chờ waitSeconds rồi gửi lại.
@@ -242,8 +273,9 @@ function findSubType(subTypes, name) {
 }
 
 /**
- * Chọn subType để mua. requested rỗng thì dùng MEOWS_SHOP_SUBTYPE, sau đó tới
- * subType khớp tên mặt hàng cũ, cuối cùng là subType rẻ nhất còn hàng.
+ * Chọn subType để mua. requested rỗng thì dùng MEOWS_SHOP_SUBTYPE, sau đó ưu tiên
+ * Google Workspace (Gmail Domain live random 10 min - 24h), rồi tên mặt hàng cũ,
+ * cuối cùng là subType rẻ nhất còn hàng.
  */
 function resolveSubType(info, requested, { itemName } = {}) {
     const subTypes = Array.isArray(info && info.subTypes) ? info.subTypes : (Array.isArray(info) ? info : []);
@@ -256,6 +288,17 @@ function resolveSubType(info, requested, { itemName } = {}) {
         if (row.stock < 1) throw new Error(`Loại Gmail "${row.serviceName}" đã hết hàng.`);
         return row;
     }
+
+    const workspace = findSubType(subTypes, WORKSPACE_SUBTYPE);
+    if (workspace && workspace.stock > 0) return workspace;
+    const workspaceLike = subTypes.find(row => {
+        if (row.stock < 1) return false;
+        const name = normalizeName(row.serviceName);
+        return name.includes('gmaildomain') && (
+            name.includes('10min') || name.includes('24h') || name.includes('trungdv') || name.includes('workspace')
+        );
+    });
+    if (workspaceLike) return workspaceLike;
 
     const needle = normalizeName(itemName || ITEM_NAME);
     if (needle) {
@@ -361,11 +404,9 @@ async function placeBuy(quantity, serviceName) {
 /** Phòng khi API mua trả tài khoản ngay trong response (hiện tại thì không). */
 function accountsFromBuy(data) {
     const rows = rowsFrom(data);
-    const accounts = rows
-        .map(row => String(row && (row.account_info || row.account) || '').trim())
-        .filter(Boolean);
+    const accounts = rows.flatMap(accountStrings);
     const single = data && (data.account_info || data.account);
-    if (!accounts.length && single) accounts.push(String(single).trim());
+    if (!accounts.length && single) accounts.push(...accountStrings({ account_info: single }));
     return accounts;
 }
 
@@ -373,13 +414,10 @@ async function fetchHistory(orderId) {
     const id = encodeURIComponent(orderId);
     const data = await apiRequest(`/api/history-order-accounts/${id}`, {
         timeout: 30000,
-        includeReader: true,
         referer: `${API_BASE}/client/history/order/${id}`,
     });
     const rows = rowsFrom(data);
-    const accounts = rows
-        .map(row => String(row && (row.account_info || row.account) || '').trim())
-        .filter(Boolean);
+    const accounts = rows.flatMap(accountStrings);
     return { rows, accounts, data };
 }
 
@@ -615,6 +653,7 @@ module.exports = {
     GROUP_ID,
     GROUP_NAME,
     SUBTYPE_ENV,
+    WORKSPACE_SUBTYPE,
     ITEM_NAME,
     ITEM_DESCRIPTION,
     PRICE,

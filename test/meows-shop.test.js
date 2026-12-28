@@ -12,6 +12,7 @@ delete process.env.MEOWS_SHOP_SUBTYPE;
 
 const db = require('../database');
 const meows = require('../meows-shop');
+const services = require('../services');
 
 const realFetch = global.fetch;
 
@@ -246,4 +247,78 @@ test('startPurchase: subType không tồn tại thì không gọi API mua', asyn
         /Không có loại Gmail/,
     );
     assert.equal(called, false);
+});
+
+test('normalizeMeowsCookie: giữ nguyên toàn bộ header Cookie, tương thích token đơn lẻ', () => {
+    const full = 'Cookie: .COOKIESECURITY=tok123; session=sess456; cf_clearance=cf789';
+    assert.equal(
+        services.normalizeMeowsCookie(full),
+        '.COOKIESECURITY=tok123; session=sess456; cf_clearance=cf789',
+    );
+    assert.equal(services.normalizeMeowsCookie('.COOKIESECURITY=tok123'), '.COOKIESECURITY=tok123');
+    assert.equal(services.normalizeMeowsCookie('tok123'), '.COOKIESECURITY=tok123');
+    assert.equal(services.normalizeMeowsCookie('Cookie: tok123'), '.COOKIESECURITY=tok123');
+    assert.equal(services.normalizeMeowsCookie('  '), '');
+});
+
+test('resolveSubType: mặc định chọn Google Workspace (Gmail Domain 10 min - 24h) thay vì loại rẻ nhất', () => {
+    const subTypes = [
+        { serviceName: 'Gmail thường', stock: 99, price: 100 },
+        { serviceName: meows.WORKSPACE_SUBTYPE, stock: 3, price: 3000 },
+    ];
+    assert.equal(meows.resolveSubType({ subTypes }, '').serviceName, meows.WORKSPACE_SUBTYPE);
+    // Hết hàng thì mới rơi về loại còn hàng rẻ nhất.
+    subTypes[1].stock = 0;
+    assert.equal(meows.resolveSubType({ subTypes }, '').serviceName, 'Gmail thường');
+});
+
+test('startPurchase: đúng curl AUTH Cookie + POST /api/buy/24 Workspace + history .data[].account_info', async () => {
+    const rawCookie = 'a=1; .COOKIESECURITY=tok; cf_clearance=xyz';
+    await db.setKv('meows_cookie', rawCookie);
+    const calls = mockFetch(url => {
+        if (url === 'https://meows.vn/api/buy/24') {
+            return { body: { orderId: 'WS-ORD-1', success: true } };
+        }
+        if (url === 'https://meows.vn/api/history-order-accounts/WS-ORD-1') {
+            return {
+                body: {
+                    success: true,
+                    data: [{ order_id: 'WS-ORD-1', account_info: 'workspace.user@domain.com|Pass123!' }],
+                },
+            };
+        }
+        return { body: {}, status: 404 };
+    });
+
+    const subTypes = [
+        { serviceName: 'Gmail thường', stock: 50, price: 100 },
+        { serviceName: meows.WORKSPACE_SUBTYPE, stock: 4, price: 3000 },
+    ];
+    const result = await meows.startPurchase({
+        item: ITEM, quantity: 1, user: { id: 'u-ws', username: 'ws' },
+        total: 300, unitPrice: 300, subTypes, itemName: ITEM.name,
+        timeoutMs: 0, intervalMs: 100,
+    });
+    assert.equal(result.pending, false);
+    assert.equal(result.orderId, 'WS-ORD-1');
+    assert.deepEqual(result.accounts, ['workspace.user@domain.com|Pass123!']);
+
+    const buyCall = calls.find(c => c.url === 'https://meows.vn/api/buy/24');
+    assert.ok(buyCall, 'phải gọi đúng POST https://meows.vn/api/buy/24');
+    assert.equal(buyCall.options.method, 'POST');
+    assert.equal(buyCall.options.headers['Content-Type'], 'application/json');
+    assert.equal(buyCall.options.headers.Cookie, rawCookie);
+    assert.deepEqual(JSON.parse(buyCall.options.body), {
+        quantity: 1,
+        subType: meows.WORKSPACE_SUBTYPE,
+    });
+    const historyCall = calls.find(c => c.url === 'https://meows.vn/api/history-order-accounts/WS-ORD-1');
+    assert.ok(historyCall, 'phải gọi GET /api/history-order-accounts/<orderId>');
+    assert.equal(historyCall.options.headers.Cookie, rawCookie);
+    assert.equal(calls.filter(c => /r\.jina\.ai|www\.meows\.vn/.test(c.url)).length, 0);
+
+    const rows = await db.getPurchasesByUser('u-ws', 10);
+    assert.equal(rows.length, 1);
+    assert.equal(rows[0].accounts, 'workspace.user@domain.com|Pass123!');
+    assert.equal(rows[0].api_order_id, 'WS-ORD-1');
 });

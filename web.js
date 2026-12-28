@@ -4180,13 +4180,13 @@ router.get('/api/admin/meows/cookie', requireAdmin, ah(async (req, res) => {
         cookie: cookie || '',
         configured: Boolean(cookie),
         updatedAt: (await db.getKv('meows_cookie_updated_at')) || null,
-        format: '.COOKIESECURITY=<cookie>',
+        format: 'Cookie: <toàn bộ cookie của meows.vn>',
     });
 }));
 
 router.post('/api/admin/meows/cookie', requireAdmin, ah(async (req, res) => {
     const cookie = services.normalizeMeowsCookie(req.body.cookie);
-    if (!cookie) return res.status(400).json({ error: 'Nhập cookie (có thể dán cả .COOKIESECURITY=...).' });
+    if (!cookie) return res.status(400).json({ error: 'Nhập cookie (có thể dán cả header Cookie: ...).' });
     await db.setKv(services.MEOWS_COOKIE_KEY, cookie);
     const updatedAt = new Date().toISOString();
     await db.setKv('meows_cookie_updated_at', updatedAt);

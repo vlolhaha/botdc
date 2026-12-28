@@ -680,15 +680,19 @@ async function buyUgTrial(sessionCookie, region = 'SG', {
 
 // ==================== MEOWS (UGPhone / UmoCloud) ====================
 
-/** Chấp nhận token thường, `.COOKIESECURITY=...` hoặc cả header Cookie đầy đủ. */
+/**
+ * Giữ nguyên header Cookie đầy đủ (có thể gồm nhiều cookie: .COOKIESECURITY,
+ * session, cf_clearance...), chỉ bỏ tiền tố "Cookie:" và khoảng trắng thừa.
+ * Nếu admin chỉ dán 1 token không có dấu '=' thì tương thích cũ: .COOKIESECURITY=<token>.
+ */
 function normalizeMeowsCookie(value) {
-    let raw = String(value || '').trim().replace(/^Cookie\s*:\s*/i, '');
+    const raw = String(value || '').replace(/[\r\n]+/g, ' ').trim().replace(/^Cookie\s*:\s*/i, '').trim();
     if (!raw) return '';
-    const match = /(?:^|;\s*)\.COOKIESECURITY\s*=\s*([^;]+)/i.exec(raw);
-    const token = match
-        ? match[1].trim()
-        : raw.replace(/^\.COOKIESECURITY\s*=\s*/i, '').trim();
-    return token ? `.COOKIESECURITY=${token}` : '';
+    if (!raw.includes('=')) {
+        const token = raw.replace(/^\.COOKIESECURITY\s*=?\s*/i, '').trim();
+        return token ? `.COOKIESECURITY=${token}` : '';
+    }
+    return raw.split(';').map(part => part.trim()).filter(Boolean).join('; ');
 }
 
 async function getMeowsCookie() {

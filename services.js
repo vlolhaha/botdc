@@ -4,7 +4,6 @@
 const crypto = require('crypto');
 const nodeFetch = require('node-fetch');
 const { SocksProxyAgent } = require('socks-proxy-agent');
-const HttpsProxyAgent = require('https-proxy-agent');
 const db = require('./database');
 const storage = require('./sql-store');
 

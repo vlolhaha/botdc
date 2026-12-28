@@ -1614,6 +1614,11 @@ function proxyKeyHeaders() {
 }
 
 async function getProxyUrl() {
+    // Tor toggle: bật bằng env MEOWS_USE_TOR=1 hoặc KV meows_use_tor = '1'
+    const useTor = String(process.env.MEOWS_USE_TOR || '').trim() === '1'
+        || (await db.getKv('meows_use_tor').catch(() => '') === '1');
+    if (useTor) return 'socks5h://127.0.0.1:9050';
+
     const fromEnv = normalizeStatusProxy(process.env.MEOWS_API_PROXY || process.env.MEOWS_STATUS_PROXY);
     if (fromEnv) return fromEnv;
     try {

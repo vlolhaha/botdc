@@ -4715,6 +4715,20 @@ router.post('/api/admin/hanami-proxy', requireAdmin, ah(async (req, res) => {
     res.json({ ok: true, enabled });
 }));
 
+// Công tắc Tor cho Meows (KV meows_use_tor). Khi bật, request đi qua Tor SOCKS5 (127.0.0.1:9050).
+router.get('/api/admin/meows-tor', requireAdmin, ah(async (req, res) => {
+    const val = await db.getKv('meows_use_tor').catch(() => '');
+    res.json({ enabled: val === '1' });
+}));
+
+router.post('/api/admin/meows-tor', requireAdmin, ah(async (req, res) => {
+    const raw = req.body && req.body.enabled;
+    const enabled = raw === true || raw === 1 || raw === '1' || raw === 'true' || raw === 'on';
+    await db.setKv('meows_use_tor', enabled ? '1' : '0');
+    hook('web:admin:meows-tor', { enabled, by: req.webUser.id });
+    res.json({ ok: true, enabled });
+}));
+
 // ==================== ADMIN: PLUGIN ====================
 router.get('/api/admin/plugins', requireAdmin, ah(async (req, res) => {
     const rows = await db.getPlugins();

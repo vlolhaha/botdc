@@ -533,6 +533,10 @@ async function getCtvmHealth({
 const UG_DEFAULT_BASE = 'https://ug-production-2f103cfe.up.railway.app';
 const UG_TIMEOUT_MS = 60000;
 const UG_BACKUP_BASE = 'https://ug-production-472d48be.up.railway.app';
+const UG_EXTRA_BASES = [
+    'https://ug-production-2bd0b107.up.railway.app',
+    'https://ug-production-3d5b4c86.up.railway.app',
+];
 // Key ưu tiên lưu trong Admin → Cookie, fallback env UG_API_KEY.
 const UG_API_KEY_KV = 'ug_api_key';
 

@@ -218,65 +218,27 @@ async function getMeowsOrderHistory(orderId) {
 /**
  * Mua account khi có user mua (bypass bot detection)
  */
+const meowsBatch = require('./meows-batch');
+
+/**
+ * Mua account từ Meows khi có user mua — dùng antispam batcher.
+ * Gộp nhiều user mua cùng lúc thành 1 request API mua số lượng tổng hợp,
+ * tránh rate-limit/antibot của Meows.
+ */
 async function buyMeowsAccountWhenUserBuys(groupId, quantity, subType, userId) {
-    console.log(`[Meows] User ${userId} is buying account...`);
+    console.log(`[Meows] User ${userId} enqueue buy: groupId=${groupId}, quantity=${quantity}, subType=${subType}`);
     
     try {
-        // Bước 1: Gửi đơn hàng
-        console.log(`[Meows] User ${userId} submitting order...`);
-        const orderResult = await buyMeowsAccount(groupId, quantity, subType);
+        const result = await meowsBatch.enqueueBuyMeows({ groupId, subType, quantity, userId });
         
-        if (!orderResult.ok) {
-            throw new Error(orderResult.message || 'Failed to submit order');
-        }
+        console.log(`[Meows] User ${userId} purchase done: ${result.accounts?.length || 0} accounts`);
         
-        const orderId = orderResult.data?.orderId;
-        if (!orderId) {
-            throw new Error('No orderId returned from Meows API');
-        }
-        
-        console.log(`[Meows] User ${userId} order submitted: ${orderId}`);
-        
-        // Bước 2: Chờ và lấy thông tin account
-        console.log(`[Meows] User ${userId} waiting for account...`);
-        
-        let attempts = 0;
-        const maxAttempts = 12; // Tối đa 12 lần kiểm tra (~2 phút) — tránh gọi API liên tục bị rate-limit
-        
-        while (attempts < maxAttempts) {
-            await new Promise(resolve => setTimeout(resolve, 15000)); // Chờ 15 giây giữa các lần kiểm tra
-            
-            attempts++;
-            console.log(`[Meows] User ${userId} checking account status (attempt ${attempts}/${maxAttempts})...`);
-            
-            try {
-                const historyResult = await getMeowsOrderHistory(orderId);
-                
-                if (historyResult.ok && historyResult.data?.accounts?.length > 0) {
-                    const accounts = historyResult.data.accounts;
-                    console.log(`[Meows] User ${userId} received accounts: ${accounts.length}`);
-                    
-                    return {
-                        ok: true,
-                        orderId,
-                        accounts,
-                        message: `Mua account thành công cho user ${userId}`,
-                    };
-                }
-                
-                if (historyResult.data?.error) {
-                    throw new Error(historyResult.data.error);
-                }
-                
-            } catch (error) {
-                console.log(`[Meows] User ${userId} check failed:`, error.message);
-                
-                if (attempts >= maxAttempts) {
-                    throw new Error(`Timeout waiting for accounts after ${maxAttempts} attempts`);
-                }
-            }
-        }
-        
+        return {
+            ok: true,
+            orderId: result.orderId,
+            accounts: result.accounts,
+            message: result.message || `Mua account thành công cho user ${userId}`,
+        };
     } catch (error) {
         console.error(`[Meows] Error buying account for user ${userId}:`, error);
         throw error;

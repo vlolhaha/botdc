@@ -3099,6 +3099,7 @@ module.exports = {
     HANAMI_URL,
     HANAMI_OUT_OF_STOCK,
     MEOWS_UA,
+    rotateMeowsUa,
     resetMeowsBuyCooldown,
     userFacingCloudMessage,
     CLOUD_NAMES,

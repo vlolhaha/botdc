@@ -56,7 +56,7 @@ test('Hanami internal endpoint is limited to VMOS and requires a user token', as
         userToken: '', request: async () => { throw new Error('must not call API'); },
     });
     assert.equal(missing.ok, false);
-    assert.match(missing.message, /HANAMI_INTERNAL_USER_TOKEN/);
+    assert.match(missing.message, /khoá dịch vụ/);
 });
 
 test('Hanami internal endpoint reports malformed upstream response safely', async () => {

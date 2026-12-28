@@ -4,8 +4,23 @@
 const crypto = require('crypto');
 const nodeFetch = require('node-fetch');
 const { SocksProxyAgent } = require('socks-proxy-agent');
+const HttpsProxyAgent = require('https-proxy-agent');
 const db = require('./database');
 const storage = require('./sql-store');
+
+// User-Agent rotation để tránh bị Meows detect bot qua fingerprint UA cố định.
+const MEOWS_USER_AGENTS = [
+    'Mozilla/5.0 (Linux; Android 10; S28 Ultra Build/QP1A.190711.020) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/157.0.8103.52 Mobile Safari/537.36',
+    'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
+    'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
+    'Mozilla/5.0 (iPhone; CPU iPhone OS 17_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.1 Mobile/15E148 Safari/604.1',
+];
+let _meowsUaIndex = 0;
+function rotateMeowsUa() {
+    const ua = MEOWS_USER_AGENTS[_meowsUaIndex % MEOWS_USER_AGENTS.length];
+    _meowsUaIndex += 1;
+    return ua;
+}
 
 // Dùng www: host không-www bị Cloudflare trả 403 "Just a moment..." khi gọi
 // từ server, làm mua trial trong Cloud Manager / Buy Device lỗi 403.
@@ -1216,44 +1231,37 @@ async function buyMeows(provider, {
     const cookie = await getMeowsCookie();
     if (!cookie) throw new Error('Admin chưa lưu cookie dịch vụ nhanh (Quản trị → Cookie).');
 
-    let result;
-    let raw = '';
-    let data = null;
-    for (let attempt = 0; ; attempt += 1) {
-        result = await request(config.url, {
-            method: 'POST',
-            headers: {
-                'Content-Type': 'application/json',
-                Accept: 'application/json',
-                Origin: 'https://meows.vn',
-                Referer: config.referer,
-                'User-Agent': MEOWS_UA,
-                Cookie: cookie,
-            },
-            body: JSON.stringify(config.body),
-            signal: AbortSignal.timeout(60000),
-            timeout: 60000,
-        }, { includeWww: false });
-        raw = result.raw;
-        data = null;
-        try { data = JSON.parse(raw); } catch (e) { /* giữ raw để báo lỗi */ }
-        if (Number(result.status) === 429) {
-            const waitSeconds = Math.max(1, parseInt(data && data.waitSeconds, 10) || 3);
-            const botBlocked = !!(data && data.botBlocked);
-            // Khoá chống spam hoặc chờ lâu: dừng hẳn, ghi nhớ để không gọi tiếp.
-            if (botBlocked || waitSeconds > 5) {
-                meowsBuyBlockedUntil = Date.now() + waitSeconds * 1000;
-                meowsBuyBlockedReason = String((data && (data.error || data.message)) || '').slice(0, 160);
-                break;
-            }
-            // Cooldown ngắn (vd 2-3 giây): chỉ thử lại 1 lần sau đúng waitSeconds.
-            if (attempt < maxCooldownRetries && data && data.cooldown !== false) {
-                await sleep(waitSeconds * 1000);
-                continue;
-            }
-            break;
+    // Gọi 1 lần duy nhất — KHÔNG retry khi 429 để tránh spam gọi Meows và bị antibot.
+    // Proxy (socks5/worker) đã được requestWithFallback xử lý qua getRequestSources().
+    const ua = rotateMeowsUa();
+    const fetchOptions = {
+        method: 'POST',
+        headers: {
+            'Content-Type': 'application/json',
+            Accept: 'application/json',
+            Origin: 'https://meows.vn',
+            Referer: config.referer,
+            'User-Agent': ua,
+            Cookie: cookie,
+        },
+        body: JSON.stringify(config.body),
+        signal: AbortSignal.timeout(60000),
+        timeout: 60000,
+    };
+
+    result = await request(config.url, fetchOptions, { includeWww: false });
+    raw = result.raw;
+    data = null;
+    try { data = JSON.parse(raw); } catch (e) { /* giữ raw để báo lỗi */ }
+
+    if (Number(result.status) === 429) {
+        const waitSeconds = Math.max(1, parseInt(data && data.waitSeconds, 10) || 3);
+        const botBlocked = !!(data && data.botBlocked);
+        // 429 = Meows đang rate-limit: khoá ngắn, thông báo user thử lại sau. KHÔNG gọi lại.
+        if (botBlocked || waitSeconds > 5) {
+            meowsBuyBlockedUntil = Date.now() + waitSeconds * 1000;
+            meowsBuyBlockedReason = String((data && (data.error || data.message)) || '').slice(0, 160);
         }
-        break;
     }
     const response = { ok: result.ok, status: result.status };
 

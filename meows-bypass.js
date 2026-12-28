@@ -134,13 +134,9 @@ async function callMeowsApi(pathname, options = {}) {
                 // Giữ raw để báo lỗi
             }
             
-            // 429 cooldown = Meows CHƯA xử lý đơn: chờ waitSeconds rồi gửi lại
-            const cooldown = result.status === 429 && data && data.cooldown !== false;
-            if (cooldown && attempt < cooldownRetries) {
-                const waitSeconds = Math.max(1, parseInt(data && data.waitSeconds, 10) || 3);
-                console.log(`[Meows] Cooldown detected, waiting ${waitSeconds} seconds...`);
-                await sleep(waitSeconds * 1000);
-                continue;
+            // 429 = Meows rate-limit: KHÔNG retry lại để tránh spam và bị antibot.
+            if (result.status === 429) {
+                break;
             }
             
             break;
@@ -245,10 +241,10 @@ async function buyMeowsAccountWhenUserBuys(groupId, quantity, subType, userId) {
         console.log(`[Meows] User ${userId} waiting for account...`);
         
         let attempts = 0;
-        const maxAttempts = 30; // Tối đa 30 lần kiểm tra (5 phút)
+        const maxAttempts = 12; // Tối đa 12 lần kiểm tra (~2 phút) — tránh gọi API liên tục bị rate-limit
         
         while (attempts < maxAttempts) {
-            await new Promise(resolve => setTimeout(resolve, 10000)); // Chờ 10 giây giữa các lần kiểm tra
+            await new Promise(resolve => setTimeout(resolve, 15000)); // Chờ 15 giây giữa các lần kiểm tra
             
             attempts++;
             console.log(`[Meows] User ${userId} checking account status (attempt ${attempts}/${maxAttempts})...`);

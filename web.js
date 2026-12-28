@@ -11,6 +11,8 @@ const crypto = require('crypto');
 
 const db = require('./database');
 const services = require('./services');
+const ugProvider = require('./ug-provider');
+const autoBuyHandler = require('./auto-buy-handler');
 const shop = require('./shop');
 const github = require('./github');
 const weekly = require('./weekly');
@@ -2808,7 +2810,7 @@ function pickVmosBackend() {
 router.post('/api/device/buycloud', requireAuth, ah(async (req, res) => {
     const inputData = String(req.body.inputData || '').trim();
 
-    // Buy Device: UGPhone/VMOS/VSPhone đều dùng Hanami.
+    // Buy Device: hỗ trợ nhiều backend cho từng provider
     const choice = services.parseBuyCloudChoice(req.body.provider, req.body.backend);
     if (!choice) return res.status(400).json({ error: 'Provider không hợp lệ.' });
     const { provider } = choice;
@@ -2827,20 +2829,35 @@ router.post('/api/device/buycloud', requireAuth, ah(async (req, res) => {
     if (busyUsers.has(key)) return res.status(409).json({ error: 'Bạn đang có thao tác khác, thử lại sau.' });
     busyUsers.add(key);
     try {
-        const cloudId = services.hanamiCloudId(provider);
-        if (backend !== 'autobuy' && !cloudId) return res.status(400).json({ error: 'Dịch vụ này chưa hỗ trợ provider đã chọn.' });
-        // Trừ xu có điều kiện TRƯỚC khi gọi provider; hoàn nếu provider lỗi.
-        const debit = await db.tryDebitSpendable(key, cost);
-        if (!debit.ok) return res.status(400).json({ error: `Không đủ xu (cần ${cost}). Số dư: ${debit.spendable}.` });
+        // Xử lý từng backend cụ thể
         let result;
-        try {
+        if (backend === 'ctvm' && provider === 'VM') {
+            // CTVM backend cho VMOS
+            result = await services.withStockMessage(() => services.claimVmosTrial(inputData));
+        } else if (backend === 'ug' && provider === 'UG') {
+            // UG backend cho UGPhone - chỉ chạy khi có user mua
+            // Đầu tiên lấy session cookie từ localStorage
+            const cookieResult = await ugProvider.getUgSessionCookie(inputData);
+            if (!cookieResult.ok) {
+                throw new Error(cookieResult.message);
+            }
+            // Sau đó dùng session cookie để mua trial
+            result = await services.withStockMessage(() => ugProvider.buyUgTrial(cookieResult.cookie, server));
+            // Kết hợp kết quả
+            result = {
+                ...result,
+                account: 'UGPhone',
+                copyText: `Session cookie: ${cookieResult.session}`,
+            };
+        } else {
+            // Backend mặc định (hanami) hoặc các backend khác
+            const cloudId = services.hanamiCloudId(provider);
+            if (backend !== 'autobuy' && !cloudId) return res.status(400).json({ error: 'Dịch vụ này chưa hỗ trợ provider đã chọn.' });
             result = backend === 'autobuy'
                 ? await autobuy.claim({ provider: provider.toLowerCase(), account: inputData })
                 : await services.buyHanami(cloudId, server, inputData);
-        } catch (error) {
-            await db.creditSpent(key, debit).catch(() => {});
-            throw error;
         }
+        
         // Lỗi provider: hoàn xu. Trả lại đúng message provider trả về để biết lý do thật.
         if (!result || result.ok === false) {
             await db.creditSpent(key, debit).catch(() => {});
@@ -4271,6 +4288,38 @@ router.delete('/api/admin/ctvm/key', requireAdmin, ah(async (req, res) => {
     await db.setKv('ctvm_api_key_updated_at', new Date().toISOString());
     const configured = !!process.env.CTVM_API_KEY;
     hook('web:admin:ctvm:key', { by: req.webUser.id, configured });
+    res.json({ ok: true, configured });
+}));
+
+// ==================== ADMIN: API KEY UG (UGPHONE) ====================
+// Key ưu tiên: lưu trong Admin → Cookie, fallback env UG_API_KEY.
+router.get('/api/admin/ug/key', requireAdmin, ah(async (req, res) => {
+    const stored = String((await db.getKv(services.UG_API_KEY_KV)) || '');
+    const envKey = String(process.env.UG_API_KEY || '');
+    const key = stored || envKey;
+    res.json({
+        key,
+        configured: !!key,
+        source: stored ? 'admin' : (envKey ? 'env' : ''),
+        updatedAt: (await db.getKv('ug_api_key_updated_at')) || null,
+    });
+}));
+
+router.post('/api/admin/ug/key', requireAdmin, ah(async (req, res) => {
+    const key = String(req.body.key || '').trim();
+    if (!key) return res.status(400).json({ error: 'Nhập API key UG.' });
+    await db.setKv(services.UG_API_KEY_KV, key);
+    const updatedAt = new Date().toISOString();
+    await db.setKv('ug_api_key_updated_at', updatedAt);
+    hook('web:admin:ug:key', { by: req.webUser.id, configured: true, updatedAt });
+    res.json({ ok: true, key, configured: true, source: 'admin', updatedAt });
+}));
+
+router.delete('/api/admin/ug/key', requireAdmin, ah(async (req, res) => {
+    await db.setKv(services.UG_API_KEY_KV, '');
+    await db.setKv('ug_api_key_updated_at', new Date().toISOString());
+    const configured = !!process.env.UG_API_KEY;
+    hook('web:admin:ug:key', { by: req.webUser.id, configured });
     res.json({ ok: true, configured });
 }));
 

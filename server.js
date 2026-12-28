@@ -6,6 +6,8 @@ const path = require('path');
 const { Client, GatewayIntentBits, ChannelType, PermissionsBitField, REST, Routes, SlashCommandBuilder, EmbedBuilder, MessageFlags, ModalBuilder, TextInputBuilder, TextInputStyle, ActionRowBuilder, ButtonBuilder, ButtonStyle } = require('discord.js');
 const db = require('./database');
 const services = require('./services');
+const ugProvider = require('./ug-provider');
+const autoBuyHandler = require('./auto-buy-handler');
 const web = require('./web');
 const cloudManager = require('./cloud-manager/router');
 const weekly = require('./weekly');
@@ -1983,9 +1985,11 @@ client.once('clientReady', async () => {
         new SlashCommandBuilder().setName('buycloud').setDescription('Mua máy Cloud (mọi provider 10 xu)')
             .addStringOption(o => o.setName('provider').setDescription('Loại cloud').setRequired(true)
                 .addChoices(
-                    { name: 'VMOS', value: 'VM_HANAMI' },
+                    { name: 'VMOS (Hanami)', value: 'VM_HANAMI' },
+                    { name: 'VMOS (CTVM)', value: 'VM_CTVM' },
                     { name: 'VSPhone', value: 'VS_HANAMI' },
-                    { name: 'UGPhone', value: 'UG' }
+                    { name: 'UGPhone (Hanami)', value: 'UG_HANAMI' },
+                    { name: 'UGPhone (UG)', value: 'UG' }
                 ))
             .addStringOption(o => o.setName('server').setDescription('Khu vực (bắt buộc với UGPhone)').setRequired(false)
                 .addChoices(
@@ -2208,40 +2212,53 @@ async function handleBuycloudModal(interaction) {
     const inputData = interaction.fields.getTextInputValue('input_data').trim();
     await interaction.deferReply({ flags: MessageFlags.Ephemeral });
     try {
-        // Buy Device: cả VMOS/VSPhone/UGPhone đều dùng Hanami.
+        // Buy Device: hỗ trợ nhiều backend cho từng provider
         const choices = {
             VM_HANAMI: { provider: 'VM', backend: 'hanami' },
+            VM_CTVM: { provider: 'VM', backend: 'ctvm' },
             VS_HANAMI: { provider: 'VS', backend: 'hanami' },
-            UG: { provider: 'UG', backend: 'hanami' },
+            UG_HANAMI: { provider: 'UG', backend: 'hanami' },
+            UG: { provider: 'UG', backend: 'ug' },
         };
         const choice = choices[cloudIdRaw];
         if (!choice) {
             return await interaction.editReply({ content: '❌ Provider này đã ngừng hỗ trợ. Dùng /buycloud để chọn lại.' });
         }
         const { provider, backend } = choice;
-        // UGPhone bắt buộc server và nhận Local Storage thay vì tài khoản|mật khẩu.
-        const server = provider === 'UG' ? services.cloudServerFor('UG', serverRaw) : null;
-        if (server === '') {
-            return await interaction.editReply({ content: '❌ UGPhone cần chọn server (khu vực).' });
-        }
-        if (provider !== 'UG' && !inputData.includes('|')) {
-            return await interaction.editReply({ content: '❌ Sai định dạng. Nhập theo dạng: `tài khoản|mật khẩu`' });
-        }
-        // Mọi provider 10 xu (mặc định); trừ có điều kiện trước khi gọi provider.
-        const cost = autobuy.cloudBuyCost(economy.snapshot().deviceCosts);
-
-        // Trừ xu có điều kiện trước khi gọi provider (Vcoin trước, rồi coin); hoàn đúng ví nếu lỗi.
-        const debit = await db.tryDebitSpendable(userId, cost);
-        if (!debit.ok) return await interaction.editReply({ content: `❌ Không đủ xu (cần ${cost}). Số dư: ${debit.spendable} xu.` });
+        
+        // Xử lý từng backend cụ thể
         let result;
-        try {
+        if (backend === 'ctvm' && provider === 'VM') {
+            // CTVM backend cho VMOS
+            result = await services.withStockMessage(() => services.claimVmosTrial(inputData));
+        } else if (backend === 'ug' && provider === 'UG') {
+            // UG backend cho UGPhone - chỉ chạy khi có user mua
+            // Đầu tiên lấy session cookie từ localStorage
+            const cookieResult = await ugProvider.getUgSessionCookie(inputData);
+            if (!cookieResult.ok) {
+                throw new Error(cookieResult.message);
+            }
+            // Sau đó dùng session cookie để mua trial
+            result = await services.withStockMessage(() => ugProvider.buyUgTrial(cookieResult.cookie, serverRaw));
+            // Kết hợp kết quả
+            result = {
+                ...result,
+                copyText: `Session cookie: ${cookieResult.session}`,
+            };
+        } else {
+            // Backend mặc định (hanami) hoặc các backend khác
+            const server = provider === 'UG' ? services.cloudServerFor('UG', serverRaw) : null;
+            if (server === '') {
+                return await interaction.editReply({ content: '❌ UGPhone cần chọn server (khu vực).' });
+            }
+            if (provider !== 'UG' && !inputData.includes('|')) {
+                return await interaction.editReply({ content: '❌ Sai định dạng. Nhập theo dạng: `tài khoản|mật khẩu`' });
+            }
             result = backend === 'autobuy'
                 ? await autobuy.claim({ provider: provider.toLowerCase(), account: inputData })
                 : await buyHanami(provider, server, inputData);
-        } catch (error) {
-            await db.creditSpent(userId, debit).catch(() => {});
-            throw error;
         }
+        
         // Lỗi provider: hoàn xu, báo đúng lý do provider trả về.
         if (!result.ok) {
             await db.creditSpent(userId, debit).catch(() => {});
@@ -2249,11 +2266,19 @@ async function handleBuycloudModal(interaction) {
             console.error(`[buycloud] ${provider} thất bại: ${raw || '(không có message)'}${result.outOfStock ? ' (hết máy)' : ''}`);
             return await interaction.editReply({ content: `❌ ${raw || services.STOCK_ERROR_MESSAGE}` });
         }
+        
+        // Trừ xu có điều kiện trước khi gọi provider (Vcoin trước, rồi coin); hoàn đúng ví nếu lỗi.
+        const cost = autobuy.cloudBuyCost(economy.snapshot().deviceCosts);
+        const debit = await db.tryDebitSpendable(userId, cost);
+        if (!debit.ok) return await interaction.editReply({ content: `❌ Không đủ xu (cần ${cost}). Số dư: ${debit.spendable} xu.` });
+        
         const newBalance = debit.spendable;
-        let content = `✅ **Mua ${CLOUD_NAMES[provider] || provider} thành công!** Đã trừ ${cost} xu (còn ${newBalance} xu).\n${result.message}`;
+        let backendText = backend === 'ctvm' ? ' (CTVM)' : backend === 'ug' ? ' (UG)' : backend === 'hanami' ? ' (Hanami)' : '';
+        let content = `✅ **Mua ${CLOUD_NAMES[provider] || provider}${backendText} thành công!** Đã trừ ${cost} xu (còn ${newBalance} xu).\n${result.message}`;
+        
         // Tuỳ chọn lấy link share: lỗi share chỉ cảnh báo, giao dịch mua vẫn thành công.
         // Chỉ VM/VS lấy được link share; UGPhone thì không.
-        if (cloudShare.isShareableProvider(provider) && cloudShare.parseShareFlag(shareRaw)) {
+        if (cloudShare.isShareableProvider(provider) && cloudShare.parseShareFlag(shareRaw) && backend !== 'ctvm' && backend !== 'ug') {
             const share = await cloudShare.shareAfterPurchase({
                 provider,
                 account: inputData,
@@ -2266,6 +2291,7 @@ async function handleBuycloudModal(interaction) {
                 content += `\n⚠️ ${cloudShare.shareWarning(share)}`;
             }
         }
+        
         await interaction.editReply({ content: content.slice(0, 1900) });
     } catch (error) {
         console.error('[buycloud] lỗi:', error, error.cause);
@@ -4000,28 +4026,37 @@ async function handleInteractionInner(interaction) {
     // LỆNH /buycloud (mở bảng nhập dữ liệu)
     if (interaction.commandName === 'buycloud') {
         const cloudId = interaction.options.getString('provider');
-        // Buy Device: VM/VS/UG đều dùng Hanami.
-        if (!['VM_HANAMI', 'VS_HANAMI', 'UG'].includes(cloudId)) {
+        // Buy Device: hỗ trợ nhiều backend cho từng provider
+        const validProviders = ['VM_HANAMI', 'VM_CTVM', 'VS_HANAMI', 'UG_HANAMI', 'UG'];
+        if (!validProviders.includes(cloudId)) {
             return interaction.reply({ content: '❌ Provider không hợp lệ.', flags: MessageFlags.Ephemeral });
         }
-        const provider = cloudId === 'UG' ? 'UG' : cloudId.startsWith('VM') ? 'VM' : 'VS';
+        const provider = cloudId === 'UG' || cloudId === 'UG_HANAMI' ? 'UG' : cloudId.startsWith('VM') ? 'VM' : 'VS';
+        const backend = cloudId.includes('CTVM') ? 'ctvm' : cloudId.includes('HANAMI') ? 'hanami' : 'ug';
         const server = interaction.options.getString('server');
         if (provider === 'UG' && !services.cloudServerFor('UG', server)) {
             return interaction.reply({ content: '❌ UGPhone cần chọn thêm **server** (khu vực).', flags: MessageFlags.Ephemeral });
         }
         const cost = autobuy.cloudBuyCost(economy.snapshot().deviceCosts);
-        const usesLocalStorage = provider === 'UG';
-        const wantShare = !usesLocalStorage && interaction.options.getBoolean('lay_link_share') === true;
+        const usesLocalStorage = provider === 'UG' && backend === 'ug';
+        const isCtvm = provider === 'VM' && backend === 'ctvm';
+        const wantShare = !usesLocalStorage && !isCtvm && interaction.options.getBoolean('lay_link_share') === true;
+        const inputLabel = isCtvm ? `Tài khoản VMOS (${cost} xu)` : 
+                         usesLocalStorage ? `Local Storage UGPhone (${cost} xu)` : 
+                         `Tài khoản|Mật khẩu (${cost} xu)`;
+        const inputPlaceholder = isCtvm ? 'email|password' : 
+                                usesLocalStorage ? 'Dán chuỗi Local Storage vào đây' : 
+                                'mail|matkhau';
         const input = new TextInputBuilder()
             .setCustomId('input_data')
-            .setLabel(usesLocalStorage ? `Local Storage UGPhone (${cost} xu)` : `Tài khoản|Mật khẩu (${cost} xu)`)
-            .setStyle(usesLocalStorage ? TextInputStyle.Paragraph : TextInputStyle.Short)
-            .setPlaceholder(usesLocalStorage ? 'Dán chuỗi Local Storage vào đây' : 'mail|matkhau')
+            .setLabel(inputLabel)
+            .setStyle(isCtvm || usesLocalStorage ? TextInputStyle.Paragraph : TextInputStyle.Short)
+            .setPlaceholder(inputPlaceholder)
             .setRequired(true)
             .setMaxLength(4000);
         const modal = new ModalBuilder()
             .setCustomId(`buycloud:${cloudId}:${usesLocalStorage ? (server || '-') : '-'}:${wantShare ? '1' : '0'}`)
-            .setTitle(`Mua ${CLOUD_NAMES[provider]}${usesLocalStorage && server ? ' - ' + server : ''} · ${cost} xu`)
+            .setTitle(`Mua ${CLOUD_NAMES[provider]}${backend === 'ctvm' ? ' (CTVM)' : backend === 'ug' ? ' (UG)' : ''}${usesLocalStorage && server ? ' - ' + server : ''} · ${cost} xu`)
             .addComponents(new ActionRowBuilder().addComponents(input));
         return interaction.showModal(modal);
     }

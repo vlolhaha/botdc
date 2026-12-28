@@ -1870,6 +1870,7 @@ function loadAdminPanel(name) {
     loadHanamiWebCookie().catch(() => {});
     load2KKey().catch(() => {});
     loadCtvmKey().catch(() => {});
+    loadUgKey().catch(() => {});
   } else if (name === 'discord') { loadDiscordStatus().catch(() => {}); loadServerLog().catch(() => {}); }
   else if (name === 'giftcode') { giftKindFields(); loadGiftEvents().catch(() => {}); loadGiftLimits().catch(() => {}); }
   else if (name === 'withdraw') loadAdminWithdraw().catch(err => toast(err.message, 'error'));
@@ -3753,22 +3754,59 @@ function cloudSelection() {
   const tab = $('#cloud-provider-tabs .cloud-provider-tab.active');
   return {
     provider: String((tab && tab.dataset.cloudProvider) || 'VM').toUpperCase(),
-    backend: String((tab && tab.dataset.cloudBackend) || 'ctvm').toLowerCase(),
+    backend: String((tab && tab.dataset.cloudBackend) || 'hanami').toLowerCase(),
   };
 }
 
 function syncCloudMode() {
-  const { provider } = cloudSelection();
+  const { provider, backend } = cloudSelection();
   const isUg = provider === 'UG';
+  const isVm = provider === 'VM';
+  const isCtvm = isVm && backend === 'ctvm';
+  const isUgBackend = isUg && backend === 'ug';
+  
   $('#cloud-server-wrap')?.classList.toggle('hidden', !isUg);
   // VM/VS lấy được link share; UGPhone dùng Local Storage nên không share.
   $('#cloud-share-wrap')?.classList.toggle('hidden', isUg);
+  
   const input = $('#cloud-input');
   if (!input) return;
-  input.setAttribute('data-i18n-placeholder', isUg ? 'device.localStoragePlaceholder' : 'device.dataPlaceholder');
-  input.placeholder = isUg ? 'Dán chuỗi Local Storage vào đây' : t('device.dataPlaceholder');
+  
+  // Update placeholder based on provider and backend
+  if (isUgBackend) {
+    input.setAttribute('data-i18n-placeholder', 'device.localStoragePlaceholder');
+    input.placeholder = 'Dán chuỗi Local Storage UGPhone vào đây';
+  } else if (isCtvm) {
+    input.setAttribute('data-i18n-placeholder', 'device.dataPlaceholder');
+    input.placeholder = 'email|password (tài khoản VMOS)';
+  } else {
+    input.setAttribute('data-i18n-placeholder', 'device.dataPlaceholder');
+    input.placeholder = t('device.dataPlaceholder');
+  }
+  
+  // Update label
   const label = $('#cloud-input-label');
-  if (label) setText(label, isUg ? 'Local Storage (cookie) UGPhone' : t('device.data'));
+  if (label) {
+    if (isUgBackend) {
+      setText(label, 'Local Storage (cookie) UGPhone');
+    } else if (isCtvm) {
+      setText(label, 'Tài khoản VMOS (email|password)');
+    } else {
+      setText(label, t('device.data'));
+    }
+  }
+  
+  // Update hint
+  const hint = $('#cloud-input-hint');
+  if (hint) {
+    if (isUgBackend) {
+      hint.textContent = 'Dán dữ liệu Local Storage từ UGPhone để lấy session cookie';
+    } else if (isCtvm) {
+      hint.textContent = 'CTVM backend hỗ trợ manual captcha solving';
+    } else {
+      hint.textContent = 'Format: email|password cho VMOS/VSPhone, Local Storage data cho UGPhone';
+    }
+  }
 }
 
 $$('#cloud-provider-tabs .cloud-provider-tab').forEach(tab => tab.addEventListener('click', () => {
@@ -6785,6 +6823,45 @@ $('#admin-ctvm-clear-btn').addEventListener('click', async e => {
   catch (err) { toast(err.message, 'error'); }
   finally { btn.disabled = false; }
 });
+
+// ==================== ADMIN: UG KEY ====================
+async function loadUgKey() {
+  try {
+    const status = $('#ug-key-status');
+    const res = await api('/api/admin/ug/key');
+    if (res.ok) {
+      status.textContent = t('admin.ugKeyOk');
+      status.className = 'pill success';
+    } else {
+      status.textContent = t('admin.ugKeyMissing');
+      status.className = 'pill';
+    }
+  } catch (err) {
+    console.error('Failed to load UG key:', err);
+  }
+}
+
+$('#admin-ug-save-btn').addEventListener('click', async e => {
+  const btn = e.currentTarget;
+  const box = $('#admin-ug-result');
+  btn.disabled = true;
+  try {
+    await api('/api/admin/ug/key', { method: 'POST', body: JSON.stringify({ key: $('#admin-ug-key').value }) });
+    box.className = 'result-box';
+    setText(box, t('admin.ugKeySaved'));
+    box.classList.remove('hidden');
+    await loadUgKey();
+  } catch (err) { box.className = 'result-box error'; setText(box, err.message); box.classList.remove('hidden'); }
+  finally { btn.disabled = false; }
+});
+
+$('#admin-ug-clear-btn').addEventListener('click', async e => {
+  if (!window.confirm(t('admin.ugKeyConfirm'))) return;
+  const btn = e.currentTarget;
+  btn.disabled = true;
+  try { await api('/api/admin/ug/key', { method: 'DELETE' }); toast(t('admin.ugKeyCleared')); await loadUgKey(); }
+  catch (err) { toast(err.message, 'error'); }
+  finally { btn.disabled = false; });
 
 // ==================== ADMIN: TERMINAL ====================
 async function runAdminTerminal() {

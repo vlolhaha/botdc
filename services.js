@@ -31,9 +31,9 @@ const STOCK_ERROR_MESSAGE = 'Kho đang hết hàng, vui lòng đợi và thử l
  * CTVM/AutoBuy/KingDev chỉ dùng cho mua tài khoản hoặc code cũ.
  */
 const BUY_CLOUD_BACKENDS = Object.freeze({
-    VM: Object.freeze(['hanami']),
+    VM: Object.freeze(['hanami', 'ctvm']),
     VS: Object.freeze(['hanami']),
-    UG: Object.freeze(['hanami']),
+    UG: Object.freeze(['hanami', 'ug']),
 });
 
 /** Chuẩn hoá provider/backend Buy Device; null nếu provider không hỗ trợ. */
@@ -240,11 +240,64 @@ async function buyHanamiOnce(cloudId, server, inputData) {
 }
 
 /**
- * Mua cloud qua Hanami. Với cụm "Đã có lỗi xảy ra khi thực hiện câu lệnh."
- * thì tự gọi lại sau 1s (dùng cho cả web/bot khi user mua và plugin).
- * Không retry khi đã thành công, hết máy hay lỗi khác để tránh mua trùng.
+ * Hanami web UI's internal VMOS endpoint. This needs the logged-in user's
+ * `user_token` (not the Developer API token), so it is only enabled explicitly
+ * with HANAMI_BUY_DEVICE_MODE=internal and HANAMI_INTERNAL_USER_TOKEN.
  */
+async function buyHanamiInternal(cloudId, server, inputData, {
+    userToken = process.env.HANAMI_INTERNAL_USER_TOKEN,
+    cookie,
+    request = requestWithFallback,
+} = {}) {
+    if (String(cloudId || '').toUpperCase() !== 'VM') {
+        return { ok: false, message: 'Hanami internal API hiện chỉ được kiểm chứng cho VMOS.' };
+    }
+    if (!userToken) {
+        return { ok: false, message: 'Chưa cấu hình HANAMI_INTERNAL_USER_TOKEN cho Hanami internal API.' };
+    }
+    const sessionCookie = cookie === undefined
+        ? await getHanamiWebCookie().catch(() => '')
+        : normalizeHanamiWebCookie(cookie);
+    const headers = { 'Content-Type': 'application/json', Accept: 'application/json', 'User-Agent': 'Mozilla/5.0' };
+    if (sessionCookie) headers.Cookie = sessionCookie;
+    const result = await request('https://www.hanaminikata.com/api/devices/buy_device_vmos', {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ user_token: String(userToken), data: String(inputData || '') }),
+        timeout: 60000,
+        signal: AbortSignal.timeout(60000),
+    }, { includeWww: false, useProxy: await getHanamiUseProxy() });
+    let data = null;
+    try { data = JSON.parse(String(result.raw || '')); } catch (e) { /* response không phải JSON */ }
+    if (!data || typeof data !== 'object') {
+        const snippet = String(result.raw || '').replace(/<(script|style)[\s\S]*?<\/\1>/gi, ' ')
+            .replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 180);
+        return {
+            ok: false,
+            message: `Hanami internal VMOS trả dữ liệu không hợp lệ (HTTP ${result.status})${snippet ? `: ${snippet}` : ''}`,
+            raw: result.raw, data: null, source: result.source, outOfStock: false, retryable: false, attempts: 1,
+        };
+    }
+    const code = Number(data.code);
+    const ok = result.ok && code === 0;
+    return {
+        ok,
+        message: String(data.message || data.msg || (ok ? 'Tạo máy VMOS thành công.' : 'Hanami internal VMOS từ chối yêu cầu.')).slice(0, 500),
+        raw: result.raw,
+        data,
+        source: result.source,
+        outOfStock: false,
+        retryable: false,
+        attempts: 1,
+    };
+}
+
+/** Mua cloud qua API Developer (hoặc internal VMOS khi được cấu hình). Chỉ retry đúng lỗi lệnh tạm thời. */
 async function buyHanami(cloudId, server, inputData, { autoRetry = true, retries = HANAMI_COMMAND_ERROR_RETRIES, delayMs = HANAMI_COMMAND_ERROR_MS } = {}) {
+    const mode = String(process.env.HANAMI_BUY_DEVICE_MODE || 'developer').trim().toLowerCase();
+    if (mode === 'internal' && String(cloudId || '').toUpperCase() === 'VM') {
+        return buyHanamiInternal(cloudId, server, inputData);
+    }
     let result = await buyHanamiOnce(cloudId, server, inputData);
     const needsRetry = value => !value.ok && !value.outOfStock && isHanamiCommandError(value.message, value.data, value.raw);
     const times = Math.max(0, Number(retries) || 0);
@@ -449,6 +502,173 @@ async function getCtvmHealth({
     } catch (e) {
         return { ok: false, status: 0, data: null, raw: '', error: e.message };
     }
+}
+
+// ==================== UG PROVIDER (UGPhone) ====================
+// Docs API: POST /api/get-cookie { cookie: "localStorage data" } -> returns session cookie
+//           POST /api/trial { region, cookie } -> purchases trial with existing cookie
+const UG_DEFAULT_BASE = 'https://ug-production-2f103cfe.up.railway.app';
+const UG_TIMEOUT_MS = 60000;
+const UG_BACKUP_BASE = 'https://ug-production-472d48be.up.railway.app';
+// Key ưu tiên lưu trong Admin → Cookie, fallback env UG_API_KEY.
+const UG_API_KEY_KV = 'ug_api_key';
+
+/** Base URL API UG; đổi bằng env UG_URL khi cần. */
+function ugBaseUrl() {
+    return String(process.env.UG_URL || UG_DEFAULT_BASE).replace(/\/+$/, '');
+}
+
+async function getUgApiKey() {
+    try {
+        const stored = String((await db.getKv(UG_API_KEY_KV)) || '').trim();
+        if (stored) return stored;
+    } catch (e) { /* KV lỗi thì dùng env */ }
+    return String(process.env.UG_API_KEY || '').trim();
+}
+
+/**
+ * Lấy session cookie từ localStorage UGPhone.
+ * Trả { ok, message, cookie, session } hoặc throw lỗi.
+ */
+async function getUgSessionCookie(localStorageData, {
+    apiKey = null,
+    url = `${ugBaseUrl()}/api/get-cookie`,
+    fetcher = (target, options) => fetch(target, options),
+    timeoutMs = UG_TIMEOUT_MS,
+} = {}) {
+    const base = {
+        ok: false, message: '', cookie: '', session: '', source: 'ug',
+    };
+    
+    const key = apiKey == null ? await getUgApiKey() : String(apiKey).trim();
+    if (!key) return { ...base, message: 'Bot chưa cấu hình API key UG (Admin → Cookie).' };
+    
+    let response;
+    let raw;
+    try {
+        response = await fetcher(url, {
+            method: 'POST',
+            headers: {
+                'Content-Type': 'application/json',
+                Accept: 'application/json',
+                'x-api-key': key,
+                'User-Agent': 'Mozilla/5.0',
+            },
+            body: JSON.stringify({ cookie: localStorageData }),
+            signal: AbortSignal.timeout(timeoutMs),
+        });
+        raw = await response.text();
+    } catch (e) {
+        return { ...base, message: `Không gọi được API UG get-cookie: ${e.message}`, retryable: true };
+    }
+
+    let data = null;
+    try { data = JSON.parse(raw); } catch (e) { data = null; }
+    if (!data || typeof data !== 'object') {
+        const snippet = String(raw || '').replace(/<(script|style)[\s\S]*?<\/\1>/gi, ' ')
+            .replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 200);
+        return {
+            ...base, raw,
+            message: `API UG get-cookie trả về không phải JSON (HTTP ${response.status})${snippet ? `: ${snippet}` : ''}`,
+            retryable: true,
+        };
+    }
+
+    if (response.status === 401) {
+        return { ...base, data, raw, message: 'API key UG không hợp lệ (HTTP 401).' };
+    }
+
+    const cookie = String(data.cookie || data.session || '').trim();
+    if (!cookie) {
+        return { 
+            ...base, 
+            data, 
+            raw, 
+            message: `API UG get-cookie không trả session cookie. Response: ${String(data.message || '').slice(0, 200)}` 
+        };
+    }
+
+    return {
+        ...base,
+        ok: true,
+        data,
+        raw,
+        cookie,
+        session: cookie,
+        message: `Lấy session cookie UG thành công.`,
+    };
+}
+
+/**
+ * Mua trial UGPhone qua UG provider với cookie session.
+ * Trả { ok, message, orderId, region } hoặc throw lỗi.
+ */
+async function buyUgTrial(sessionCookie, region = 'SG', {
+    apiKey = null,
+    url = `${ugBaseUrl()}/api/trial`,
+    fetcher = (target, options) => fetch(target, options),
+    timeoutMs = UG_TIMEOUT_MS,
+} = {}) {
+    const base = {
+        ok: false, message: '', orderId: null, region: region, source: 'ug',
+    };
+    
+    const key = apiKey == null ? await getUgApiKey() : String(apiKey).trim();
+    if (!key) return { ...base, message: 'Bot chưa cấu hình API key UG (Admin → Cookie).' };
+    
+    let response;
+    let raw;
+    try {
+        response = await fetcher(url, {
+            method: 'POST',
+            headers: {
+                'Content-Type': 'application/json',
+                Accept: 'application/json',
+                'x-api-key': key,
+                'User-Agent': 'Mozilla/5.0',
+            },
+            body: JSON.stringify({ region, cookie: sessionCookie }),
+            signal: AbortSignal.timeout(timeoutMs),
+        });
+        raw = await response.text();
+    } catch (e) {
+        return { ...base, message: `Không gọi được API UG trial: ${e.message}`, retryable: true };
+    }
+
+    let data = null;
+    try { data = JSON.parse(raw); } catch (e) { data = null; }
+    if (!data || typeof data !== 'object') {
+        const snippet = String(raw || '').replace(/<(script|style)[\s\S]*?<\/\1>/gi, ' ')
+            .replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 200);
+        return {
+            ...base, raw,
+            message: `API UG trial trả về không phải JSON (HTTP ${response.status})${snippet ? `: ${snippet}` : ''}`,
+            retryable: true,
+        };
+    }
+
+    if (response.status === 401) {
+        return { ...base, data, raw, message: 'API key UG không hợp lệ (HTTP 401).' };
+    }
+
+    const orderId = String(data.orderId || data.order_id || '').trim();
+    if (!orderId) {
+        return { 
+            ...base, 
+            data, 
+            raw, 
+            message: `API UG trial không trả orderId. Response: ${String(data.message || '').slice(0, 200)}` 
+        };
+    }
+
+    return {
+        ...base,
+        ok: true,
+        data,
+        raw,
+        orderId,
+        message: `Đã tạo đơn trial UGPhone thành công.`,
+    };
 }
 
 // ==================== MEOWS (UGPhone / UmoCloud) ====================
@@ -2894,6 +3114,7 @@ module.exports = {
     getHanamiUseProxy,
     HANAMI_USE_PROXY_KV,
     buyHanami,
+    buyHanamiInternal,
     buyHanamiOnce,
     isHanamiCommandError,
     regVmosAccount,
@@ -2971,6 +3192,12 @@ module.exports = {
     parseHanamiAccounts,
     isHanamiOutOfStock,
     probeMeowsPost,
+    // UG provider functions
+    getUgSessionCookie,
+    buyUgTrial,
+    getUgApiKey,
+    UG_API_KEY_KV,
+    ugBaseUrl,
 };
 
 /** Test POST qua đúng chain đang dùng, tới endpoint KHÔNG mua máy. Trả về status/nguồn để biết 403 ở đâu. */

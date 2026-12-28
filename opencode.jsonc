@@ -1,0 +1,18 @@
+{
+  "$schema": "https://opencode.ai/config.json",
+  "provider": {
+    "freepi": {
+      "npm": "@ai-sdk/openai-compatible",
+      "name": "Freepi",
+      "options": {
+        "baseURL": "https://inference.freepi.ai/v1",
+        "apiKey": "ak_WYYVJJ1GWVAKGQWGR3RA8WC3ZMJF22MR"
+      },
+      "models": {
+        "glm-5.3-flash": { "name": "GLM 5.3 Flash" },
+        "deepseek-v4.1-flash": { "name": "DeepSeek V4.1 Flash" }
+      }
+    }
+  },
+  "model": "freepi/glm-5.3-flash"
+}

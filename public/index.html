@@ -580,9 +580,11 @@
             <div class="form-group">
               <span data-i18n="device.provider">Nhà cung cấp</span>
               <div id="cloud-provider-tabs" class="cloud-provider-tabs" role="tablist" aria-label="Nhà cung cấp">
-                <button type="button" class="cloud-provider-tab active" data-cloud-provider="VM" data-cloud-backend="hanami" role="tab" aria-selected="true" data-provider-logo="vmos" data-stock-provider="vm">VMOS · <span data-device-cost="BUYCLOUD">10</span> xu</button>
+                <button type="button" class="cloud-provider-tab active" data-cloud-provider="VM" data-cloud-backend="hanami" role="tab" aria-selected="true" data-provider-logo="vmos" data-stock-provider="vm">VMOS (Hanami) · <span data-device-cost="BUYCLOUD">10</span> xu</button>
+                <button type="button" class="cloud-provider-tab" data-cloud-provider="VM" data-cloud-backend="ctvm" role="tab" aria-selected="false" data-provider-logo="vmos" data-stock-provider="vm">VMOS (CTVM) · <span data-device-cost="BUYCLOUD">10</span> xu</button>
                 <button type="button" class="cloud-provider-tab" data-cloud-provider="VS" data-cloud-backend="hanami" role="tab" aria-selected="false" data-provider-logo="vsphone" data-stock-provider="vs">VSPhone · <span data-device-cost="BUYCLOUD">10</span> xu</button>
-                <button type="button" class="cloud-provider-tab" data-cloud-provider="UG" data-cloud-backend="hanami" role="tab" aria-selected="false" data-provider-logo="ugphone" data-stock-provider="ug">UGPhone · <span data-device-cost="BUYCLOUD">10</span> xu</button>
+                <button type="button" class="cloud-provider-tab" data-cloud-provider="UG" data-cloud-backend="hanami" role="tab" aria-selected="false" data-provider-logo="ugphone" data-stock-provider="ug">UGPhone (Hanami) · <span data-device-cost="BUYCLOUD">10</span> xu</button>
+                <button type="button" class="cloud-provider-tab" data-cloud-provider="UG" data-cloud-backend="ug" role="tab" aria-selected="false" data-provider-logo="ugphone" data-stock-provider="ug">UGPhone (UG) · <span data-device-cost="BUYCLOUD">10</span> xu</button>
               </div>
             </div>
             <label id="cloud-server-wrap" class="hidden"><span data-i18n="device.region">Khu vực (UGPhone)</span>
@@ -596,6 +598,7 @@
             </label>
             <label><span id="cloud-input-label" data-i18n="device.data">Dữ liệu (tài khoản|mật khẩu hoặc Local Storage)</span>
               <textarea id="cloud-input" rows="3" data-i18n-placeholder="device.dataPlaceholder" placeholder="mail|matkhau hoặc dán Local Storage"></textarea>
+              <div id="cloud-input-hint" class="muted small-text">Format: email|password cho VMOS/VSPhone, Local Storage data cho UGPhone</div>
             </label>
             <label id="cloud-share-wrap" class="check-row" title="Sau khi mua máy, lấy link share 12 giờ và lưu vào Cloud Manager">
               <input id="cloud-share" type="checkbox" checked />
@@ -2398,6 +2401,15 @@ ERRORS: {"error":"..."} với HTTP 4xx/5xx</pre>
                 <button id="admin-ctvm-clear-btn" class="btn btn-danger"><span class="ico" data-icon="close"></span><span data-i18n="admin.ctvmKeyClear">Xoá key</span></button>
               </div>
               <div id="admin-ctvm-result" class="result-box hidden"></div>
+              <hr />
+              <div class="card-head"><h3><span data-i18n="admin.ugKeyTitle">API key UG (UGPhone)</span></h3><span id="ug-key-status" class="pill" data-i18n="admin.ugKeyMissing">Chưa có API key</span></div>
+              <p class="muted" data-i18n="admin.ugKeyDesc">Dán API key của UG provider để mua trial UGPhone. Lưu vào database hoặc dùng env UG_API_KEY; đổi không cần deploy lại.</p>
+              <label><span data-i18n="admin.ugKey">API key</span><input id="admin-ug-key" type="password" placeholder="x-api-key..." autocomplete="off" /></label>
+              <div class="device-actions">
+                <button id="admin-ug-save-btn" class="btn btn-primary"><span class="ico" data-icon="check"></span><span data-i18n="admin.ugKeySave">Lưu key</span></button>
+                <button id="admin-ug-clear-btn" class="btn btn-danger"><span class="ico" data-icon="close"></span><span data-i18n="admin.ugKeyClear">Xoá key</span></button>
+              </div>
+              <div id="admin-ug-result" class="result-box hidden"></div>
             </div>
             <div class="card">
               <div class="card-head"><h3><span class="ico" data-icon="bolt"></span><span data-i18n="admin.quickServices">Dịch vụ nhanh</span></h3></div>

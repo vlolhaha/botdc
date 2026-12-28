@@ -3802,7 +3802,7 @@ function syncCloudMode() {
     if (isUgBackend) {
       hint.textContent = 'Dán dữ liệu Local Storage từ UGPhone để lấy session cookie';
     } else if (isCtvm) {
-      hint.textContent = 'CTVM backend hỗ trợ manual captcha solving';
+      hint.textContent = 'Hỗ trợ tài khoản VMOS (email|password) và giải captcha thủ công khi cần.';
     } else {
       hint.textContent = 'Format: email|password cho VMOS/VSPhone, Local Storage data cho UGPhone';
     }
@@ -7151,9 +7151,9 @@ async function loadCookieStatus() {
   try {
     const data = await api('/api/admin/cookies/status');
     const rows = [
-      ['Meows cookie', data.meows],
-      ['Hanami Web cookie', data.hanami],
-      ['CTVM API key', data.ctvm],
+      ['Cookie mua hàng', data.meows],
+      ['Cookie Cloud Status', data.hanami],
+      ['Khoá dịch vụ', data.ctvm],
     ];
     list.innerHTML = rows.map(([label, item]) => {
       const state = !item.configured ? 'Chưa có' : (item.ok ? 'OK' : 'Lỗi');

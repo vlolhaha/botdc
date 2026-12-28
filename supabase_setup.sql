@@ -520,7 +520,6 @@ alter table gmail_tasks add column if not exists email text;
 alter table gmail_tasks add column if not exists password text;
 alter table gmail_tasks add column if not exists reward bigint not null default 1800;
 alter table gmail_tasks alter column reward set default 1800;
-update gmail_tasks set reward = 1800 where status = 'pending';
 alter table gmail_tasks add column if not exists status text not null default 'pending';
 alter table gmail_tasks add column if not exists pinned boolean not null default false;
 alter table gmail_tasks add column if not exists reject_reason text;
@@ -630,6 +629,7 @@ alter table card2k_orders enable row level security;
 alter table card2k_deposits enable row level security;
 alter table gmail_tasks enable row level security;
 alter table link_history enable row level security;
+alter table publisher_links enable row level security;
 
 -- PostgREST phải nạp lại cache thì API mới thấy bảng/cột vừa tạo (hết PGRST205).
 notify pgrst, 'reload schema';

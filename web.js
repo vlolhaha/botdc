@@ -3903,7 +3903,7 @@ router.post('/api/admin/items/:id/stock', requireAdmin, ah(async (req, res) => {
     const item = await db.getShopItem(req.params.id);
     if (!item) return res.status(404).json({ error: 'Không tìm thấy sản phẩm.' });
     if (meowsShop.isApiItem(item)) {
-        return res.status(400).json({ error: 'Hàng API Meows tự lấy tồn kho, không nhập tay được. Chỉ cần lưu cookie Meows.' });
+        return res.status(400).json({ error: 'Hàng API tự lấy tồn kho, không nhập tay được. Chỉ cần lưu cookie.' });
     }
     const accounts = String(req.body.accounts || '');
     const info = await shop.addStock(item, accounts);
@@ -4650,10 +4650,15 @@ router.get('/api/admin/cookies/status', requireAdmin, ah(async (req, res) => {
     try {
         const data = await services.fetchHanamiWebStatus({ service: 'vmoscloud' });
         hanami = data
-            ? { configured: true, ok: true, message: 'Cookie Hanami Web còn dùng được.', data }
-            : { configured: false, ok: false, message: 'Chưa lưu cookie Hanami Web.' };
+            ? { configured: true, ok: true, message: 'Cookie Cloud Status còn dùng được.', data }
+            : { configured: false, ok: false, message: 'Chưa lưu cookie Cloud Status.' };
     } catch (e) {
-        hanami = { configured: true, ok: false, message: String(e.message || e).slice(0, 200) };
+        // Không để tên nhà cung cấp nội bộ / tên biến môi trường lọt ra UI quản trị.
+        const detail = String(e.message || e)
+            .replace(/\b(?:HANAMI_[A-Z_]+|MEOWS_[A-Z_]+|CTVM_[A-Z_]+)\b/gi, '')
+            .replace(/\b(?:Hanami(?:\s+Web)?|Meows|CTVM|AutoBuy|KingDev)\b/gi, 'dịch vụ')
+            .replace(/\s{2,}/g, ' ').trim();
+        hanami = { configured: true, ok: false, message: `Lỗi kiểm tra Cloud Status: ${detail}`.slice(0, 200) };
     }
     const health = await services.getCtvmHealth();
     res.json({
@@ -4664,7 +4669,7 @@ router.get('/api/admin/cookies/status', requireAdmin, ah(async (req, res) => {
             configured: !!ctvmKey,
             ok: !!ctvmKey && health.ok,
             message: !ctvmKey
-                ? 'Chưa lưu API key CTVM.'
+                ? 'Chưa lưu khoá dịch vụ.'
                 : (health.ok
                     ? `API sống · active ${health.data?.active ?? 0} · queued ${health.data?.queued ?? 0}`
                     : (health.error || `HTTP ${health.status}`)),

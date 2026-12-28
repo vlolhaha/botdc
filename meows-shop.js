@@ -183,7 +183,7 @@ async function apiRequest(pathname, {
         if (result.status === 429) {
             const waitSeconds = Math.max(0, parseInt(data && data.waitSeconds, 10) || 0);
             const wait = waitSeconds > 0 ? ` Thử lại sau ${waitSeconds} giây.` : '';
-            throw new Error(`Meows đang giới hạn tần suất (HTTP 429).${wait}`);
+            throw new Error(`Hệ thống đang giới hạn tần suất (HTTP 429).${wait}`);
         }
         const message = (data && (data.error || data.message || data.msg))
             || `API trả HTTP ${result.status}`;

@@ -69,7 +69,7 @@ test('buyMeows: 401 AUTH_REQUIRED báo rõ cookie hết hạn và được expos
         () => services.buyMeows('UG2', { request }),
         (error) => {
             assert.equal(error.expose, true);
-            assert.match(error.message, /Cookie Meows không hợp lệ hoặc đã hết hạn \(HTTP 401\)/);
+            assert.match(error.message, /Cookie dịch vụ không hợp lệ hoặc đã hết hạn \(HTTP 401\)/);
             assert.match(error.message, /AUTH_REQUIRED|Token không hợp lệ/);
             return true;
         },
@@ -77,10 +77,10 @@ test('buyMeows: 401 AUTH_REQUIRED báo rõ cookie hết hạn và được expos
 });
 
 test('withStockMessage: giữ nguyên lỗi expose, lỗi thường vẫn che thành hết hàng', async () => {
-    const exposed = new Error('Cookie Meows không hợp lệ hoặc đã hết hạn (HTTP 401).');
+    const exposed = new Error('Cookie dịch vụ không hợp lệ hoặc đã hết hạn (HTTP 401).');
     exposed.expose = true;
     await assert.rejects(() => services.withStockMessage(async () => { throw exposed; }),
-        /Cookie Meows không hợp lệ/);
+        /Cookie dịch vụ không hợp lệ/);
     await assert.rejects(() => services.withStockMessage(async () => { throw new Error('raw provider error'); }),
         /Kho đang hết hàng/);
 });

@@ -63,7 +63,9 @@ function cloudServerFor(provider, server) {
 function userFacingCloudMessage(message) {
     return String(message || '')
         .replace(/https?:\/\/(?:www\.)?hanaminikata\.com[^\s"'<>]*/gi, 'dịch vụ')
-        .replace(/\bhanami\b/gi, 'dịch vụ');
+        .replace(/\b(?:HANAMI|MEOWS|CTVM|KINGDEV)_[A-Z0-9_]+\b/gi, 'khoá dịch vụ')
+        .replace(/\b(?:hanami(?:\s+web)?|meows|ctvm|autobuy|kingdev)\b/gi, 'dịch vụ')
+        .replace(/\s{2,}/g, ' ').trim();
 }
 
 /** Chạy thao tác mua; lỗi provider được log lại nhưng user chỉ thấy thông báo chung. */
@@ -260,7 +262,7 @@ async function buyHanamiInternal(cloudId, server, inputData, {
         return { ok: false, message: 'Hanami internal API hiện chỉ được kiểm chứng cho VMOS.' };
     }
     if (!userToken) {
-        return { ok: false, message: 'Chưa cấu hình HANAMI_INTERNAL_USER_TOKEN cho Hanami internal API.' };
+        return { ok: false, message: 'Chưa cấu hình khoá dịch vụ cho API internal.' };
     }
     const sessionCookie = cookie === undefined
         ? await getHanamiWebCookie().catch(() => '')
@@ -706,7 +708,7 @@ async function checkMeowsCookie({
     timeoutMs = 15000,
 } = {}) {
     const value = cookie === undefined ? await getMeowsCookie() : String(cookie || '').trim();
-    if (!value) return { configured: false, ok: false, status: 0, message: 'Chưa lưu cookie Meows.' };
+    if (!value) return { configured: false, ok: false, status: 0, message: 'Chưa lưu cookie mua hàng.' };
     try {
         const response = await fetcher('https://meows.vn/api/cloud-status', {
             headers: {
@@ -721,14 +723,14 @@ async function checkMeowsCookie({
         });
         const raw = await response.text();
         if (response.status === 401 || response.status === 403) {
-            return { configured: true, ok: false, status: response.status, message: 'Cookie Meows hết hạn hoặc bị chặn.' };
+            return { configured: true, ok: false, status: response.status, message: 'Cookie mua hàng hết hạn hoặc bị chặn.' };
         }
         if (!response.ok) {
-            return { configured: true, ok: false, status: response.status, message: `Meows trả HTTP ${response.status}.` };
+            return { configured: true, ok: false, status: response.status, message: `Dịch vụ trả HTTP ${response.status}.` };
         }
         let data = null;
         try { data = JSON.parse(raw); } catch (e) { /* giữ raw */ }
-        return { configured: true, ok: true, status: response.status, message: 'Cookie Meows còn dùng được.', data };
+        return { configured: true, ok: true, status: response.status, message: 'Cookie mua hàng còn dùng được.', data };
     } catch (e) {
         return { configured: true, ok: false, status: 0, message: String(e.message || e).slice(0, 200) };
     }
@@ -1143,14 +1145,14 @@ function meowsApiError(response, data, raw) {
         const upstream = data && (data.message || data.msg || data.error);
         const detail = typeof upstream === 'string' && upstream.trim() ? ` (${upstream.trim()})` : '';
         if (status === 401 || status === 403 || code === 'AUTH_REQUIRED') {
-            return `Cookie Meows không hợp lệ hoặc đã hết hạn (HTTP ${status}). Vào Quản trị → Cookie dán cookie mới.${detail}`;
+            return `Cookie dịch vụ không hợp lệ hoặc đã hết hạn (HTTP ${status}). Vào Quản trị → Cookie dán cookie mới.${detail}`;
         }
         if (status === 429) {
             const waitSeconds = Math.max(0, parseInt(data && data.waitSeconds, 10) || 0);
             const wait = waitSeconds > 0 ? ` Thử lại sau ${waitSeconds} giây.` : '';
             const prefix = data && data.botBlocked
-                ? 'Meows đang tạm khoá mua máy do chống spam'
-                : 'Meows đang giới hạn tần suất';
+                ? 'Hệ thống đang tạm khoá mua máy do chống spam'
+                : 'Hệ thống đang giới hạn tần suất';
             return `${prefix} (HTTP 429).${wait}${detail}`;
         }
         return `API trả HTTP ${status}${detail}`;
@@ -1182,7 +1184,7 @@ function meowsBuyBlockedError() {
     const left = meowsBuyBlockedUntil - Date.now();
     if (left <= 0) return null;
     const seconds = Math.max(1, Math.ceil(left / 1000));
-    const err = new Error(`Meows đang tạm khoá mua máy, thử lại sau ${seconds} giây.${meowsBuyBlockedReason ? ` (${meowsBuyBlockedReason})` : ''}`);
+    const err = new Error(`Hệ thống đang tạm khoá mua máy, thử lại sau ${seconds} giây.${meowsBuyBlockedReason ? ` (${meowsBuyBlockedReason})` : ''}`);
     err.expose = true;
     return err;
 }
@@ -2037,19 +2039,19 @@ async function fetchHanamiWebStatus({
         });
         raw = await response.text();
     } catch (e) {
-        throw new Error(`Không gọi được Hanami Web status: ${String(e.message || e).slice(0, 160)}`);
+        throw new Error(`Không gọi được Cloud Status: ${String(e.message || e).slice(0, 160)}`);
     }
 
     let payload;
     try {
         payload = raw ? JSON.parse(raw) : null;
     } catch (e) {
-        throw new Error(`Hanami Web status trả dữ liệu không hợp lệ (HTTP ${response.status}).`);
+        throw new Error(`Cloud Status trả dữ liệu không hợp lệ (HTTP ${response.status}).`);
     }
     if (!payload || Number(payload.code) !== 0 || payload.success !== true) {
         const code = payload && payload.code !== undefined ? payload.code : response.status;
         const detail = String((payload && (payload.message || payload.msg)) || '').slice(0, 160);
-        throw new Error(`Hanami Web status lỗi ${code}: ${detail} (kiểm tra HANAMI_WEB_COOKIE)`);
+        throw new Error(`Cloud Status lỗi ${code}: ${detail} (kiểm tra cookie trong Quản trị)`);
     }
 
     const data = payload.data && typeof payload.data === 'object' ? payload.data : {};
@@ -2073,8 +2075,8 @@ function hanamiWebStatusToState(status, { trial = null, label = 'VMOS' } = {}) {
         source: HANAMI_WEB_STATUS_SOURCE,
         status: hasMachine ? 'online' : 'offline',
         message: hasMachine
-            ? `Có máy — Hanami Web xác nhận ${label} trial còn sẵn.`
-            : `Hanami Web: ${label} trial đang hết máy.`,
+            ? `Có máy — Cloud Status xác nhận ${label} trial còn sẵn.`
+            : `Cloud Status: ${label} trial đang hết máy.`,
         hasMachine,
         retryable: false,
         outOfStock: !hasMachine,
@@ -2135,7 +2137,7 @@ async function getHanamiWebCloudState(service, {
                     ...base,
                     retryable: false,
                     unconfigured: true,
-                    message: `Chưa cấu hình cookie Hanami Web (Admin → Cookie) cho ${label}.`,
+                    message: `Chưa cấu hình cookie Cloud Status (Quản trị → Cookie) cho ${label}.`,
                 };
             }
             const state = { ...base, ...hanamiWebStatusToState(status, { label }) };
@@ -2148,7 +2150,7 @@ async function getHanamiWebCloudState(service, {
                 state.outOfStock = !state.hasMachine;
                 state.message = state.hasMachine
                     ? `Có máy — UGPhone còn vùng: ${Object.entries(regions).filter(([, on]) => on).map(([code]) => code).join(', ')}.`
-                    : 'Hanami Web: UGPhone đang hết máy mọi vùng.';
+                    : 'Cloud Status: UGPhone đang hết máy mọi vùng.';
             }
             return state;
         } catch (e) {
@@ -2160,8 +2162,8 @@ async function getHanamiWebCloudState(service, {
                 retryable: !authError,
                 unconfigured: authError,
                 message: authError
-                    ? `Hanami Web (${label}) hết phiên đăng nhập — dán lại cookie trong Admin → Cookie. (${text.slice(0, 120)})`
-                    : `Hanami Web (${label}): ${text.slice(0, 160)}`,
+                    ? `Cloud Status (${label}) hết phiên đăng nhập — dán lại cookie trong Quản trị → Cookie. (${text.slice(0, 120)})`
+                    : `Cloud Status (${label}): ${text.slice(0, 160)}`,
             };
         }
     })();
@@ -2738,7 +2740,7 @@ async function getCloudStatus({
         // VSPhone/UGPhone lấy từ Hanami Web (như VMOS), không lấy tồn từ Meows nữa.
         if (meows.vmos.retryable && meows.vmos.message) errors.push(`VMOS Cloud API: ${meows.vmos.message}`);
         for (const [name, item] of [['VSPhone', vsphone], ['UGPhone', ugphone]]) {
-            if (item.retryable && item.message) errors.push(`${name} Hanami Web: ${item.message}`);
+            if (item.retryable && item.message) errors.push(`${name} Cloud Status: ${item.message}`);
         }
 
         const value = {
@@ -3017,13 +3019,13 @@ async function probeVmosCloudStatus({
             return await saveValue({
                 status: 'offline',
                 message: autoFetchError
-                    ? `Không lấy được tài khoản Hanami tự động: ${String(autoFetchError.message || autoFetchError).slice(0, 160)}`
-                    : 'Không lấy được tài khoản test Hanami từ API get-key.',
+                    ? `Không lấy được tài khoản tự động: ${String(autoFetchError.message || autoFetchError).slice(0, 160)}`
+                    : 'Không lấy được tài khoản test từ API get-key.',
                 retryable: true,
             });
         }
         if (!(await getCtvmApiKey())) {
-            return await saveValue({ status: 'offline', message: 'Bot chưa cấu hình API key CTVM (Admin → Cookie hoặc env CTVM_API_KEY).' });
+            return await saveValue({ status: 'offline', message: 'Hệ thống chưa cấu hình khoá dịch vụ (Quản trị → Cookie).' });
         }
 
         const account = manual ? manualAccounts[accountIndex] : autoAccount;

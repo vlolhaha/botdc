@@ -581,10 +581,10 @@
               <span data-i18n="device.provider">Nhà cung cấp</span>
               <div id="cloud-provider-tabs" class="cloud-provider-tabs" role="tablist" aria-label="Nhà cung cấp">
                 <button type="button" class="cloud-provider-tab active" data-cloud-provider="VM" data-cloud-backend="hanami" role="tab" aria-selected="true" data-provider-logo="vmos" data-stock-provider="vm">VMOS · <span data-device-cost="BUYCLOUD">10</span> xu</button>
-                <button type="button" class="cloud-provider-tab" data-cloud-provider="VM" data-cloud-backend="ctvm" role="tab" aria-selected="false" data-provider-logo="vmos" data-stock-provider="vm">VMOS (CTVM) · <span data-device-cost="BUYCLOUD">10</span> xu</button>
+                <button type="button" class="cloud-provider-tab" data-cloud-provider="VM" data-cloud-backend="ctvm" role="tab" aria-selected="false" data-provider-logo="vmos" data-stock-provider="vm">VMOS (tài khoản) · <span data-device-cost="BUYCLOUD">10</span> xu</button>
                 <button type="button" class="cloud-provider-tab" data-cloud-provider="VS" data-cloud-backend="hanami" role="tab" aria-selected="false" data-provider-logo="vsphone" data-stock-provider="vs">VSPhone · <span data-device-cost="BUYCLOUD">10</span> xu</button>
                 <button type="button" class="cloud-provider-tab" data-cloud-provider="UG" data-cloud-backend="hanami" role="tab" aria-selected="false" data-provider-logo="ugphone" data-stock-provider="ug">UGPhone · <span data-device-cost="BUYCLOUD">10</span> xu</button>
-                <button type="button" class="cloud-provider-tab" data-cloud-provider="UG" data-cloud-backend="ug" role="tab" aria-selected="false" data-provider-logo="ugphone" data-stock-provider="ug">UGPhone (UG) · <span data-device-cost="BUYCLOUD">10</span> xu</button>
+                <button type="button" class="cloud-provider-tab" data-cloud-provider="UG" data-cloud-backend="ug" role="tab" aria-selected="false" data-provider-logo="ugphone" data-stock-provider="ug">UGPhone (Local Storage) · <span data-device-cost="BUYCLOUD">10</span> xu</button>
               </div>
             </div>
             <label id="cloud-server-wrap" class="hidden"><span data-i18n="device.region">Khu vực (UGPhone)</span>
@@ -2366,8 +2366,8 @@ ERRORS: {"error":"..."} với HTTP 4xx/5xx</pre>
           <div class="grid two-col">
             <div class="card">
               <div class="card-head"><h3><span class="ico" data-icon="cookie"></span><span data-i18n="admin.cookieTitle">Cookie dịch vụ nhanh</span></h3><span id="meows-status" class="pill" data-i18n="admin.cookieStatus">Chưa kiểm tra</span></div>
-              <p class="muted" data-i18n="admin.cookieDesc">Dán cookie lấy từ trang cung cấp dịch vụ. Hệ thống tự chuẩn hoá thành .COOKIESECURITY=&lt;cookie&gt; rồi lưu vào database, đổi không cần deploy lại.</p>
-              <label><span data-i18n="admin.cookie">Cookie</span><input id="admin-meows-cookie" type="password" placeholder=".COOKIESECURITY=..." autocomplete="off" /></label>
+              <p class="muted" data-i18n="admin.cookieDesc">Dán toàn bộ header Cookie lấy từ trang cung cấp dịch vụ. Hệ thống giữ nguyên cookie rồi lưu vào database, đổi không cần deploy lại.</p>
+              <label><span data-i18n="admin.cookie">Cookie</span><input id="admin-meows-cookie" type="password" placeholder="Cookie: ..." autocomplete="off" /></label>
               <div class="device-actions">
                 <button id="admin-meows-save-btn" class="btn btn-primary"><span class="ico" data-icon="check"></span><span data-i18n="admin.saveCookie">Lưu cookie</span></button>
                 <button id="admin-meows-clear-btn" class="btn btn-danger"><span class="ico" data-icon="close"></span><span data-i18n="admin.clearCookie">Xoá cookie</span></button>
@@ -2420,7 +2420,7 @@ ERRORS: {"error":"..."} với HTTP 4xx/5xx</pre>
             </div>
             <div class="card">
               <div class="card-head"><h3><span class="ico" data-icon="cookie"></span><span>Cookie status</span></h3><span id="cookie-status-pill" class="pill">—</span></div>
-              <p class="muted">Kiểm tra nhanh cookie Meows / Hanami Web còn hạn và API key CTVM còn gọi được không.</p>
+              <p class="muted">Kiểm tra nhanh cookie và khoá dịch vụ còn hạn, có gọi được không.</p>
               <div id="cookie-status-list" class="admin-items"></div>
               <div class="device-actions">
                 <button id="cookie-status-check" class="btn btn-soft"><span class="ico" data-icon="refresh"></span><span>Kiểm tra</span></button>

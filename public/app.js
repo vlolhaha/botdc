@@ -6861,7 +6861,8 @@ $('#admin-ug-clear-btn').addEventListener('click', async e => {
   btn.disabled = true;
   try { await api('/api/admin/ug/key', { method: 'DELETE' }); toast(t('admin.ugKeyCleared')); await loadUgKey(); }
   catch (err) { toast(err.message, 'error'); }
-  finally { btn.disabled = false; });
+  finally { btn.disabled = false; }
+});
 
 // ==================== ADMIN: TERMINAL ====================
 async function runAdminTerminal() {
@@ -8354,23 +8355,53 @@ checkAccountLock();
 
 // Khôi phục phiên khi tải trang: OAuth redirect, F5, mở link trực tiếp.
 // Trước đây thiếu block này nên sau khi Discord phê duyệt xong vẫn đứng ở màn hình login.
+// Timeout bắt buộc: tránh treo vĩnh viễn ở màn hình khôi phục nếu /api/me chậm hoặc mạng kẹt.
+const SESSION_BOOT_TIMEOUT_MS = 8000;
+let sessionBootSettled = false;
+function settleSessionBoot() {
+  if (sessionBootSettled) return;
+  sessionBootSettled = true;
+}
 (async function bootSession() {
   // Hiện khung khôi phục phiên ngay lập tức tránh flash login/throbber trống.
   showSessionRestore('Đang khôi phục phiên...', 'Đang kiểm tra đăng nhập, vui lòng chờ một chút.');
+  // Fallback: nếu vì bất kỳ lý do gì quá 8s chưa xong, đưa về form đăng nhập thay vì treo.
+  const bootTimer = setTimeout(() => {
+    if (!sessionBootSettled) {
+      showAuth();
+    }
+  }, SESSION_BOOT_TIMEOUT_MS);
   const initialView = location.hash.replace('#', '');
   try {
-    const data = await api('/api/me');
+    let timer = null;
+    // api() không có timeout riêng: ép timeout bằng Promise.race để không treo UI.
+    const data = await Promise.race([
+      api('/api/me'),
+      new Promise((resolve) => { timer = setTimeout(resolve, SESSION_BOOT_TIMEOUT_MS, null); }),
+    ]);
+    if (timer) clearTimeout(timer);
     const user = data && (data.user || data);
     // Nếu có user -> vào ứng dụng (hiện tự động ẩn session-restore qua enterApp).
     if (user && user.id) {
-      await enterApp(user);
+      settleSessionBoot();
+      clearTimeout(bootTimer);
+      try {
+        await enterApp(user);
+      } catch (enterErr) {
+        // enterApp lỗi giữa chừng: ẩn overlay, giữ app nếu đã hiện, không treo phiên.
+        console.error('[bootSession] enterApp lỗi:', enterErr);
+      }
       if (initialView && initialView !== 'dashboard' && VIEW_TITLE_KEYS[initialView]) switchView(initialView);
     } else {
-      // Không có session hợp lệ -> quay về form đăng nhập.
+      // Không có session hợp lệ (kể cả timeout) -> quay về form đăng nhập.
+      settleSessionBoot();
+      clearTimeout(bootTimer);
       showAuth();
     }
   } catch (e) {
     // Mạng lỗi hoặc API lỗi -> quay về form đăng nhập.
+    settleSessionBoot();
+    clearTimeout(bootTimer);
     showAuth();
   }
 })();

@@ -18,6 +18,7 @@
 const crypto = require('crypto');
 const db = require('./database');
 const services = require('./services');
+const MeowsApiCurl = require('./meows-api-curl');
 
 const API_BASE = String(process.env.MEOWS_SHOP_API_BASE || 'https://meows.vn').replace(/\/+$/, '');
 const ITEM_ID = 'meows_gmail_domain';
@@ -71,6 +72,19 @@ const UA = services.MEOWS_UA;
 let stockCache = { at: 0, value: null };
 let productInfoCache = { at: 0, value: null };
 
+// Curl API instance for better rate limit handling
+let curlApi = null;
+
+function getCurlApi() {
+    if (!curlApi) {
+        curlApi = new MeowsApiCurl({
+            userAgent: UA,
+            cfSessionId: process.env.MEOWS_CF_SESSION_ID || ''
+        });
+    }
+    return curlApi;
+}
+
 function isApiItem(item) {
     return !!item && String(item.id) === ITEM_ID;
 }
@@ -123,6 +137,7 @@ async function cookieHeader() {
 /**
  * Gọi API Meows. Endpoint accounts có thể gọi công khai (vẫn gửi cookie nếu có);
  * mua/history bắt buộc dùng đúng cookie admin đã lưu, thiếu cookie thì báo lỗi ngay.
+ * Có thể dùng curl-cffi để bypass rate limit tốt hơn khi có cookie valid.
  */
 async function apiRequest(pathname, {
     method = 'GET',
@@ -133,6 +148,7 @@ async function apiRequest(pathname, {
     includeReader = false,
     cooldownRetries = 2,
     sleep = (ms) => new Promise(resolve => setTimeout(resolve, ms)),
+    useCurl = false, // Sử dụng curl-cffi nếu có cookie valid
 } = {}) {
     const headers = {
         Accept: 'application/json',
@@ -156,6 +172,46 @@ async function apiRequest(pathname, {
 
     let result;
     let data = null;
+    
+    // Sử dụng curl-cffi nếu có cookie valid và useCurl = true
+    if (useCurl && auth !== false && auth !== 'optional') {
+        const cookie = await cookieHeader();
+        if (cookie) {
+            try {
+                const curlApi = getCurlApi();
+                curlApi.setCookies(cookie);
+                
+                if (this.cfSessionId) {
+                    curlApi.setCfSessionId(this.cfSessionId);
+                }
+                
+                // Gọi API với curl-cffi
+                if (method === 'GET') {
+                    result = await curlApi.get(`${API_BASE}${pathname}`);
+                } else if (method === 'POST') {
+                    result = await curlApi.post(`${API_BASE}${pathname}`, body);
+                }
+                
+                data = result.data;
+                
+                // Kiểm tra kết quả
+                if (!result.ok) {
+                    if (result.status === 429) {
+                        throw new Error(`Rate limited with curl-cffi: ${result.text}`);
+                    }
+                    throw new Error(`curl-cffi request failed: ${result.status} ${result.statusText}`);
+                }
+                
+                // Đã thành công với curl-cffi, bỏ qua vòng lặp retry
+                return data;
+                
+            } catch (curlError) {
+                console.log('curl-cffi failed, falling back to standard request:', curlError.message);
+                // Tiếp tục với request standard
+            }
+        }
+    }
+    
     for (let attempt = 0; ; attempt += 1) {
         result = await services.requestWithFallback(`${API_BASE}${pathname}`, {
             method,
@@ -388,13 +444,14 @@ async function getOrder(orderId) {
     try { return JSON.parse(raw); } catch (e) { return null; }
 }
 
-async function placeBuy(quantity, serviceName) {
+async function placeBuy(quantity, serviceName, useCurl = false) {
     const subType = String(serviceName || '').trim();
     if (!subType) throw new Error('Chưa chọn loại Gmail (subType) để mua.');
     const data = await apiRequest(`/api/buy/${GROUP_ID}`, {
         method: 'POST',
         body: { quantity, subType },
         timeout: 60000,
+        useCurl, // Sử dụng curl-cffi nếu có cookie valid
     });
     const orderId = String((data && (data.orderId || data.order_id || data.id)) || '').trim();
     if (!orderId) throw new Error('API không trả orderId.');
@@ -522,13 +579,13 @@ function pendingPurchase(record) {
  * Sau khi API mua trả orderId thì KHÔNG ném lỗi nữa (tránh hoàn coin oan),
  * mọi lỗi lấy history chỉ được lưu vào record để client poll tiếp.
  */
-async function startPurchase({ item, quantity, user, total, unitPrice, serviceName, subTypes, itemName, timeoutMs, intervalMs } = {}) {
+async function startPurchase({ item, quantity, user, total, unitPrice, serviceName, subTypes, itemName, timeoutMs, intervalMs, useCurl = false } = {}) {
     const qty = Math.max(1, parseInt(quantity, 10) || 1);
     const list = Array.isArray(subTypes) ? subTypes : (item && item.subTypes);
     const choice = resolveSubType({ subTypes: list }, serviceName, { itemName: itemName || (item && item.name) });
     if (choice.stock < qty) throw new Error(`Loại Gmail "${choice.serviceName}" chỉ còn ${choice.stock} tài khoản.`);
 
-    const buy = await placeBuy(qty, choice.serviceName);
+    const buy = await placeBuy(qty, choice.serviceName, useCurl);
     const orderId = buy.orderId;
     const record = {
         purchaseId: crypto.randomUUID(),

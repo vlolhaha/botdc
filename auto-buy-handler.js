@@ -180,8 +180,9 @@ async function processPendingPurchases() {
             } catch (error) {
                 console.error(`[AutoBuy] Failed to process purchase ${purchase.id}:`, error);
                 
-                // Nếu lỗi, thử lại sau
-                await retryPendingPurchase(purchase.id, error.message);
+                // KHÔNG retry lại — tránh spam gọi Meows và trừ coin lặp lại
+                // Xóa đơn pending luôn, không để dang cho lần sau
+                await removePendingPurchase(purchase.id);
             }
         }
         
@@ -279,13 +280,13 @@ module.exports = {
     handleMeowsPurchase,
 };
 
-// Run periodically if this file is run directly
+// Run periodically if this file is run directly — TẮT TẠM ĐỂ TRÁNH KHOÁ MUA MÁY MEOWS
 if (require.main === module) {
     // Kiểm tra và xử lý pending purchases mỗi 30 giây
-    setInterval(processPendingPurchases, 30000);
+    // setInterval(processPendingPurchases, 30000);
     
-    console.log('Auto Buy Handler started...');
+    // console.log('Auto Buy Handler started...');
     
     // Chạy lần đầu
-    processPendingPurchases();
+    // processPendingPurchases();
 }

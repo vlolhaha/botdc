@@ -8,8 +8,8 @@ fi
 
 # Khởi động Tor nếu chưa chạy
 if ! pgrep -x tor >/dev/null 2>&1; then
-    tor --daemon 2>/dev/null || true
-    sleep 3
+    tor --daemon 1 2>/dev/null || tor &>/dev/null &
+    sleep 5
 fi
 
 # Chạy server

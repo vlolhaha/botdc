@@ -1638,14 +1638,18 @@ async function getRequestSources({ includeReader = false, includeWww = true, use
             sources.push({ name: 'worker', kind: 'worker', url: proxyUrl });
         } else {
             sources.push({ name: 'warp', kind: 'socks', proxyUrl });
-            // Nếu người dùng dán nhầm "host:port" của HTTP proxy (không có http://),
-            // normalizeStatusProxy sẽ ra socks5h://... → thử thêm dạng http:// cùng địa chỉ.
-            try {
-                const httpUrl = new URL(proxyUrl.replace(/^socks5h?:\/\//i, 'http://'));
-                httpUrl.username = '';
-                httpUrl.password = '';
-                sources.push({ name: 'proxy', kind: 'worker', url: httpUrl.toString() });
-            } catch (e) { /* bỏ qua */ }
+            // Tor là SOCKS-only → không thêm fallback http:// (tránh 501)
+            const isTor = proxyUrl.includes('127.0.0.1:9050') || proxyUrl.includes('localhost:9050');
+            if (!isTor) {
+                // Nếu người dùng dán nhầm "host:port" của HTTP proxy (không có http://),
+                // normalizeStatusProxy sẽ ra socks5h://... → thử thêm dạng http:// cùng địa chỉ.
+                try {
+                    const httpUrl = new URL(proxyUrl.replace(/^socks5h?:\/\//i, 'http://'));
+                    httpUrl.username = '';
+                    httpUrl.password = '';
+                    sources.push({ name: 'proxy', kind: 'worker', url: httpUrl.toString() });
+                } catch (e) { /* bỏ qua */ }
+            }
         }
     }
     sources.push({ name: 'direct', kind: 'direct' });

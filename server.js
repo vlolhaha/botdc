@@ -874,7 +874,9 @@ app.get('/redeem', async (req, res) => {
     var bytes = new Uint8Array(digest);
     var binary = '';
     for (var i = 0; i < bytes.length; i++) binary += String.fromCharCode(bytes[i]);
-    return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+    // Nằm trong template literal của HTML: tránh backslash regex bị JS server nuốt
+    // (/\+/g -> /+/g làm toàn bộ inline script lỗi parse, nút redeem không phản ứng).
+    return btoa(binary).split('+').join('-').split('/').join('_').replace(/=+$/, '');
   }
 
   /** Gửi public key hiện tại lên server; rotate=true khi private key cũ đã mất. */
@@ -1221,17 +1223,6 @@ app.post('/redeem/claim', express.json(), async (req, res) => {
         const sid = String((req.body && req.body.sid) || '').trim();
         const meta = await getRedeemMeta(sid);
         const browserId = readBrowserCookie(req);
-        // Chỉ cần trình duyệt hiện tại đã qua /redeem/verify (hoặc đúng trình duyệt
-        // gốc của link); không chặn oan khi cookie thay đổi giữa lúc tạo link và lúc nhận.
-        const bound = meta.verifiedBrowserId || meta.browserId || '';
-        const browserOk = !!browserId
-            && (allowedBrowserIds(meta).includes(browserId) || (bound && bound === browserId));
-        if (!browserOk) {
-            return res.status(403).json({
-                ok: false,
-                error: 'Xác minh trình duyệt thất bại. Vui lòng bấm "Xác minh trình duyệt" lại rồi nhận xu.',
-            });
-        }
         // Acapcha: bắt buộc 2 lần xác minh hợp lệ, mỗi proof dùng 1 lần.
         const proofs = Array.isArray(req.body && req.body.captchaProofs)
             ? req.body.captchaProofs.map(p => String(p || '')).filter(Boolean)
@@ -1239,12 +1230,30 @@ app.post('/redeem/claim', express.json(), async (req, res) => {
         if (proofs.length < 2 || new Set(proofs).size < 2) {
             return res.status(403).json({ ok: false, error: 'Vui lòng hoàn tất Acapcha 2 lần trước khi nhận xu.', acapchaRequired: true });
         }
+        const payloads = [];
         for (const proof of proofs) {
             const payload = await acapcha.verifyToken(proof);
             // issueToken lưu mục đích ở `act` (và `purpose` để tương thích).
             if (!payload || String(payload.act || payload.purpose) !== 'redeem') {
                 return res.status(403).json({ ok: false, error: 'Acapcha không hợp lệ hoặc đã hết hạn. Hãy làm lại.', acapchaRequired: true });
             }
+            payloads.push(payload);
+        }
+        // Chỉ cần trình duyệt hiện tại đã qua /redeem/verify (hoặc đúng trình duyệt
+        // gốc của link); không chặn oan khi cookie thay đổi giữa lúc tạo link và lúc nhận.
+        const bound = meta.verifiedBrowserId || meta.browserId || '';
+        let browserOk = !!browserId
+            && (allowedBrowserIds(meta).includes(browserId) || (bound && bound === browserId));
+        // Webview/app inside chặn cookie bên thứ nhất: cả 2 proof đều gắn chữ ký
+        // ECDSA của CÙNG thiết bị -> vẫn coi là đã xác minh trình duyệt, không bắt
+        // user bấm "Xác minh trình duyệt" mãi không được.
+        const deviceHashes = new Set(payloads.map(p => String(p.sub || '')).filter(Boolean));
+        if (!browserOk && !browserId && deviceHashes.size === 1) browserOk = true;
+        if (!browserOk) {
+            return res.status(403).json({
+                ok: false,
+                error: 'Xác minh trình duyệt thất bại. Vui lòng bấm "Xác minh trình duyệt" lại rồi nhận xu.',
+            });
         }
         // Kiểm tra session còn hợp lệ/đúng hạn TRƯỚC khi tiêu (db.getSession đã
         // tự từ chối + xoá session hết hạn).
@@ -1255,12 +1264,6 @@ app.post('/redeem/claim', express.json(), async (req, res) => {
         // Tính thưởng/đọc các dữ liệu liên quan trước khi tiêu proof captcha.
         // Nếu kho hoặc invite lookup lỗi tạm thời thì user không phải giải lại Acapcha.
         const { reward, providerName, bonus } = await redeemProviderInfo(preSession);
-        for (const proof of proofs) {
-            const consumed = await acapcha.consumeToken(proof);
-            if (!consumed) {
-                return res.status(403).json({ ok: false, error: 'Acapcha đã được dùng. Hãy làm lại.', acapchaRequired: true });
-            }
-        }
 
         const sessionData = await db.getAndDeleteSession(sid);
         if (!sessionData) return res.status(403).json({ ok: false, error: 'Link này đã được sử dụng hoặc đã hết hạn.' });
@@ -1271,8 +1274,15 @@ app.post('/redeem/claim', express.json(), async (req, res) => {
             newBalance = await db.updateCoins(user_id, reward);
         } catch (e) {
             // Cộng xu lỗi: tạo lại session để user thử lại thay vì mất thưởng.
+            // Proof chưa bị tiêu ở bước này nên user không phải giải lại Acapcha.
             await db.createSession(sid, user_id, provider).catch(() => {});
             throw e;
+        }
+        // Chỉ tiêu proof SAU KHI đã cộng xu thành công: nếu cộng xu/session lỗi thì
+        // user vẫn dùng lại được proof (TTL 120s) thay vì bị kẹt phải giải lại từ đầu.
+        for (const proof of proofs) {
+            const consumed = await acapcha.consumeToken(proof).catch(() => null);
+            if (!consumed) console.error('[redeem] không đánh dấu được proof đã dùng');
         }
         try {
             await db.updateLinkHistoryBySid(sid, {
@@ -3662,8 +3672,9 @@ async function handleInteractionInner(interaction) {
         }
         busyUsers.add(userId);
         try {
-            const item = await db.getShopItem(itemId);
+            let item = await db.getShopItem(itemId);
             if (!item || item.active === false) return interaction.editReply({ content: '❌ Sản phẩm không tồn tại.' });
+            item = await shop.reconcileStock(item);
             // Hàng của seller phải mua qua User Shop để có order + trả tiền cho seller.
             if (item.shop_id) return interaction.editReply({ content: '❌ Sản phẩm của seller chỉ mua ở User Shop trên web.' });
 
@@ -3726,7 +3737,7 @@ async function handleInteractionInner(interaction) {
                     });
                     const webBase = (process.env.RENDER_DOMAIN || `http://localhost:${PORT}`).replace(/\/$/, '');
                     return interaction.editReply({
-                        content: `⏳ Đã thanh toán **${total} xu**. API chưa trả tài khoản ngay.\n🧾 OrderId: \`${result.orderId}\`\nTài khoản sẽ tự lưu vào **Đồ đã mua** trên web: ${webBase}/#shop`.slice(0, 1900),
+                        content: `⏳ Đã thanh toán **${total} xu**. API chưa trả tài khoản ngay.\n🧾 OrderId: \`${result.orderId}\`\nTài khoản sẽ tự lưu vào **Lịch sử đơn hàng** trên web: ${webBase}/#orders`.slice(0, 1900),
                     });
                 }
 
@@ -3756,7 +3767,8 @@ async function handleInteractionInner(interaction) {
             // Trừ Vcoin trước rồi coin; hoàn đúng ví và trả kho nếu lưu đơn thất bại.
             const debit = await db.tryDebitSpendable(userId, total);
             if (!debit.ok) {
-                await shop.restoreStock(item, taken.accounts).catch(() => {});
+                const restored = await shop.restoreStock(item, taken.accounts).catch(() => null);
+                if (restored) await shop.persistStock(item, restored).catch(() => {});
                 return interaction.editReply({ content: `❌ Bạn không đủ xu (cần **${total}**). Số dư: **${debit.spendable} xu**.` });
             }
             const newBalance = debit.spendable;
@@ -3775,7 +3787,8 @@ async function handleInteractionInner(interaction) {
                 });
             } catch (e) {
                 await db.creditSpent(userId, debit).catch(() => {});
-                await shop.restoreStock(item, taken.accounts);
+                const restored = await shop.restoreStock(item, taken.accounts);
+                if (restored) await shop.persistStock(item, restored).catch(() => {});
                 throw e;
             }
             hook('bot:shop:purchase', {

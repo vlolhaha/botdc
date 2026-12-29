@@ -2341,10 +2341,44 @@ async function loadShop() {
     }
   }
   try {
-    const shopData = await api('/api/shop');
+    const [shopData, purchased] = await Promise.all([
+      api('/api/shop'),
+      api('/api/purchases').catch(() => ({ purchases: [] })),
+    ]);
     state.shop = shopData.items;
     renderShop(shopData.items);
+    renderPurchased(purchased.purchases || []);
   } catch (err) { toast(err.message, 'error'); }
+}
+
+function renderPurchased(purchases) {
+  const root = $('#shop-purchased-list');
+  if (!root) return;
+  const list = purchases.slice(0, 20);
+  if (!list.length) { root.innerHTML = `<div class="empty">${esc(t('orders.empty'))}</div>`; return; }
+  root.innerHTML = list.map(p => {
+    const accounts = Array.isArray(p.accounts) ? p.accounts : [];
+    return `<div class="mini-row">
+      <span>${esc(p.itemName)} ×${num(p.quantity)}${p.pending ? ` · <span class="pill">${esc(t('shop.processingLater'))}</span>` : ''}</span>
+      <span>${accounts.length
+        ? `<button class="btn btn-ghost btn-sm" type="button" data-purchased-view="${esc(p.id)}">${icon('eye', 14)}<span>${esc(t('orders.view'))}</span></button>`
+        : `<b>${num(p.totalPrice)} xu</b>`}</span>
+    </div>`;
+  }).join('');
+  $$('[data-purchased-view]', root).forEach(btn => btn.addEventListener('click', () => {
+    const p = list.find(x => String(x.id) === String(btn.dataset.purchasedView));
+    if (!p) return;
+    const accounts = Array.isArray(p.accounts) ? p.accounts : [];
+    openModal({
+      title: t('shop.purchased'),
+      body: `<pre class="accounts-box">${esc(p.itemName)} ×${num(p.quantity)} · ${num(p.totalPrice)} xu</pre>
+        ${accounts.length ? `<div class="accounts-box">${esc(accounts.join('\n'))}</div>` : ''}`,
+      actions: [
+        ...(accounts.length ? [{ label: t('shop.copyAll'), onClick: b => copyText(accounts.join('\n'), b) }] : []),
+        { label: t('shop.close'), className: 'btn-primary', onClick: closeModal },
+      ],
+    });
+  }));
 }
 
 function renderShop(items) {
@@ -2856,6 +2890,20 @@ function renderOrders() {
   root.innerHTML = state.orders.map(o => {
     const status = String(o.status || '');
     const isComplaint = /complain|appeal/i.test(status);
+    // Đơn mua shop hệ thống chỉ xem/copy tài khoản, không có nút khiếu nại/duyệt của User Shop.
+    const isShopPurchase = o.source === 'shop';
+    const actions = isShopPurchase
+      ? (Array.isArray(o.accounts) && o.accounts.length
+        ? `<button class="btn btn-ghost btn-sm" type="button" data-order-shop-view="${esc(o.id)}">${icon('eye', 14)}<span>${esc(t('orders.view'))}</span></button>`
+        : '')
+      : `
+          ${/pending/i.test(status) ? `<button class="btn btn-soft btn-sm" data-order-action="complete" data-id="${esc(o.id)}">${icon('check', 14)}<span>${esc(t('orders.complete'))}</span></button>` : ''}
+          ${/complete|pending/i.test(status) ? `<button class="btn btn-soft btn-sm" data-order-action="review" data-id="${esc(o.id)}">${icon('star', 14)}<span>${esc(t('orders.review'))}</span></button>` : ''}
+          ${o.sellerId ? `<button class="btn btn-ghost btn-sm" type="button" data-message-seller="${esc(o.sellerId)}" data-message-seller-name="${esc(o.shopName || '')}" data-message-seller-order="${esc(o.id)}">${icon('chat', 14)}<span>${esc(t('userShop.messageSeller'))}</span></button>` : ''}
+          <button class="btn btn-ghost btn-sm" data-order-action="view" data-id="${esc(o.id)}">${icon('eye', 14)}<span>${esc(t('orders.view'))}</span></button>
+          ${/pending/i.test(status) ? `<button class="btn btn-soft btn-sm" data-order-action="complain" data-id="${esc(o.id)}">${icon('complaint', 14)}<span>${esc(t('orders.complain'))}</span></button>` : ''}
+          ${/pending/i.test(status) && !o.viewed ? `<button class="btn btn-danger btn-sm" data-order-action="return" data-id="${esc(o.id)}">${icon('refund', 14)}<span>${esc(t('orders.return'))}</span></button>` : ''}
+          ${isComplaint && isSeller() ? `<button class="btn btn-soft btn-sm" data-order-action="appeal" data-id="${esc(o.id)}">${icon('appeal', 14)}<span>${esc(t('orders.appeal'))}</span></button>` : ''}`;
     return `
       <div class="order-card">
         <div class="order-head">
@@ -2868,18 +2916,27 @@ function renderOrders() {
           <span class="pill">${esc(statusLabel(status))}</span>
           <span class="muted">${esc(o.createdAt ? new Date(o.createdAt).toLocaleString(getLanguage() === 'en' ? 'en-US' : 'vi-VN') : '—')}</span>
         </div>
-        <div class="order-actions">
-          ${/pending/i.test(status) ? `<button class="btn btn-soft btn-sm" data-order-action="complete" data-id="${esc(o.id)}">${icon('check', 14)}<span>${esc(t('orders.complete'))}</span></button>` : ''}
-          ${/complete|pending/i.test(status) ? `<button class="btn btn-soft btn-sm" data-order-action="review" data-id="${esc(o.id)}">${icon('star', 14)}<span>${esc(t('orders.review'))}</span></button>` : ''}
-          ${o.sellerId ? `<button class="btn btn-ghost btn-sm" type="button" data-message-seller="${esc(o.sellerId)}" data-message-seller-name="${esc(o.shopName || '')}" data-message-seller-order="${esc(o.id)}">${icon('chat', 14)}<span>${esc(t('userShop.messageSeller'))}</span></button>` : ''}
-          <button class="btn btn-ghost btn-sm" data-order-action="view" data-id="${esc(o.id)}">${icon('eye', 14)}<span>${esc(t('orders.view'))}</span></button>
-          ${/pending/i.test(status) ? `<button class="btn btn-soft btn-sm" data-order-action="complain" data-id="${esc(o.id)}">${icon('complaint', 14)}<span>${esc(t('orders.complain'))}</span></button>` : ''}
-          ${/pending/i.test(status) && !o.viewed ? `<button class="btn btn-danger btn-sm" data-order-action="return" data-id="${esc(o.id)}">${icon('refund', 14)}<span>${esc(t('orders.return'))}</span></button>` : ''}
-          ${isComplaint && isSeller() ? `<button class="btn btn-soft btn-sm" data-order-action="appeal" data-id="${esc(o.id)}">${icon('appeal', 14)}<span>${esc(t('orders.appeal'))}</span></button>` : ''}
-        </div>
+        <div class="order-actions">${actions}</div>
       </div>`;
   }).join('');
   $$('[data-order-action]', root).forEach(btn => btn.addEventListener('click', () => handleOrderAction(btn.dataset.orderAction, btn.dataset.id)));
+  $$('[data-order-shop-view]', root).forEach(btn => btn.addEventListener('click', () => {
+    const o = state.orders.find(x => String(x.id) === String(btn.dataset.orderShopView));
+    if (!o) return;
+    const accounts = Array.isArray(o.accounts) ? o.accounts : [];
+    openModal({
+      title: t('orders.viewTitle'),
+      body: `<pre class="accounts-box">${esc(t('orders.viewBody', {
+        id: o.id, item: o.itemName || '—', shop: o.shopName || '—', qty: num(o.quantity),
+        total: priceLabel(o.total, o.currency), status: statusLabel(o.status || 'completed'),
+      }))}</pre>
+      ${accounts.length ? `<div class="accounts-box">${esc(accounts.join('\n'))}</div>` : ''}`,
+      actions: [
+        ...(accounts.length ? [{ label: t('shop.copyAll'), onClick: b => copyText(accounts.join('\n'), b) }] : []),
+        { label: t('shop.close'), className: 'btn-primary', onClick: closeModal },
+      ],
+    });
+  }));
   $$('[data-message-seller]', root).forEach(btn => btn.addEventListener('click', () => {
     const order = state.orders.find(x => String(x.id) === String(btn.dataset.messageSellerOrder));
     openChatWith(btn.dataset.messageSeller, btn.dataset.messageSellerName || t('userShop.messageSeller'), order && order.sellerBadge);

@@ -335,6 +335,19 @@ async function twoProofs(deviceId) {
     return proofs;
 }
 
+test('trang /redeem inline script parse được (không lỗi regex làm nút vô hứng)', async () => {
+    await startServer();
+    const { sid } = await createRedeemSession();
+    const html = await (await fetch(`${baseUrl}/redeem?sid=${sid}`)).text();
+    const scripts = [...html.matchAll(/<script[^>]*>([\s\S]*?)<\/script>/gi)].map(m => m[1]);
+    assert.ok(scripts.length >= 2, 'phải có script chủ động + script xử lý nút');
+    const { Script } = require('node:vm');
+    for (const body of scripts) {
+        assert.doesNotThrow(() => new Script(body), 'inline script trên /redeem phải parse được');
+    }
+    assert.match(scripts[scripts.length - 1], /capLocalKid/, 'phải giữ hàm tính kid trên trang redeem');
+});
+
 test('bot xem trước link gán browserId khác: người thật vẫn xác minh và nhận xu được', async () => {
     await startServer();
     const { sid, userId } = await createRedeemSession();
@@ -449,6 +462,37 @@ test('reward lookup lỗi tạm thời không tiêu proof hoặc link session', 
     assert.ok(payload);
     assert.equal(await db.getKv('acapcha:proof:jti:' + sha256Hex(payload.jti)), null, 'lookup failure must happen before proof consumption');
     assert.ok(await db.getSession(sid), 'failed lookup must leave the redeem session available');
+
+    const retry = await post('/redeem/claim', { sid, captchaProofs: proofs }, cookie);
+    assert.equal(retry.status, 200, JSON.stringify(retry.data));
+    assert.equal(retry.data.newBalance, before + 409);
+});
+
+test('cộng xu lỗi tạm thời không tiêu proof, thử lại vẫn nhận xu', async () => {
+    await startServer();
+    const { sid, userId } = await createRedeemSession();
+    const page = await fetch(`${baseUrl}/redeem?sid=${sid}`);
+    const cookie = browserCookieFrom(page);
+    const verify = await post('/redeem/verify', { sid }, cookie);
+    assert.equal(verify.status, 200);
+    const proofs = await twoProofs(`browser-credit-fail-${Date.now()}`);
+    const before = await db.getCoins(userId);
+
+    const original = db.updateCoins;
+    let failedOnce = false;
+    db.updateCoins = async (...args) => {
+        if (!failedOnce) { failedOnce = true; throw new Error('temporary coin credit failure'); }
+        return original(...args);
+    };
+    try {
+        const failed = await post('/redeem/claim', { sid, captchaProofs: proofs }, cookie);
+        assert.equal(failed.status, 500);
+    } finally { db.updateCoins = original; }
+
+    const payload = await acapcha.verifyToken(proofs[0]);
+    assert.ok(payload);
+    assert.equal(await db.getKv('acapcha:proof:jti:' + sha256Hex(payload.jti)), null, 'credit failure must leave proofs usable');
+    assert.ok(await db.getSession(sid), 'credit failure must restore the redeem session');
 
     const retry = await post('/redeem/claim', { sid, captchaProofs: proofs }, cookie);
     assert.equal(retry.status, 200, JSON.stringify(retry.data));

@@ -33,9 +33,13 @@ async function createStock(name, accountsText, itemId) {
         const id = String(itemId || '').trim();
         if (!id) throw new Error('Thiếu id sản phẩm để lưu kho.');
         await store.putStockLines(id, lines.join('\n'));
-        return { stock: lines.length };
+        // Shop hệ thống đọc stock, User Shop đọc line_count -> luôn cập nhật cả hai.
+        return { stock: lines.length, line_count: lines.length };
     }
-    return { gist_id: LOCAL_GIST, gist_filename: null, stock: lines.length, stock_content: lines.join('\n') };
+    return {
+        gist_id: LOCAL_GIST, gist_filename: null,
+        stock: lines.length, line_count: lines.length, stock_content: lines.join('\n'),
+    };
 }
 
 /** Thêm tài khoản vào kho hiện có. Trả về field tồn kho để cập nhật DB. */
@@ -47,13 +51,36 @@ async function addStock(item, accountsText) {
         return await withStockLock(item.id, async () => {
             await seedStock(item);
             const count = await store.addStockLines(item.id, added);
-            return { stock: count };
+            return { stock: count, line_count: count };
         });
     }
 
     const current = linesFromText(item.stock_content || '');
     const merged = [...current, ...added];
-    return { stock: merged.length, stock_content: merged.join('\n'), gist_id: LOCAL_GIST, gist_filename: null };
+    return {
+        stock: merged.length, line_count: merged.length,
+        stock_content: merged.join('\n'), gist_id: LOCAL_GIST, gist_filename: null,
+    };
+}
+
+/**
+ * Tự đối chiếu `stock` / `line_count` với nguồn thật (shop_stock.lines) để sửa
+ * các dòng cũ bị lệch sau khi nhập acc mà chỉ cập nhật được `stock` -> mua báo "còn 0".
+ */
+async function reconcileStock(item) {
+    if (!item || !item.id || !store.useSql()) return item;
+    try {
+        const lines = await store.getStockLines(item.id);
+        if (lines === null) return item;
+        const count = linesFromText(lines).length;
+        if (Number(item.stock) === count && Number(item.line_count) === count) return item;
+        const patch = { stock: count, line_count: count };
+        const updated = await db.updateShopItem(item.id, patch).catch(() => null);
+        return updated ? { ...item, ...updated } : { ...item, ...patch };
+    } catch (e) {
+        console.error('[shop] đối chiếu tồn thất bại:', e.message);
+        return item;
+    }
 }
 
 // Hàng đợi theo product: 2 buyer không đọc cùng một tồn kho.
@@ -90,6 +117,9 @@ async function takeStock(item, quantity) {
     if (store.useSql()) {
         return await withStockLock(item.id, async () => {
             await seedStock(item);
+            // Sửa dữ liệu cũ bị lệch (nhập acc chỉ cập nhật `stock`, `line_count` vẫn 0)
+            // trước khi kiểm tra/ lấy hàng, nếu không buyer bị báo "Kho chỉ còn 0 sản phẩm".
+            await reconcileStock(item);
             const taken = await store.takeStockLines(item.id, qty);
             // User Shop đọc tồn từ line_count, Shop hệ thống đọc từ stock -> cập nhật cả hai.
             item.stock = taken.remaining;
@@ -140,6 +170,7 @@ module.exports = {
     useGist,
     createStock,
     addStock,
+    reconcileStock,
     takeStock,
     restoreStock,
     persistStock,

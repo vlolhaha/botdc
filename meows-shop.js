@@ -149,6 +149,7 @@ async function apiRequest(pathname, {
     cooldownRetries = 2,
     sleep = (ms) => new Promise(resolve => setTimeout(resolve, ms)),
     useCurl = false, // Sử dụng curl-cffi nếu có cookie valid
+    cfSessionId = '',
 } = {}) {
     const headers = {
         Accept: 'application/json',
@@ -181,8 +182,8 @@ async function apiRequest(pathname, {
                 const curlApi = getCurlApi();
                 curlApi.setCookies(cookie);
                 
-                if (this.cfSessionId) {
-                    curlApi.setCfSessionId(this.cfSessionId);
+                if (cfSessionId) {
+                    curlApi.setCfSessionId(cfSessionId);
                 }
                 
                 // Gọi API với curl-cffi

@@ -2461,7 +2461,7 @@ router.get('/api/shop', requireAuth, ah(async (req, res) => {
     }
     const items = await Promise.all(allItems
         .filter(i => !i.shop_id)
-        .map(i => meowsShop.withLiveStock(i)));
+        .map(async i => meowsShop.withLiveStock(await shop.reconcileStock(i))));
     res.json({ items: items.map(publicItem), gistEnabled: shop.useGist() });
 }));
 
@@ -2471,10 +2471,11 @@ router.post('/api/shop/buy', requireAuth, ah(async (req, res) => {
     // Không giới hạn số lượng mua; tồn kho là giới hạn thực tế.
     if (!Number.isSafeInteger(quantity) || quantity < 1) return res.status(400).json({ error: 'Số lượng phải từ 1 trở lên.' });
 
-    const item = await db.getShopItem(itemId);
+    let item = await db.getShopItem(itemId);
     if (!item || item.active === false) return res.status(404).json({ error: 'Sản phẩm không tồn tại.' });
     // Không cho mua hàng user-shop qua luồng Shop hệ thống.
     if (item.shop_id) return res.status(400).json({ error: 'Sản phẩm/user-shop chỉ mua tại User Shop.' });
+    item = await shop.reconcileStock(item);
 
     // ===== Hàng API Meows: tồn kho đọc trực tiếp, mua xong chờ history trả tài khoản =====
     if (meowsShop.isApiItem(item)) {
@@ -2575,7 +2576,8 @@ router.post('/api/shop/buy', requireAuth, ah(async (req, res) => {
     } catch (e) {
         // Hoàn xu + kho nếu lưu đơn thất bại (giống luồng mua bằng Discord).
         await refund().catch(() => {});
-        await shop.restoreStock(item, taken.accounts);
+        const restored = await shop.restoreStock(item, taken.accounts);
+        if (restored) await shop.persistStock(item, restored).catch(() => {});
         return res.status(500).json({ error: `Mua hàng thất bại: ${e.message}` });
     }
     hook('web:shop:purchase', {
@@ -3820,11 +3822,40 @@ router.get('/api/leaderboard/topup', requireAuth, ah(async (req, res) => {
 }));
 
 // ==================== ADMIN ====================
+/** Gộp đơn mua shop hệ thống + đơn User Shop để admin thấy đủ lịch sử bán hàng. */
+async function allAdminPurchases(limit = 200) {
+    const [shopPurchases, marketOrders] = await Promise.all([
+        db.getAllPurchases(limit).catch(() => []),
+        db.listOrders({}, limit).catch(() => []),
+    ]);
+    const merged = [
+        ...shopPurchases.map(p => ({
+            id: p.id,
+            item_name: p.item_name,
+            quantity: Number(p.quantity) || 0,
+            total_price: Number(p.total_price) || 0,
+            accounts: String(p.accounts || ''),
+            created_at: p.created_at,
+            source: 'shop',
+        })),
+        ...marketOrders.map(o => ({
+            id: o.id,
+            item_name: o.item_name || 'Marketplace order',
+            quantity: Number(o.quantity) || 1,
+            total_price: Number(o.total) || 0,
+            accounts: String(o.accounts || ''),
+            created_at: o.created_at,
+            source: 'marketplace',
+        })),
+    ];
+    return merged.sort((a, b) => String(b.created_at || '').localeCompare(String(a.created_at || ''))).slice(0, limit);
+}
+
 router.get('/api/admin/overview', requireAdmin, ah(async (req, res) => {
     const [users, items, purchases, payouts] = await Promise.all([
         db.listWebUsers(1000),
         db.getShopItems(false),
-        db.getAllPurchases(200),
+        allAdminPurchases(200),
         db.getPayouts(20),
     ]);
     const revenue = purchases.reduce((s, p) => s + (Number(p.total_price) || 0), 0);
@@ -3856,8 +3887,9 @@ router.get('/api/admin/items', requireAdmin, ah(async (req, res) => {
         if (created) allItems.push(created);
     }
     const shopNames = new Map(shops.map(s => [String(s.id), s.name]));
-    const system = await Promise.all(allItems.filter(i => !i.shop_id).map(i => meowsShop.withLiveStock(i)));
-    const userItems = allItems.filter(i => !!i.shop_id).map(i => ({
+    const system = await Promise.all(allItems.filter(i => !i.shop_id)
+        .map(async i => meowsShop.withLiveStock(await shop.reconcileStock(i))));
+    const userItems = (await Promise.all(allItems.filter(i => !!i.shop_id).map(i => shop.reconcileStock(i)))).map(i => ({
         ...publicItem(i),
         shopId: String(i.shop_id),
         shopName: shopNames.get(String(i.shop_id)) || '',
@@ -3900,8 +3932,9 @@ router.post('/api/admin/items', requireAdmin, ah(async (req, res) => {
 }));
 
 router.post('/api/admin/items/:id/stock', requireAdmin, ah(async (req, res) => {
-    const item = await db.getShopItem(req.params.id);
+    let item = await db.getShopItem(req.params.id);
     if (!item) return res.status(404).json({ error: 'Không tìm thấy sản phẩm.' });
+    item = await shop.reconcileStock(item);
     if (meowsShop.isApiItem(item)) {
         return res.status(400).json({ error: 'Hàng API tự lấy tồn kho, không nhập tay được. Chỉ cần lưu cookie.' });
     }
@@ -4039,7 +4072,7 @@ router.post('/api/admin/gmail/:id/pin', requireAdmin, ah(async (req, res) => {
 }));
 
 router.get('/api/admin/purchases', requireAdmin, ah(async (req, res) => {
-    const purchases = await db.getAllPurchases(200);
+    const purchases = await allAdminPurchases(200);
     res.json({
         purchases: purchases.map(p => ({
             id: p.id,
@@ -4048,6 +4081,7 @@ router.get('/api/admin/purchases', requireAdmin, ah(async (req, res) => {
             totalPrice: Number(p.total_price),
             accounts: String(p.accounts || '').split('\n').filter(Boolean),
             createdAt: p.created_at,
+            source: p.source,
         })),
     });
 }));

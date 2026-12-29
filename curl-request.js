@@ -43,19 +43,20 @@ class CurlRequest {
     async request(url, options = {}) {
         const mergedOptions = {
             ...this.defaultOptions,
+            ...this.options,
             ...options,
             headers: {
                 ...this.defaultHeaders,
+                ...(this.options && this.options.headers),
                 ...options.headers
             }
         };
 
-        // Handle cookies
-        if (mergedOptions.headers.Cookie) {
-            // Cookie already provided in headers
-        } else if (mergedOptions.cookie) {
+        // Handle cookies (không gộp option cookie thô vào curl_cffi fetch)
+        if (!mergedOptions.headers.Cookie && mergedOptions.cookie) {
             mergedOptions.headers.Cookie = mergedOptions.cookie;
         }
+        delete mergedOptions.cookie;
 
         // Handle body data
         if (mergedOptions.body && typeof mergedOptions.body === 'object') {
@@ -63,13 +64,12 @@ class CurlRequest {
         }
 
         try {
+            // Không log headers/cookie thật (chứa .COOKIESECURITY) ra log/server.
             console.log('Making request to:', url);
-            console.log('Options:', mergedOptions);
             
             const response = await curl_cffi.fetch(url, mergedOptions);
             
             console.log('Response status:', response.status);
-            console.log('Response data:', response.data);
             
             // Get response data as text
             const responseData = response.data;

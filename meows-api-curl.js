@@ -70,7 +70,6 @@ class MeowsApiCurl {
         };
 
         console.log('Placing buy order for:', data.subType);
-        console.log('Cookies set:', this.curl.options.headers?.Cookie);
         
         const response = await this.curl.post(url, data, { 
             headers,
@@ -78,7 +77,6 @@ class MeowsApiCurl {
         });
 
         console.log('Buy response status:', response.status);
-        console.log('Buy response data:', response.data);
 
         if (!response.ok) {
             if (response.status === 429) {

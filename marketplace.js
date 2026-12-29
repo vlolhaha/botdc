@@ -341,7 +341,8 @@ async function displayName(userId) {
 }
 
 async function persistOrder(order) {
-    try { await storage.upsertOrder(order); } catch (e) { /* lịch sử đơn best-effort, không chặn giao dịch */ }
+    try { await storage.upsertOrder(order); }
+    catch (e) { console.error('[order] không lưu được lịch sử đơn:', e.message); }
 }
 
 function publicHistoryOrder(order, viewerId = null) {
@@ -359,6 +360,7 @@ function publicHistoryOrder(order, viewerId = null) {
         status: order.status || 'pending',
         viewed: !!order.viewed,
         createdAt: order.createdAt || order.created_at,
+        source: order.source || 'marketplace',
     };
     if (viewerId && String(order.buyer_id) === String(viewerId)) {
         out.accounts = Array.isArray(order.accounts) ? order.accounts : String(order.accounts || '').split('\n').filter(Boolean);
@@ -516,9 +518,41 @@ router.post('/api/admin/exchange-rate', requireAdmin, ah(async (req, res) => {
     res.json({ ok: true, coinPerAcoin });
 }));
 
-// ==================== LỊCH SỬ ĐƠN (GIST) ====================
+// ==================== LỊCH SỬ ĐƠN ====================
 router.get('/api/orders/history', requireAuth, ah(async (req, res) => {
-    const orders = await storage.listOrders(req.webUser.id);
+    const me = String(req.webUser.id);
+    // Bảng `orders` là nguồn lưu vĩnh viễn; store_entries.orders bị cắt 7 ngày và
+    // có thể ghi lỗi best-effort, nên phải gộp cả 2 + đơn mua shop hệ thống để
+    // lịch sử đơn không bị trống sau khi mua.
+    const [buyerOrders, sellerOrders, legacyOrders, purchases] = await Promise.all([
+        safe(() => db.listOrders({ buyer_id: me }, 200), []),
+        safe(() => db.listOrders({ seller_id: me }, 200), []),
+        safe(() => storage.listOrders(me), []),
+        safe(() => db.getPurchasesByUser(me, 100), []),
+    ]);
+    const byId = new Map();
+    for (const o of [...legacyOrders, ...buyerOrders, ...sellerOrders]) {
+        if (o && o.id) byId.set(String(o.id), o);
+    }
+    for (const p of purchases) {
+        const id = String(p.id);
+        if (byId.has(id)) continue;
+        byId.set(id, {
+            id,
+            buyer_id: me,
+            item_name: p.item_name,
+            quantity: Number(p.quantity) || 1,
+            total: Number(p.total_price) || 0,
+            currency: p.currency || 'coin',
+            status: 'completed',
+            accounts: String(p.accounts || ''),
+            created_at: p.created_at,
+            createdAt: p.created_at,
+            source: 'shop',
+        });
+    }
+    const orders = [...byId.values()].sort((a, b) =>
+        String(b.createdAt || b.created_at || '').localeCompare(String(a.createdAt || a.created_at || '')));
     // Gom seller_id 1 lần -> tên + huy hiệu (không N+1 theo từng đơn).
     const sellerIds = [...new Set(orders.map(o => String(o.seller_id || o.sellerId || '')).filter(Boolean))];
     const sellerRows = sellerIds.length ? await db.getWebUsersByIds(sellerIds).catch(() => []) : [];
@@ -959,14 +993,15 @@ router.get('/api/seller/shop/:id/products', requireAuth, requireSeller, ah(async
     const row = await db.getShop(req.params.id);
     if (!row) return res.status(404).json({ error: 'Không tìm thấy shop.' });
     if (String(row.owner_id) !== String(req.webUser.id)) return res.status(403).json({ error: 'Bạn không phải chủ shop này.' });
-    const products = await safe(() => db.getShopItemsByShop(row.id, false), []);
+    const products = await Promise.all((await safe(() => db.getShopItemsByShop(row.id, false), [])).map(i => shop.reconcileStock(i)));
     res.json({ products: products.map(publicProduct) });
 }));
 
 // ==================== MARKETPLACE ====================
 async function loadMarketData() {
     const shops = await safe(() => db.listShops(), []);
-    const byShop = await Promise.all(shops.map(s => safe(() => db.getShopItemsByShop(s.id, true), [])));
+    const byShop = await Promise.all(shops.map(async s =>
+        Promise.all((await safe(() => db.getShopItemsByShop(s.id, true), [])).map(i => shop.reconcileStock(i)))));
     const [reviews, orders, complaints] = await Promise.all([
         safe(() => db.listReviews(), []),
         safe(() => db.listOrders(), []),
@@ -1066,12 +1101,13 @@ router.get('/api/user-shop', ah(async (req, res) => {
 router.get('/api/user-shop/:id', ah(async (req, res) => {
     const row = await db.getShop(req.params.id);
     if (!row) return res.status(404).json({ error: 'Không tìm thấy shop.' });
-    const [products, reviews, sellerRow, allShops] = await Promise.all([
+    const [rawProducts, reviews, sellerRow, allShops] = await Promise.all([
         safe(() => db.getShopItemsByShop(row.id, true), []),
         safe(() => db.listReviews({ shop_id: String(row.id) }), []),
         safe(() => db.getSeller(row.owner_id), null),
         safe(() => db.listShops(), []),
     ]);
+    const products = await Promise.all(rawProducts.map(i => shop.reconcileStock(i)));
     const owner = await safe(() => db.getWebUserById(row.owner_id), null);
     const ratingInfo = sellerRatingInfo(row.owner_id, allShops, reviews);
     const seller = {
@@ -1122,10 +1158,11 @@ async function loadBuyContext(req, res) {
 router.post('/api/user-shop/:id/buy', requireAuth, ah(async (req, res) => {
     const shopRow = await loadBuyContext(req, res);
     if (!shopRow) return;
-    const product = await db.getShopItem(req.body.productId);
+    let product = await db.getShopItem(req.body.productId);
     if (!product || String(product.shop_id) !== String(shopRow.id) || product.active === false) {
         return res.status(404).json({ error: 'Sản phẩm không tồn tại trong shop này.' });
     }
+    product = await shop.reconcileStock(product);
     const quantity = toInt(req.body.quantity, 1);
     // Không giới hạn số lượng mua; tồn kho là giới hạn thực tế.
     if (!Number.isSafeInteger(quantity) || quantity < 1) return res.status(400).json({ error: 'Số lượng phải từ 1 trở lên.' });

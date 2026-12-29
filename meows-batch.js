@@ -111,8 +111,12 @@ async function processQueue() {
     }
 }
 
+async function meowsCookie() {
+    return services.normalizeMeowsCookie(await services.getMeowsCookie());
+}
+
 async function placeOrder(groupId, quantity, subType) {
-    const cookie = await services.getMeowsCookie();
+    const cookie = await meowsCookie();
     if (!cookie) throw new Error('Admin chưa lưu cookie dịch vụ (Quản trị → Cookie).');
 
     return await services.requestWithFallback(
@@ -142,7 +146,7 @@ async function pollOrderHistory(orderId, expectedQuantity) {
         attempts++;
 
         try {
-            const cookie = await services.getMeowsCookie();
+            const cookie = await meowsCookie();
             const historyResult = await services.requestWithFallback(
                 `https://meows.vn/api/history-order-accounts/${orderId}`,
                 {
@@ -161,20 +165,23 @@ async function pollOrderHistory(orderId, expectedQuantity) {
             );
 
             if (historyResult.ok) {
-                let accounts = [];
-                const data = historyResult.parsed || historyResult.data;
-                if (data && Array.isArray(data.data)) {
-                    accounts = data.data.map(a => a.account_info || a.account || a).filter(Boolean);
-                } else if (data && data.accounts && Array.isArray(data.accounts)) {
-                    accounts = data.accounts.filter(Boolean);
-                } else if (historyResult.raw) {
-                    try {
-                        const parsed = JSON.parse(historyResult.raw);
-                        if (parsed.data && Array.isArray(parsed.data)) {
-                            accounts = parsed.data.map(a => a.account_info || a.account || a).filter(Boolean);
-                        }
-                    } catch (e) { /* ignore */ }
+                let data = historyResult.parsed || historyResult.data;
+                if (!data && historyResult.raw) {
+                    try { data = JSON.parse(historyResult.raw); } catch (e) { /* ignore */ }
                 }
+                let accounts = [];
+                const rows = Array.isArray(data) ? data : (data && Array.isArray(data.data) ? data.data : null);
+                if (rows) {
+                    for (const row of rows) {
+                        const info = row && (row.account_info || row.account || row);
+                        if (Array.isArray(info)) accounts.push(...info);
+                        else if (info && typeof info === 'object') accounts.push(info.email || info.account || info);
+                        else if (info) accounts.push(info);
+                    }
+                } else if (data && Array.isArray(data.accounts)) {
+                    accounts = data.accounts;
+                }
+                accounts = accounts.map(a => (a && typeof a === 'object' ? (a.email || a.account || JSON.stringify(a)) : a)).filter(Boolean);
 
                 if (accounts.length >= expectedQuantity) {
                     return accounts.slice(0, expectedQuantity);

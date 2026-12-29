@@ -633,12 +633,16 @@ async function hmacKey() {
 async function issueToken(options = {}) {
     const opts = options && typeof options === 'object' ? options : {};
     const key = await hmacKey();
+    const purpose = String(opts.purpose || 'login');
+    // Trang /redeem bắt giải 2 captcha liên tiếp rồi mới bấm nhận xu; 120s dễ
+    // hết hạn giữa chừng khiến user phải làm lại từ đầu. Proof vẫn dùng 1 lần.
+    const ttlMs = purpose === 'redeem' ? 10 * 60 * 1000 : PROOF_TTL_MS;
     const payload = {
         sub: String(opts.deviceHash || ''),
         kid: String(opts.kid || ''),
-        act: String(opts.purpose || 'login'),
-        purpose: String(opts.purpose || 'login'),
-        exp: Date.now() + PROOF_TTL_MS,
+        act: purpose,
+        purpose,
+        exp: Date.now() + ttlMs,
         jti: crypto.randomBytes(12).toString('base64url'),
     };
     const payloadB64 = base64url(JSON.stringify(payload));

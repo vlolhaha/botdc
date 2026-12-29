@@ -3377,15 +3377,39 @@ router.post('/api/device/redeem', requireAuth, ah(async (req, res) => {
         return res.status(400).json({ error: `Hệ thống ${provider.toUpperCase()} hiện chưa có máy, vui lòng thử lại sau.` });
     }
 
-    const claimed = await tokenRedeem.claimTokenRecord(token, raw);
-    if (!claimed) return res.status(409).json({ error: 'Token đã được dùng.' });
-    if (!claimed.account) {
-        return res.status(400).json({
-            error: 'Token này chưa được gán tài khoản. Vui lòng liên hệ admin nhập tài khoản vào sản phẩm VMOS/VSPhone/UGPhone trong Shop.',
-            provider,
-        });
+    // Lấy 1 tài khoản từ kho sản phẩm token tương ứng (auto-tạo token khi mua không cần kho sẵn).
+    const itemId = provider === 'vm' ? 'vmos_account' : provider === 'vs' ? 'vsphone_account' : 'ugphone_account';
+    let item = await db.getShopItem(itemId).catch(() => null);
+    let account = record.account || '';
+    if (!account) {
+        if (!item) return res.status(500).json({ error: 'Sản phẩm token không tồn tại trong Shop.' });
+        item = await shop.reconcileStock(item);
+        let taken;
+        try {
+            taken = await shop.takeStock(item, 1);
+        } catch (e) {
+            return res.status(400).json({ error: `Kho ${provider.toUpperCase()} hiện hết hàng, vui lòng liên hệ admin nhập thêm tài khoản.` });
+        }
+        account = taken.accounts[0] || '';
+        if (account) {
+            await shop.persistStock(item, taken.stockFields).catch(() => {});
+            // Cập nhật token record với tài khoản vừa lấy để lần sau (nếu claim thất bại) không mất.
+            record.account = account;
+            await db.setKv(tokenRedeem.KEY_PREFIX + token, JSON.stringify(record)).catch(() => {});
+        }
     }
-    res.json({ ok: true, provider, token, account: claimed.account, expiresAt: null, message: 'Đã giao tài khoản.' });
+    if (!account) {
+        return res.status(400).json({ error: `Không lấy được tài khoản ${provider.toUpperCase()}, vui lòng thử lại sau.` });
+    }
+
+    const claimed = await tokenRedeem.claimTokenRecord(token, JSON.stringify(record));
+    if (!claimed) {
+        // Hoàn kho nếu claim thất bại (ai đó đã dùng token).
+        const restored = await shop.restoreStock(item, [account]).catch(() => null);
+        if (restored) await shop.persistStock(item, restored).catch(() => {});
+        return res.status(409).json({ error: 'Token đã được dùng.' });
+    }
+    res.json({ ok: true, provider, token, account: claimed.account || account, expiresAt: null, message: 'Đã giao tài khoản.' });
 }));
 
 // Theo dõi nhiệm vụ UmoCloud đã mua (máy chạy nền bên Meows). Hoàn xu 1 lần nếu lỗi.

@@ -3997,10 +3997,11 @@ $('#redeem-token-btn').addEventListener('click', async () => {
     box.innerHTML = `
       <div>${esc(providerName)} · ${esc(data.message || 'Đã giao tài khoản.')}</div>
       ${data.account ? `<div style="word-break:break-all">${esc(data.account)}</div>` : ''}
+      ${data.password ? `<div>${esc(t('device.passwordLabel', { password: data.password }))}</div>` : ''}
       <div style="margin-top:8px" class="muted small-text">Token ${esc(token)} chỉ dùng 1 lần, không hạn ngày. Nếu Cloud Status của nhà cung cấp hiện chưa có máy, token vẫn được giữ để dùng sau.</div>
       <div class="copy-row"><button class="btn btn-soft btn-sm" id="redeem-copy">${icon('copy', 14)}<span>Copy tài khoản</span></button></div>`;
     box.classList.remove('hidden');
-    $('#redeem-copy')?.addEventListener('click', ev => copyText(data.account || token, ev.currentTarget));
+    $('#redeem-copy')?.addEventListener('click', ev => copyText(data.copyText || data.account || token, ev.currentTarget));
     input.value = '';
     await refreshUser();
   } catch (err) {

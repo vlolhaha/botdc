@@ -30,34 +30,25 @@ after(() => {
     try { fs.rmSync(TMP_DB, { force: true }); } catch (e) { /* ignore */ }
 });
 
-test('buyMeows: 429 cooldown chờ waitSeconds rồi gửi lại, lần 2 thành công', async () => {
+test('buyMeows: 429 cooldown không tự gọi lại (tránh antibot), báo rõ để user thử lại', async () => {
     const delays = [];
     let calls = 0;
     const request = async () => {
         calls += 1;
-        if (calls === 1) {
-            return {
-                ok: false, status: 429, source: 'direct', failures: [],
-                raw: JSON.stringify({
-                    success: false, cooldown: true, waitSeconds: 3,
-                    error: 'Thao tác quá nhanh, vui lòng chờ 3 giây rồi thử lại.',
-                }),
-            };
-        }
-        const localstorage = JSON.stringify({ 'UGPHONE-ID': '123', 'UGPHONE-Token': 'abc' });
         return {
-            ok: true, status: 200, source: 'direct', failures: [],
-            raw: JSON.stringify({ message: 'ok', data: { 'nội dung chính': localstorage } }),
+            ok: false, status: 429, source: 'direct', failures: [],
+            raw: JSON.stringify({
+                success: false, cooldown: true, waitSeconds: 3,
+                error: 'Thao tác quá nhanh, vui lòng chờ 3 giây rồi thử lại.',
+            }),
         };
     };
-    const result = await services.buyMeows('UG2', {
-        request,
-        sleep: async (ms) => { delays.push(ms); },
-    });
-    assert.equal(calls, 2);
-    assert.deepEqual(delays, [3000]);
-    assert.equal(result.ok, true);
-    assert.equal(result.userId, '123');
+    await assert.rejects(
+        () => services.buyMeows('UG2', { request, sleep: async (ms) => { delays.push(ms); } }),
+        /Thao tác quá nhanh/,
+    );
+    assert.equal(calls, 1, 'không được gửi lại sau 429');
+    assert.deepEqual(delays, [], 'không được tự chờ và gửi lại');
 });
 
 test('buyMeows: 401 AUTH_REQUIRED báo rõ cookie hết hạn và được expose', async () => {

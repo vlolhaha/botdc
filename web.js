@@ -3397,7 +3397,8 @@ router.post('/api/device/redeem', requireAuth, ah(async (req, res) => {
     }
     // Chuẩn hoá account text (giống /api/device/*).
     const account = result.copyText || [result.account, result.password].filter(Boolean).join('|') || result.message || '';
-    const accountDisplay = result.account || account;
+    // Hiển thị đầy đủ email|password (giống các route mua thiết bị khác).
+    const accountDisplay = account || result.account || '';
 
     record.account = account;
     await db.setKv(tokenRedeem.KEY_PREFIX + token, JSON.stringify(record)).catch(() => {});

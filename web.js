@@ -3383,10 +3383,7 @@ router.post('/api/device/redeem', requireAuth, ah(async (req, res) => {
     let result;
     try {
         if (provider === 'vm') {
-            const backend = pickVmosBackend();
-            result = backend === 'autobuy'
-                ? await autobuy.takeAccount('vm')
-                : await services.withStockMessage(() => services.regVmosAccount());
+            result = await services.withStockMessage(() => services.regVmosAccount());
         } else if (provider === 'vs') {
             result = await autobuy.takeAccount('vs');
         } else { // ug

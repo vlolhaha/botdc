@@ -2462,14 +2462,17 @@ const TOKEN_LOGOS = {
 const TOKEN_SHOP_CATALOG = [
     {
         id: 'vmos_account', provider: 'vm', name: 'VMOS Account', price: 60,
+        logo: TOKEN_LOGOS.vm,
         description: 'Tài khoản VMOS mua trong Shop. Khi thanh toán bạn nhận một token dùng 1 lần (vm-...), không hạn chế ngày; vào Mua thiết bị → Redeem token để nhận tài khoản.',
     },
     {
         id: 'vsphone_account', provider: 'vs', name: 'VSPhone Account', price: 100,
+        logo: TOKEN_LOGOS.vs,
         description: 'Tài khoản VSPhone mua trong Shop. Khi thanh toán bạn nhận một token dùng 1 lần (vs-...), không hạn chế ngày; vào Mua thiết bị → Redeem token để nhận tài khoản.',
     },
     {
         id: 'ugphone_account', provider: 'ug', name: 'UGPhone Account', price: 490,
+        logo: TOKEN_LOGOS.ug,
         description: 'Tài khoản UGPhone mua trong Shop. Khi thanh toán bạn nhận một token dùng 1 lần (ug-...), không hạn chế ngày; vào Mua thiết bị → Redeem token để nhận tài khoản.',
     },
 ];
@@ -2528,7 +2531,8 @@ async function ensureTokenShopItems(force = false) {
                 }).catch(() => null);
             } else {
                 const patch = {};
-                if (!item.logo_url) patch.logo_url = cfg.logo;
+                // Logo mới cho VMOS/VSPhone/UGPhone trong shop.
+                if (item.logo_url !== cfg.logo) patch.logo_url = cfg.logo;
                 if (Number(item.price) !== cfg.price) patch.price = cfg.price;
                 if (item.category !== 'device') patch.category = 'device';
                 // Token sản phẩm là không giới hạn kho (auto tạo khi mua): đảm bảo stock luôn lớn.

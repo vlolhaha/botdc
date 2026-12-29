@@ -367,6 +367,11 @@ function resolveSubType(info, requested, { itemName } = {}) {
             });
         if (matched) return matched;
     }
+    // Nếu tên sản phẩm được cung cấp là Gmail Domain / Google Workspace mà không còn hàng loại Gmail
+    // khớp tên, phải báo hết hàng thay vì tự chọn subtype khác (tránh mua sai sản phẩm).
+    if (itemName && needle && /gmaildomain|googleworkspace|10min|24h|trungdv/.test(needle)) {
+        throw new Error('Hết hàng Gmail Domain.');
+    }
 
     const cheapest = subTypes
         .filter(row => row.stock > 0)

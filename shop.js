@@ -68,11 +68,16 @@ async function addStock(item, accountsText) {
  * các dòng cũ bị lệch sau khi nhập acc mà chỉ cập nhật được `stock` -> mua báo "còn 0".
  */
 async function reconcileStock(item) {
-    if (!item || !item.id || !store.useSql()) return item;
+    if (!item || !item.id) return item;
     try {
-        const lines = await store.getStockLines(item.id);
-        if (lines === null) return item;
-        return applyReconciledCount(item, linesFromText(lines).length);
+        if (store.useSql()) {
+            const lines = await store.getStockLines(item.id);
+            if (lines === null) return item;
+            return applyReconciledCount(item, linesFromText(lines).length);
+        }
+        // Không dùng SQL store (dev/test/Supabase REST): nguồn là stock_content của item.
+        const count = linesFromText(item.stock_content || '').length;
+        return applyReconciledCount(item, count);
     } catch (e) {
         console.error('[shop] đối chiếu tồn thất bại:', e.message);
         return item;
@@ -89,7 +94,11 @@ async function applyReconciledCount(item, count) {
 /** Đối chiếu tồn cả danh sách bằng 1 query SQL + cập nhật song song (tránh N+1). */
 async function reconcileStocks(items) {
     const list = Array.isArray(items) ? items.filter(i => i && i.id) : [];
-    if (!store.useSql() || !list.length) return list;
+    if (!list.length) return list;
+    if (!store.useSql()) {
+        // Không dùng SQL store: đối chi từng item bằng stock_content.
+        return await Promise.all(list.map(item => reconcileStock(item)));
+    }
     try {
         const linesMap = await store.getStockLinesMap(list.map(i => i.id));
         return await Promise.all(list.map(async item => {

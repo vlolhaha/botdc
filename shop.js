@@ -72,14 +72,33 @@ async function reconcileStock(item) {
     try {
         const lines = await store.getStockLines(item.id);
         if (lines === null) return item;
-        const count = linesFromText(lines).length;
-        if (Number(item.stock) === count && Number(item.line_count) === count) return item;
-        const patch = { stock: count, line_count: count };
-        const updated = await db.updateShopItem(item.id, patch).catch(() => null);
-        return updated ? { ...item, ...updated } : { ...item, ...patch };
+        return applyReconciledCount(item, linesFromText(lines).length);
     } catch (e) {
         console.error('[shop] đối chiếu tồn thất bại:', e.message);
         return item;
+    }
+}
+
+async function applyReconciledCount(item, count) {
+    if (Number(item.stock) === count && Number(item.line_count) === count) return item;
+    const patch = { stock: count, line_count: count };
+    const updated = await db.updateShopItem(item.id, patch).catch(() => null);
+    return updated ? { ...item, ...updated } : { ...item, ...patch };
+}
+
+/** Đối chiếu tồn cả danh sách bằng 1 query SQL + cập nhật song song (tránh N+1). */
+async function reconcileStocks(items) {
+    const list = Array.isArray(items) ? items.filter(i => i && i.id) : [];
+    if (!store.useSql() || !list.length) return list;
+    try {
+        const linesMap = await store.getStockLinesMap(list.map(i => i.id));
+        return await Promise.all(list.map(async item => {
+            if (!linesMap.has(String(item.id))) return item;
+            return applyReconciledCount(item, linesFromText(linesMap.get(String(item.id))).length);
+        }));
+    } catch (e) {
+        console.error('[shop] đối chiếu tồn hàng loạt thất bại:', e.message);
+        return list;
     }
 }
 
@@ -171,6 +190,7 @@ module.exports = {
     createStock,
     addStock,
     reconcileStock,
+    reconcileStocks,
     takeStock,
     restoreStock,
     persistStock,

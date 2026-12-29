@@ -482,18 +482,32 @@ function chatUsesDb() {
         && typeof db.listChatMessages === 'function';
 }
 
+// Cache ngắn hạn để contacts + conversation + unread count trong cùng 1 lần poll
+// không đọc lại toàn bộ bảng chat 3-4 lần. Invalidate ngay khi ghi tin mới.
+const CHAT_READ_CACHE_MS = 2000;
+let chatReadCache = null;
+
+function invalidateChatCache() { chatReadCache = null; }
+
 async function listMessages() {
+    const now = Date.now();
+    if (chatReadCache && now - chatReadCache.at < CHAT_READ_CACHE_MS) return chatReadCache.rows;
+    let rows;
     if (chatUsesDb()) {
         try {
-            const rows = await db.listChatMessages();
-            return (rows || []).filter(Boolean).sort((a, b) => timestamp(a) - timestamp(b));
+            const dbRows = await db.listChatMessages();
+            rows = (dbRows || []).filter(Boolean);
         } catch (e) {
             console.error('[chat] đọc Supabase lỗi, fallback local:', e.message);
         }
     }
-    const data = await read('chat');
-    const rows = (data.messages || []).filter(Boolean);
-    return rows.slice().sort((a, b) => timestamp(a) - timestamp(b));
+    if (!rows) {
+        const data = await read('chat');
+        rows = (data.messages || []).filter(Boolean);
+    }
+    rows = rows.slice().sort((a, b) => timestamp(a) - timestamp(b));
+    chatReadCache = { at: now, rows };
+    return rows;
 }
 
 async function listConversation(meId, partnerId) {
@@ -535,13 +549,16 @@ async function addMessage(message) {
     if (chatUsesDb()) {
         try {
             await db.addChatMessage(row);
+            invalidateChatCache();
             await pruneChat(config('chat').days);
             return row;
         } catch (e) {
             console.error('[chat] ghi Supabase lỗi, fallback local:', e.message);
         }
     }
-    await appendJson('chat', row, 0);
+    const writePromise = appendJson('chat', row, 0);
+    invalidateChatCache();
+    await writePromise;
     await pruneChat(config('chat').days);
     return row;
 }
@@ -669,18 +686,16 @@ async function getUnreadCount(userId, partnerId = null) {
             .filter(m => String(m.to) === me || String(m.from) === me)
             .map(m => String(m.from) === me ? String(m.to) : String(m.from))
             .filter(id => id && id !== me))];
-    let total = 0;
-    for (const partner of partners) {
-        total += unreadFromMessages(messages, me, partner, await getLastReadAt(me, partner));
-    }
-    return total;
+    const markers = await Promise.all(partners.map(partner => getLastReadAt(me, partner)));
+    return partners.reduce((total, partner, i) =>
+        total + unreadFromMessages(messages, me, partner, markers[i]), 0);
 }
 
 async function listContacts(userId, resolveDisplay = null) {
     const me = String(userId);
     const messages = (await listMessages()).filter(m => String(m.from) === me || String(m.to) === me);
     const partners = [...new Set(messages.map(m => String(m.from) === me ? String(m.to) : String(m.from)))];
-    const contacts = [];
+    const drafts = [];
     for (const partner of partners) {
         if (!partner || partner === me) continue;
         const thread = messages.filter(m =>
@@ -688,14 +703,22 @@ async function listContacts(userId, resolveDisplay = null) {
             (String(m.from) === partner && String(m.to) === me));
         const last = thread[thread.length - 1];
         if (!last) continue;
-        contacts.push({
+        drafts.push({ partner, last, unread: unreadFromMessages(messages, me, partner, 0) });
+    }
+    // Hiển thị tên + mốc đã đọc song song thay vì tuần tự từng partner (N+1 latency).
+    const contacts = await Promise.all(drafts.map(async ({ partner, last }) => {
+        const [display, readAt] = await Promise.all([
+            typeof resolveDisplay === 'function' ? Promise.resolve(resolveDisplay(partner)) : Promise.resolve(partner),
+            getLastReadAt(me, partner),
+        ]);
+        return {
             userId: partner,
-            display: typeof resolveDisplay === 'function' ? await resolveDisplay(partner) : partner,
+            display,
             lastMessage: String(last.content || ''),
             updatedAt: last.createdAt,
-            unread: unreadFromMessages(messages, me, partner, await getLastReadAt(me, partner)),
-        });
-    }
+            unread: unreadFromMessages(messages, me, partner, readAt),
+        };
+    }));
     contacts.sort((a, b) => String(b.updatedAt).localeCompare(String(a.updatedAt)));
     return contacts;
 }
@@ -824,6 +847,16 @@ async function ensureStockRow(client, itemId) {
 async function getStockLines(itemId) {
     const res = await query('SELECT lines FROM shop_stock WHERE item_id = $1', [String(itemId)]);
     return res.rows[0] ? String(res.rows[0].lines || '') : null;
+}
+
+/** Đọc tồn nhiều sản phẩm trong 1 query (thay N+1 khi load danh sách shop/admin). */
+async function getStockLinesMap(itemIds) {
+    const ids = [...new Set((itemIds || []).map(String).filter(Boolean))];
+    if (!ids.length || !useSql()) return new Map();
+    const res = await query('SELECT item_id, lines FROM shop_stock WHERE item_id = ANY($1::text[])', [ids]);
+    const map = new Map();
+    for (const row of res.rows || []) map.set(String(row.item_id), String(row.lines || ''));
+    return map;
 }
 
 async function putStockLines(itemId, text) {
@@ -971,6 +1004,7 @@ module.exports = {
 
     // Shop stock / plugin source / snippet
     getStockLines,
+    getStockLinesMap,
     putStockLines,
     addStockLines,
     takeStockLines,

@@ -38,6 +38,7 @@ const badges = require('./badges');
 const withdraw = require('./withdraw');
 const donate = require('./donate');
 const manager = require('./manager');
+const tokenRedeem = require('./token-redeem');
 const passwordReset = require('./password-reset');
 const discordOAuth = require('./discord-oauth');
 const giftcodeLimits = require('./giftcode-limits');
@@ -2451,17 +2452,107 @@ function publicItem(item) {
     };
 }
 
+// ==================== TOKEN SHOP (VMOS / VSPhone / UGPhone) ====================
+const TOKEN_LOGOS = {
+    vm: 'https://encrypted-tbn0.gstatic.com/images?q=tbn:ANd9GcSnEz_zC4ZHJBI8GYKBKoLB4OArt8V9lVet6fX5Ndv83w&s=10',
+    vs: 'https://encrypted-tbn0.gstatic.com/images?q=tbn:ANd9GcT_g3u538-aiEWP_68-48toiD36I5eBqhVWVI6V0U0uww&s=10',
+    ug: 'https://img.utdstc.com/icon/48f/fcd/48ffcdcfb167f38e517727e184da795d34418c94094af934298aacc64fceddb6:600',
+};
+
+const TOKEN_SHOP_CATALOG = [
+    {
+        id: 'vmos_account', provider: 'vm', name: 'VMOS Account', price: 60,
+        description: 'Tài khoản VMOS mua trong Shop. Khi thanh toán bạn nhận một token dùng 1 lần (vm-...), không hạn chế ngày; vào Mua thiết bị → Redeem token để nhận tài khoản.',
+    },
+    {
+        id: 'vsphone_account', provider: 'vs', name: 'VSPhone Account', price: 100,
+        description: 'Tài khoản VSPhone mua trong Shop. Khi thanh toán bạn nhận một token dùng 1 lần (vs-...), không hạn chế ngày; vào Mua thiết bị → Redeem token để nhận tài khoản.',
+    },
+    {
+        id: 'ugphone_account', provider: 'ug', name: 'UGPhone Account', price: 490,
+        description: 'Tài khoản UGPhone mua trong Shop. Khi thanh toán bạn nhận một token dùng 1 lần (ug-...), không hạn chế ngày; vào Mua thiết bị → Redeem token để nhận tài khoản.',
+    },
+];
+
+let tokenShopEnsure = { at: 0, items: [] };
+
+/** Provider từ tên sản phẩm; null nếu không phải hàng token (kể cả UGPhone 2 300xu đã bỏ). */
+function tokenProviderForItem(item) {
+    if (!item || item.shop_id || meowsShop.isApiItem(item)) return null;
+    const name = String(item.name || '').toLowerCase();
+    if (/ugphone\s*2/.test(name)) return null;
+    if (/vmos/.test(name)) return 'vm';
+    if (/vsphone/.test(name)) return 'vs';
+    if (/ugphone/.test(name)) return 'ug';
+    return null;
+}
+
+/** Tạo/bổ sung 3 sản phẩm token trong Shop với logo và giá cũ (60/100/490). */
+async function ensureTokenShopItems(force = false) {
+    const now = Date.now();
+    if (!force && tokenShopEnsure.at && now - tokenShopEnsure.at < 60000) return tokenShopEnsure.items;
+    try {
+        const existing = await db.getShopItems(false);
+        const matches = new Map();
+        for (const item of existing) {
+            if (item.shop_id || meowsShop.isApiItem(item)) continue;
+            const provider = tokenProviderForItem(item);
+            if (provider && !matches.has(provider)) matches.set(provider, item);
+        }
+        // Bỏ UGPhone 2 (300xu) khỏi Shop: không còn bán bằng luồng token.
+        for (const item of existing) {
+            if (item.shop_id || item.active === false) continue;
+            if (/ugphone\s*2/i.test(String(item.name || ''))) {
+                await db.updateShopItem(item.id, { active: false }).catch(() => {});
+            }
+        }
+        const items = [];
+        for (const cfg of TOKEN_SHOP_CATALOG) {
+            let item = matches.get(cfg.provider);
+            if (!item) {
+                item = await db.createShopItem({
+                    id: cfg.id,
+                    name: cfg.name,
+                    description: cfg.description,
+                    price: cfg.price,
+                    currency: 'coin',
+                    price_value: cfg.price,
+                    logo_url: cfg.logo,
+                    category: 'device',
+                    stock: 0,
+                    line_count: 0,
+                    active: true,
+                    created_by: 'system',
+                }).catch(() => null);
+            } else {
+                const patch = {};
+                if (!item.logo_url) patch.logo_url = cfg.logo;
+                if (Number(item.price) !== cfg.price) patch.price = cfg.price;
+                if (item.category !== 'device') patch.category = 'device';
+                if (Object.keys(patch).length) item = (await db.updateShopItem(item.id, patch).catch(() => null)) || item;
+            }
+            if (item) items.push(item);
+        }
+        tokenShopEnsure = { at: now, items };
+        return items;
+    } catch (e) {
+        console.error('[shop] đảm nhận sản phẩm token thất bại:', e.message);
+        tokenShopEnsure = { at: 0, items: [] };
+        return [];
+    }
+}
+
 router.get('/api/shop', requireAuth, ah(async (req, res) => {
     // Tab Shop chính (#shop-grid) là hàng hệ thống/admin.
     // Hàng seller có shop_id chỉ được phục vụ qua /api/user-shop/:id.
+    await ensureTokenShopItems();
     let allItems = await db.getShopItems(true);
     if (!allItems.some(meowsShop.isApiItem)) {
         const created = await meowsShop.ensureItem().catch(() => null);
         if (created && created.active !== false) allItems = [created, ...allItems];
     }
-    const items = await Promise.all(allItems
-        .filter(i => !i.shop_id)
-        .map(async i => meowsShop.withLiveStock(await shop.reconcileStock(i))));
+    const systemItems = await shop.reconcileStocks(allItems.filter(i => !i.shop_id));
+    const items = await Promise.all(systemItems.map(i => meowsShop.withLiveStock(i)));
     res.json({ items: items.map(publicItem), gistEnabled: shop.useGist() });
 }));
 
@@ -2560,20 +2651,33 @@ router.post('/api/shop/buy', requireAuth, ah(async (req, res) => {
         await refund().catch(() => {});
         return res.status(400).json({ error: e.message });
     }
+    const tokenProvider = tokenProviderForItem(item);
+    const tokenPurchaseId = tokenProvider ? randomId() : null;
+    let tokenRecords = [];
     let purchase;
     try {
         await shop.persistStock(item, taken.stockFields);
+        if (tokenProvider) {
+            if (!taken.accounts.length) throw new Error('Kho không có tài khoản.');
+            // Mỗi tài khoản trong kho đi kèm 1 token dùng 1 lần; không lộ mật khẩu lúc mua.
+            tokenRecords = await Promise.all(taken.accounts.map(account => tokenRedeem.createTokenRecord({
+                provider: tokenProvider, account, purchaseId: tokenPurchaseId, userId: req.webUser.id,
+            })));
+        }
         purchase = await db.createPurchase({
-            id: randomId(),
+            id: tokenPurchaseId || randomId(),
             web_user_id: req.webUser.id,
             item_id: item.id,
             item_name: item.name,
             quantity,
             unit_price: Number(item.price),
             total_price: total,
-            accounts: taken.accounts.join('\n'),
+            accounts: tokenProvider
+                ? tokenRecords.map(r => r.token).join('\n')
+                : taken.accounts.join('\n'),
         });
     } catch (e) {
+        if (tokenRecords.length) await tokenRedeem.deleteTokenRecords(tokenRecords.map(r => r.token)).catch(() => {});
         // Hoàn xu + kho nếu lưu đơn thất bại (giống luồng mua bằng Discord).
         await refund().catch(() => {});
         const restored = await shop.restoreStock(item, taken.accounts);
@@ -2583,11 +2687,16 @@ router.post('/api/shop/buy', requireAuth, ah(async (req, res) => {
     hook('web:shop:purchase', {
         purchaseId: purchase.id, userId: req.webUser.id, itemId: item.id,
         itemName: item.name, quantity, total, remaining: taken.remaining,
+        tokenProvider: !!tokenProvider,
     });
+    const delivered = tokenProvider ? tokenRecords.map(r => r.token) : taken.accounts;
     res.json({
         ok: true,
         purchaseId: purchase.id,
-        accounts: taken.accounts,
+        accounts: delivered,
+        tokens: tokenProvider ? delivered : undefined,
+        token: tokenProvider ? delivered[0] : undefined,
+        tokenProvider: tokenProvider || undefined,
         remaining: taken.remaining,
         total,
         newBalance,
@@ -3195,6 +3304,34 @@ router.post('/api/device/meows', requireAuth, ah(async (req, res) => {
     } finally {
         busyUsers.delete(key);
     }
+}));
+
+/**
+ * Redeem token mua Shop: tự nhận provider từ tiền tố (vm/vs/ug), kiểm tra Cloud Status
+ * có máy rồi giao tài khoản gắn với token. Token dùng 1 lần, không hạn sử dụng.
+ */
+router.post('/api/device/redeem', requireAuth, ah(async (req, res) => {
+    const token = String(req.body.token || '').trim();
+    const provider = tokenRedeem.providerFromToken(token);
+    if (!provider) return res.status(400).json({ error: 'Token không hợp lệ (định dạng vm-xxxx / vs-xxxx / ug-xxxx).' });
+
+    const raw = await db.getKv(tokenRedeem.KEY_PREFIX + token);
+    if (!raw) return res.status(404).json({ error: 'Token không tồn tại hoặc đã bị xóa.' });
+    let record;
+    try { record = JSON.parse(raw); } catch (e) { return res.status(400).json({ error: 'Token dữ liệu lỗi.' }); }
+    if (record.used) return res.status(409).json({ error: 'Token đã được dùng.' });
+    if (String(record.userId || '') !== String(req.webUser.id)) return res.status(403).json({ error: 'Token không thuộc về bạn.' });
+
+    // Kiểm tra Cloud Status: chỉ giao tài khoản khi nhà cung cấp đang có máy.
+    const status = await services.getCloudStatus({ force: false });
+    const device = provider === 'vm' ? status.vmos : provider === 'vs' ? status.vsphone : status.ugphone;
+    if (!device || device.hasMachine !== true) {
+        return res.status(400).json({ error: `Hệ thống ${provider.toUpperCase()} hiện chưa có máy, vui lòng thử lại sau.` });
+    }
+
+    const claimed = await tokenRedeem.claimTokenRecord(token, raw);
+    if (!claimed) return res.status(409).json({ error: 'Token đã được dùng.' });
+    res.json({ ok: true, provider, token, account: claimed.account, expiresAt: null, message: 'Đã giao tài khoản.' });
 }));
 
 // Theo dõi nhiệm vụ UmoCloud đã mua (máy chạy nền bên Meows). Hoàn xu 1 lần nếu lỗi.
@@ -3859,8 +3996,8 @@ router.get('/api/admin/overview', requireAdmin, ah(async (req, res) => {
         db.getPayouts(20),
     ]);
     const revenue = purchases.reduce((s, p) => s + (Number(p.total_price) || 0), 0);
-    const coins = await Promise.all(users.map(u => db.getCoins(balanceKey(u))));
-    const totalCoins = coins.reduce((s, c) => s + (Number(c) || 0), 0);
+    const coinsMap = await db.getCoinsMap(new Set(users.map(balanceKey)));
+    const totalCoins = [...coinsMap.values()].reduce((s, c) => s + (Number(c) || 0), 0);
     res.json({
         stats: {
             users: users.length,
@@ -3881,15 +4018,16 @@ router.get('/api/admin/overview', requireAdmin, ah(async (req, res) => {
 router.get('/api/admin/items', requireAdmin, ah(async (req, res) => {
     // Admin chỉ quản lý hàng hệ thống ở bảng chính; hàng của user-shop tách riêng
     // để không lẫn vào danh sách tạo từ admin.
+    await ensureTokenShopItems();
     const [allItems, shops] = await Promise.all([db.getShopItems(false), db.listShops()]);
     if (!allItems.some(meowsShop.isApiItem)) {
         const created = await meowsShop.ensureItem().catch(() => null);
         if (created) allItems.push(created);
     }
     const shopNames = new Map(shops.map(s => [String(s.id), s.name]));
-    const system = await Promise.all(allItems.filter(i => !i.shop_id)
-        .map(async i => meowsShop.withLiveStock(await shop.reconcileStock(i))));
-    const userItems = (await Promise.all(allItems.filter(i => !!i.shop_id).map(i => shop.reconcileStock(i)))).map(i => ({
+    const reconciled = await shop.reconcileStocks(allItems);
+    const system = await Promise.all(reconciled.filter(i => !i.shop_id).map(i => meowsShop.withLiveStock(i)));
+    const userItems = reconciled.filter(i => !!i.shop_id).map(i => ({
         ...publicItem(i),
         shopId: String(i.shop_id),
         shopName: shopNames.get(String(i.shop_id)) || '',

@@ -259,6 +259,19 @@ module.exports = {
         return res.length > 0 ? Number(res[0].balance) || 0 : 0;
     },
 
+    /** Đọc số dư nhiều user trong 1 query (dùng cho admin overview, tránh N+1). */
+    async getCoinsMap(userIds) {
+        const map = new Map();
+        const rows = USE_LOCAL
+            ? findMany('user_coins')
+            : await supabaseFetch('user_coins?select=user_id,balance');
+        for (const row of rows || []) {
+            const id = String(row.user_id);
+            if (!userIds || userIds.has(id)) map.set(id, Number(row.balance) || 0);
+        }
+        return map;
+    },
+
     async updateCoins(userId, amount) {
         const delta = Number(amount) || 0;
         if (USE_LOCAL) {
@@ -611,6 +624,23 @@ module.exports = {
         if (res.length === 0) await supabaseFetch('kv', 'POST', { key: String(key), value: String(value) });
         else await supabaseFetch(`kv?key=eq.${enc(key)}`, 'PATCH', { value: String(value) });
     },
+        /**
+     * Claim KV nguyên tử: chỉ ghi newValue khi giá trị hiện tại vẫn = expectedValue.
+     * Dùng cho token một lần dùng: hai request đồng thời chỉ 1 request thắng.
+     */
+    async claimKv(key, expectedValue, newValue) {
+        if (USE_LOCAL) {
+            const row = findOne('kv', { key: String(key) });
+            if (!row || row.value !== String(expectedValue)) return false;
+            row.value = String(newValue);
+            persist();
+            return true;
+        }
+        const filter = `kv?key=eq.${enc(String(key))}&value=eq.${enc(String(expectedValue))}`;
+        const res = await supabaseFetch(filter, 'PATCH', { value: String(newValue) });
+        return Array.isArray(res) && res.length > 0;
+    },
+
     /** Xoá hẳn 1 key KV (dọn hết hạn không để lại row rỗng). */
     async deleteKv(key) {
         if (USE_LOCAL) {

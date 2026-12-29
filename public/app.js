@@ -2009,6 +2009,7 @@ function switchView(view) {
   if (view === 'cloudstatus' || view === 'buydevice') startCloudStatusPolling(); else stopCloudStatusPolling();
   if (view === 'tempmail') startTempmailPolling(); else stopTempmailPolling();
   loadView(view);
+  checkServerNotification().catch(() => {}); // thông báo phải hiện khi vào view, không chờ lượt poll
 }
 
 $$('#nav .nav-item').forEach(item => item.addEventListener('click', () => {
@@ -3975,87 +3976,39 @@ $$('[data-reg]').forEach(btn => btn.addEventListener('click', async () => {
   finally { btn.disabled = false; }
 }));
 
-const QUICK_BUY_LABELS = { UG: 'UGPhone', UG2: 'UGPhone 2', VS: 'VSPhone' };
-
-$$('[data-meows]').forEach(btn => btn.addEventListener('click', async () => {
-  const provider = btn.dataset.meows;
-  const box = $('#meows-result');
-  const fallbackCosts = { UG: 490 };
-  const cost = Number((state.deviceCosts || {})[provider]) || fallbackCosts[provider] || 150;
-  const name = QUICK_BUY_LABELS[provider] || provider;
-  if (blockIfOutOfStock(provider, box)) return;
-  if (!window.confirm(t('device.confirmQuick', { name, cost: num(cost) }))) return;
+/** Redeem token từ Shop: tự nhận provider từ tiền tố vm/vs/ug, kiểm tra Cloud Status, giao tài khoản. */
+$('#redeem-token-btn').addEventListener('click', async () => {
+  const input = $('#redeem-token-input');
+  const box = $('#redeem-result');
+  if (!input || !box) return;
+  const token = String(input.value || '').trim();
+  if (!/^(vm|vs|ug)-[A-Za-z0-9]{23}$/.test(token)) {
+    box.className = 'result-box error';
+    setText(box, 'Token không hợp lệ (ví dụ vm-XXXXXXXXXXXXXXXXXXXXXXX).');
+    box.classList.remove('hidden');
+    return;
+  }
+  const btn = $('#redeem-token-btn');
   btn.disabled = true;
   try {
-    const data = await api('/api/device/meows', { method: 'POST', body: JSON.stringify({ provider }) });
-    box.className = 'result-box';
-    const ugFields = data.kind === 'ugphone' && Array.isArray(data.fields) ? data.fields : [];
-    box.innerHTML = `
-      <div>${esc(name)} · ${esc(t('device.newBalance', { amount: num(data.newBalance) }))}</div>
-      ${ugFields.length ? `
-        <div class="ug-fields">
-          <b>${esc(t('device.ugInfo'))}</b>
-          ${ugFields.map(f => `<div class="ug-field"><span>${esc(f.label)}</span><code${f.long ? ' class="ug-long"' : ''}>${esc(f.value)}</code></div>`).join('')}
-        </div>` : `
-        ${data.account ? `<div>${esc(data.account)}</div>` : ''}
-        ${data.password ? `<div>${esc(data.password)}</div>` : ''}`}
-      ${data.token ? `<div>${esc(t('device.tokenLabel'))}: <code>${esc(data.token)}</code></div>` : ''}
-      ${data.userId ? `<div>${esc(t('device.userIdLabel'))}: <code>${esc(data.userId)}</code></div>` : ''}
-      <div class="accounts-box">${esc(data.copyText)}</div>
-      ${data.kind === 'ugphone' ? `
-        ${data.injectFallback && data.injectError ? `<div class="result-box error">${esc(t('device.injectError', { error: data.injectError }))}</div>` : ''}
-        ${data.injectSnippet ? `
-          <div class="ug-script">
-            <b>${esc(t('device.ugScriptTitle'))}</b>
-            <pre class="ug-script-code">${esc(data.injectSnippet)}</pre>
-            <div class="ug-social">
-              <a href="${esc(data.youtubeUrl || 'https://youtube.com')}" target="_blank" rel="noopener">YouTube</a>
-              <a href="${esc(data.discordUrl || 'https://discord.com')}" target="_blank" rel="noopener">Discord</a>
-            </div>
-            <div class="copy-row"><button class="btn btn-soft btn-sm" id="meows-copy-script">${icon('copy', 14)}<span>${esc(t('device.copyScript'))}</span></button></div>
-          </div>` : data.injectError ? `<div class="result-box error">${esc(t('device.injectError', { error: data.injectError }))}</div>` : ''}` : ''}
-      <div class="copy-row">
-        <button class="btn btn-soft btn-sm" id="meows-copy">${icon('copy', 14)}<span>${esc(t('shop.copyAll'))}</span></button>
-      </div>`;
-    box.classList.remove('hidden');
-    $('#meows-copy').addEventListener('click', ev => copyText(data.copyText, ev.currentTarget));
-    $('#meows-copy-script')?.addEventListener('click', ev => copyText(data.injectSnippet, ev.currentTarget));
-    await refreshUser();
-  } catch (err) { box.className = 'result-box error'; setText(box, err.message); box.classList.remove('hidden'); }
-  finally { btn.disabled = false; }
-}));
-
-// Mua account từ pool AutoBuy (VMOS / VSPhone), giá lấy theo provider.
-const AUTOBUY_QUICK = {
-  vm: { label: 'VMOS', economyKey: 'VM', fallback: 60 },
-  vs: { label: 'VSPhone', economyKey: 'VSA', fallback: 150 },
-};
-$$('[data-autobuy]').forEach(btn => btn.addEventListener('click', async () => {
-  const provider = btn.dataset.autobuy;
-  const box = $('#meows-result');
-  const quick = AUTOBUY_QUICK[provider] || { label: provider, economyKey: '', fallback: 150 };
-  const name = quick.label;
-  const cost = Number((state.deviceCosts || {})[quick.economyKey]) || quick.fallback;
-  if (blockIfOutOfStock(provider, box)) return;
-  if (!window.confirm(t('device.confirmQuick', { name, cost: num(cost) }))) return;
-  btn.disabled = true;
-  try {
-    const data = await api('/api/device/autobuy', { method: 'POST', body: JSON.stringify({ provider }) });
+    const data = await api('/api/device/redeem', { method: 'POST', body: JSON.stringify({ token }) });
+    const providerName = { vm: 'VMOS', vs: 'VSPhone', ug: 'UGPhone' }[data.provider] || data.provider;
     box.className = 'result-box';
     box.innerHTML = `
-      <div>${esc(data.provider || name)} · ${esc(t('device.newBalance', { amount: num(data.newBalance) }))}</div>
-      ${data.account ? `<div>${esc(data.account)}</div>` : ''}
-      ${data.password ? `<div>${esc(data.password)}</div>` : ''}
-      ${data.userId ? `<div>${esc(t('device.userIdLabel'))}: <code>${esc(data.userId)}</code></div>` : ''}
-      ${data.token ? `<div>${esc(t('device.tokenLabel'))}: <code>${esc(data.token)}</code></div>` : ''}
-      <div class="accounts-box">${esc(data.copyText || '')}</div>
-      <div class="copy-row"><button class="btn btn-soft btn-sm" id="autobuy-copy">${icon('copy', 14)}<span>${esc(t('shop.copyAll'))}</span></button></div>`;
+      <div>${esc(providerName)} · ${esc(data.message || 'Đã giao tài khoản.')}</div>
+      ${data.account ? `<div style="word-break:break-all">${esc(data.account)}</div>` : ''}
+      <div style="margin-top:8px" class="muted small-text">Token ${esc(token)} chỉ dùng 1 lần, không hạn ngày. Nếu Cloud Status của nhà cung cấp hiện chưa có máy, token vẫn được giữ để dùng sau.</div>
+      <div class="copy-row"><button class="btn btn-soft btn-sm" id="redeem-copy">${icon('copy', 14)}<span>Copy tài khoản</span></button></div>`;
     box.classList.remove('hidden');
-    $('#autobuy-copy')?.addEventListener('click', ev => copyText(data.copyText, ev.currentTarget));
+    $('#redeem-copy')?.addEventListener('click', ev => copyText(data.account || token, ev.currentTarget));
+    input.value = '';
     await refreshUser();
-  } catch (err) { box.className = 'result-box error'; setText(box, err.message); box.classList.remove('hidden'); }
-  finally { btn.disabled = false; }
-}));
+  } catch (err) {
+    box.className = 'result-box error';
+    setText(box, err.message);
+    box.classList.remove('hidden');
+  } finally { btn.disabled = false; }
+});
 
 /** Khung chọn provider giống card shop: có logo, thưởng, giới hạn và nút lấy link riêng. */
 function renderProviderCards(providers, daily) {
@@ -8365,7 +8318,7 @@ function restartRoutinePolling() {
   const schedule = (fn, delay) => routineTimers.push(setInterval(() => {
     if (!document.hidden && state.user) fn();
   }, delay));
-  schedule(() => checkServerNotification().catch(() => {}), low ? 45000 : 15000);
+  schedule(() => checkServerNotification().catch(() => {}), low ? 15000 : 5000);
   schedule(() => {
     if (!state.chat.open) loadChatContacts(true).catch(() => {});
   }, low ? 60000 : 20000);
@@ -8381,6 +8334,9 @@ document.addEventListener('visibilitychange', () => {
   checkAppVersion().catch(() => {});
   if (state.view === 'cloudstatus' || state.view === 'buydevice') loadCloudStatus().catch(() => {});
 });
+// Trở về tab hoặc Internet hồi tiếp: kiểm tra thông báo ngay (không chờ lượt poll).
+window.addEventListener('focus', () => checkServerNotification().catch(() => {}));
+window.addEventListener('online', () => checkServerNotification().catch(() => {}));
 
 // ==================== KHOÁ TÀI KHOẢN ====================
 let accountLockTimer = null;

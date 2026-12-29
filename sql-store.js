@@ -846,6 +846,8 @@ async function ensureStockRow(client, itemId) {
 
 async function getStockLines(itemId) {
     const res = await query('SELECT lines FROM shop_stock WHERE item_id = $1', [String(itemId)]);
+    // Trả về null nếu chưa có hàng trong shop_stock (để caller có thể seed từ stock_content).
+    // Trả về '' nếu hàng tồn tại nhưng lines rỗng.
     return res.rows[0] ? String(res.rows[0].lines || '') : null;
 }
 

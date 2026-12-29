@@ -71,6 +71,9 @@ async function reconcileStock(item) {
     if (!item || !item.id) return item;
     try {
         if (store.useSql()) {
+            // Nếu item có stock_content nhưng shop_stock chưa có dòng (hoặc dòng rỗng),
+            // seed từ stock_content trước khi đối chiếu, tránh mất dữ liệu khi migrate từ non-SQL.
+            if (item.stock_content) await seedStock(item);
             const lines = await store.getStockLines(item.id);
             if (lines === null) return item;
             return applyReconciledCount(item, linesFromText(lines).length);
@@ -101,9 +104,13 @@ async function reconcileStocks(items) {
     }
     try {
         const linesMap = await store.getStockLinesMap(list.map(i => i.id));
+        // Seed stock_content cho item chưa có trong shop_stock (migrate từ non-SQL).
+        await Promise.all(list.filter(i => i.stock_content && !linesMap.has(String(i.id))).map(i => seedStock(i)));
+        // Đọc lại linesMap sau khi seed.
+        const linesMap2 = await store.getStockLinesMap(list.map(i => i.id));
         return await Promise.all(list.map(async item => {
-            if (!linesMap.has(String(item.id))) return item;
-            return applyReconciledCount(item, linesFromText(linesMap.get(String(item.id))).length);
+            if (!linesMap2.has(String(item.id))) return item;
+            return applyReconciledCount(item, linesFromText(linesMap2.get(String(item.id))).length);
         }));
     } catch (e) {
         console.error('[shop] đối chiếu tồn hàng loạt thất bại:', e.message);
@@ -131,7 +138,8 @@ function withStockLock(key, fn) {
 async function seedStock(item) {
     if (!item || !item.id || !item.stock_content) return;
     const existing = await store.getStockLines(item.id);
-    if (existing === null) await store.putStockLines(item.id, item.stock_content);
+    // Chưa có hàng trong shop_stock, hoặc hàng tồn tại nhưng lines rỗng -> seed từ stock_content.
+    if (existing === null || existing === '') await store.putStockLines(item.id, item.stock_content);
 }
 
 /**

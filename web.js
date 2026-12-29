@@ -2531,6 +2531,8 @@ async function ensureTokenShopItems(force = false) {
                 if (!item.logo_url) patch.logo_url = cfg.logo;
                 if (Number(item.price) !== cfg.price) patch.price = cfg.price;
                 if (item.category !== 'device') patch.category = 'device';
+                // Token sản phẩm là không giới hạn kho (auto tạo khi mua): đảm bảo stock luôn lớn.
+                if (Number(item.stock) < 1000) { patch.stock = 999999; patch.line_count = 999999; }
                 if (Object.keys(patch).length) item = (await db.updateShopItem(item.id, patch).catch(() => null)) || item;
             }
             if (item) items.push(item);

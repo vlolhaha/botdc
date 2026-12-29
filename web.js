@@ -3041,11 +3041,19 @@ router.post('/api/device/buycloud', requireAuth, ah(async (req, res) => {
 
         const newBalance = debit.spendable;
         const name = services.CLOUD_NAMES[provider] || provider;
+        // Account thực giao: ưu tiên copyText của provider; nếu không có thì dùng
+        // dữ liệu người dùng nhập (email|mật khẩu). Tuyệt đối không ghi message
+        // provider vào lịch sử đơn thay cho tài khoản.
+        const usesInputData = !result.copyText;
+        const deliveredCopy = result.copyText || inputData;
+        const separator = usesInputData ? deliveredCopy.indexOf('|') : -1;
+        const deliveredAccount = result.account || (separator > 0 ? deliveredCopy.slice(0, separator) : deliveredCopy);
+        const deliveredPassword = result.password || (separator > 0 ? deliveredCopy.slice(separator + 1) : null);
         await recordDevicePurchase(req.webUser, {
             itemId: `cloud-${provider.toLowerCase()}`,
             itemName: `${name} cloud claim`,
             price: cost,
-            accounts: result.copyText || services.userFacingCloudMessage(result.message) || inputData,
+            accounts: deliveredCopy,
         });
         // Tuỳ chọn "lấy link share" (mặc định BẬT ở form): lỗi share chỉ là
         // cảnh báo, KHÔNG làm hỏng giao dịch mua máy đã thành công.
@@ -3067,7 +3075,9 @@ router.post('/api/device/buycloud', requireAuth, ah(async (req, res) => {
             server,
             cost,
             newBalance,
-            account: result.account || '',
+            account: deliveredAccount,
+            password: deliveredPassword,
+            copyText: deliveredCopy,
             link: result.link || '',
             share: shareInfo,
         });
@@ -3405,6 +3415,24 @@ router.post('/api/device/redeem', requireAuth, ah(async (req, res) => {
 
     const claimed = await tokenRedeem.claimTokenRecord(token, JSON.stringify(record));
     if (!claimed) return res.status(409).json({ error: 'Token đã được dùng.' });
+
+    // Cập nhật đơn mua token: thay token đã dùng bằng tài khoản đã giao để
+    // lịch sử đơn hiển thị email|password thay vì token.
+    if (record.purchaseId) {
+        try {
+            const purchases = await db.getPurchasesByUser(req.webUser.id, 100);
+            const purchase = (purchases || []).find(p => String(p.id) === String(record.purchaseId));
+            if (purchase) {
+                const accounts = String(purchase.accounts || '').split('\n');
+                const index = accounts.indexOf(token);
+                if (index >= 0) {
+                    accounts[index] = account;
+                    await db.updatePurchase(purchase.id, { accounts: accounts.join('\n') }).catch(() => {});
+                }
+            }
+        } catch (e) { /* lỗi cập nhật lịch sử không làm hỏng giao dịch đã giao */ }
+    }
+
     res.json({
         ok: true, provider, token,
         account: accountDisplay,

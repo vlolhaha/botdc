@@ -2519,8 +2519,10 @@ async function ensureTokenShopItems(force = false) {
                     price_value: cfg.price,
                     logo_url: cfg.logo,
                     category: 'device',
-                    stock: 0,
-                    line_count: 0,
+                    // Sản phẩm token không cần tồn kho acc sẵn khi mua: acc được gán vào
+                    // token lúc redeem (check Cloud Status rồi mới giao tài khoản).
+                    stock: 999999,
+                    line_count: 999999,
                     active: true,
                     created_by: 'system',
                 }).catch(() => null);
@@ -2632,8 +2634,7 @@ router.post('/api/shop/buy', requireAuth, ah(async (req, res) => {
         }
     }
 
-    if (Number(item.stock) < quantity) return res.status(400).json({ error: `Kho chỉ còn ${item.stock} sản phẩm.` });
-
+    const tokenProvider = tokenProviderForItem(item);
     const total = Number(item.price) * quantity;
     const key = balanceKey(req.webUser);
     const useAcoin = item.currency === 'acoin';
@@ -2645,39 +2646,85 @@ router.post('/api/shop/buy', requireAuth, ah(async (req, res) => {
 
     const newBalance = useAcoin ? debit.balance : debit.spendable;
     let taken;
+    let tokenRecords = [];
+    let purchase;
+    const tokenPurchaseId = tokenProvider ? randomId() : null;
+
+    if (tokenProvider) {
+        // Sản phẩm token: không lấy acc từ kho lúc mua (không cần tồn kho sẵn).
+        // Token được tạo ngay, gán với purchase; acc được gán vào token lúc redeem.
+        try {
+            purchase = await db.createPurchase({
+                id: tokenPurchaseId,
+                web_user_id: req.webUser.id,
+                item_id: item.id,
+                item_name: item.name,
+                quantity,
+                unit_price: Number(item.price),
+                total_price: total,
+                accounts: '', // chưa có token; tạo token bên dưới rồi cập nhật lại đơn
+            });
+        } catch (e) {
+            await refund().catch(() => {});
+            return res.status(500).json({ error: `Mua hàng thất bại: ${e.message}` });
+        }
+        try {
+            // Tạo số lượng token = quantity; mỗi token dùng 1 lần, không hạn ngày.
+            tokenRecords = await Promise.all(Array.from({ length: quantity }).map(() =>
+                tokenRedeem.createTokenRecord({
+                    provider: tokenProvider, account: '', purchaseId: tokenPurchaseId, userId: req.webUser.id,
+                })
+            ));
+            const accounts = tokenRecords.map(r => r.token).join('\n');
+            await db.updatePurchase(tokenPurchaseId, { accounts });
+        } catch (e) {
+            if (tokenRecords.length) await tokenRedeem.deleteTokenRecords(tokenRecords.map(r => r.token)).catch(() => {});
+            await refund().catch(() => {});
+            return res.status(500).json({ error: `Mua hàng thất bại: ${e.message}` });
+        }
+        hook('web:shop:purchase', {
+            purchaseId: purchase.id, userId: req.webUser.id, itemId: item.id,
+            itemName: item.name, quantity, total, remaining: 999999, tokenProvider: true,
+        });
+        const delivered = tokenRecords.map(r => r.token);
+        res.json({
+            ok: true,
+            purchaseId: purchase.id,
+            accounts: delivered,
+            tokens: delivered,
+            token: delivered[0] || null,
+            tokenProvider,
+            remaining: 999999,
+            total,
+            newBalance,
+        });
+        return;
+    }
+
+    // Sản phẩm thường (không phải token): lấy acc từ kho như cũ.
+    if (Number(item.stock) < quantity) {
+        await refund().catch(() => {});
+        return res.status(400).json({ error: `Kho chỉ còn ${item.stock} sản phẩm.` });
+    }
     try {
         taken = await shop.takeStock(item, quantity);
     } catch (e) {
         await refund().catch(() => {});
         return res.status(400).json({ error: e.message });
     }
-    const tokenProvider = tokenProviderForItem(item);
-    const tokenPurchaseId = tokenProvider ? randomId() : null;
-    let tokenRecords = [];
-    let purchase;
     try {
         await shop.persistStock(item, taken.stockFields);
-        if (tokenProvider) {
-            if (!taken.accounts.length) throw new Error('Kho không có tài khoản.');
-            // Mỗi tài khoản trong kho đi kèm 1 token dùng 1 lần; không lộ mật khẩu lúc mua.
-            tokenRecords = await Promise.all(taken.accounts.map(account => tokenRedeem.createTokenRecord({
-                provider: tokenProvider, account, purchaseId: tokenPurchaseId, userId: req.webUser.id,
-            })));
-        }
         purchase = await db.createPurchase({
-            id: tokenPurchaseId || randomId(),
+            id: randomId(),
             web_user_id: req.webUser.id,
             item_id: item.id,
             item_name: item.name,
             quantity,
             unit_price: Number(item.price),
             total_price: total,
-            accounts: tokenProvider
-                ? tokenRecords.map(r => r.token).join('\n')
-                : taken.accounts.join('\n'),
+            accounts: taken.accounts.join('\n'),
         });
     } catch (e) {
-        if (tokenRecords.length) await tokenRedeem.deleteTokenRecords(tokenRecords.map(r => r.token)).catch(() => {});
         // Hoàn xu + kho nếu lưu đơn thất bại (giống luồng mua bằng Discord).
         await refund().catch(() => {});
         const restored = await shop.restoreStock(item, taken.accounts);
@@ -2687,16 +2734,11 @@ router.post('/api/shop/buy', requireAuth, ah(async (req, res) => {
     hook('web:shop:purchase', {
         purchaseId: purchase.id, userId: req.webUser.id, itemId: item.id,
         itemName: item.name, quantity, total, remaining: taken.remaining,
-        tokenProvider: !!tokenProvider,
     });
-    const delivered = tokenProvider ? tokenRecords.map(r => r.token) : taken.accounts;
     res.json({
         ok: true,
         purchaseId: purchase.id,
-        accounts: delivered,
-        tokens: tokenProvider ? delivered : undefined,
-        token: tokenProvider ? delivered[0] : undefined,
-        tokenProvider: tokenProvider || undefined,
+        accounts: taken.accounts,
         remaining: taken.remaining,
         total,
         newBalance,
@@ -3331,6 +3373,12 @@ router.post('/api/device/redeem', requireAuth, ah(async (req, res) => {
 
     const claimed = await tokenRedeem.claimTokenRecord(token, raw);
     if (!claimed) return res.status(409).json({ error: 'Token đã được dùng.' });
+    if (!claimed.account) {
+        return res.status(400).json({
+            error: 'Token này chưa được gán tài khoản. Vui lòng liên hệ admin nhập tài khoản vào sản phẩm VMOS/VSPhone/UGPhone trong Shop.',
+            provider,
+        });
+    }
     res.json({ ok: true, provider, token, account: claimed.account, expiresAt: null, message: 'Đã giao tài khoản.' });
 }));
 

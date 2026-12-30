@@ -78,8 +78,16 @@ async function reconcileStock(item) {
             if (lines === null) return item;
             return applyReconciledCount(item, linesFromText(lines).length);
         }
-        // Không dùng SQL store (dev/test/Supabase REST): nguồn là stock_content của item.
-        const count = linesFromText(item.stock_content || '').length;
+        // Không dùng SQL store (dev/test/Supabase REST):
+        // - stock_content có dòng tài khoản -> dùng số đó làm nguồn chính.
+        // - stock_content null/rỗng (sản phẩm cũ, nhập qua đường khác) -> GIỮ NGUYÊN
+        //   stock/line_count hiện có, KHÔNG được xóa sạch về 0 chỉ vì thiếu cột này.
+        // - stock_content là dấu "# HẾT HÀNG" (không dòng hợp lệ) -> count = 0 (hết hàng).
+        const contentCount = linesFromText(item.stock_content || '').length;
+        const count =
+          item.stock_content == null || item.stock_content === ''
+            ? Math.max(Number(item.stock || 0), Number(item.line_count || 0))
+            : contentCount;
         return applyReconciledCount(item, count);
     } catch (e) {
         console.error('[shop] đối chiếu tồn thất bại:', e.message);

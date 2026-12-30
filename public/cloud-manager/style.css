@@ -544,6 +544,7 @@ select { appearance: none; -webkit-appearance: none; padding-right: 34px; cursor
 .alert-body { flex: 1 1 260px; min-width: 0; }
 .alert-body b { display: block; font-size: 12px; color: #fff; }
 .alert-body span { display: block; color: rgba(255, 214, 222, 0.82); overflow-wrap: anywhere; }
+.alert-body .alert-hint { margin-top: 4px; font-size: 11px; color: rgba(255, 232, 194, 0.86); }
 .alert-actions { display: flex; gap: 6px; margin-left: auto; }
 
 /* ============ DEVICE GRID ============ */

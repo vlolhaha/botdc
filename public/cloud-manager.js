@@ -368,17 +368,24 @@
     try {
       const response = await withFetchSlot(() => api('/cloud-manager/api/devices', { cookie: cookie.value }));
       const devices = Array.isArray(response.devices) ? response.devices : [];
+      const hint = CloudManagerUtils.errorHint(response.errorKind, response.error);
       sessions.set(cookie.id, {
         devices,
         error: response.error || null,
+        errorKind: response.errorKind || '',
+        hint,
         loadedAt: Date.now(),
       });
       cookie.deviceCount = devices.length;
       cookie.lastError = response.error || '';
+      // Lỗi dịch vụ/proxy: KHÔNG coi là "chưa có máy" để auto-trial đổ mua thêm.
+      cookie.loadFailed = !!(response.error && CloudManagerUtils.isServiceBlockedError(response.error));
     } catch (error) {
-      sessions.set(cookie.id, { devices: [], error: error.message, loadedAt: Date.now() });
+      const hint = CloudManagerUtils.errorHint('', error.message);
+      sessions.set(cookie.id, { devices: [], error: error.message, errorKind: '', hint, loadedAt: Date.now() });
       cookie.deviceCount = 0;
       cookie.lastError = error.message;
+      cookie.loadFailed = CloudManagerUtils.isServiceBlockedError(error.message);
     }
     const session = sessions.get(cookie.id);
     // Máy đã xuất hiện: đơn chờ không cần kiểm tra nữa.
@@ -1466,7 +1473,10 @@
   function renderAlerts() {
     const box = $('#alerts');
     const rows = cookies
-      .map((cookie) => ({ cookie, error: sessions.get(cookie.id)?.error }))
+      .map((cookie) => {
+        const session = sessions.get(cookie.id) || {};
+        return { cookie, error: session.error, hint: session.hint || '' };
+      })
       .filter((row) => row.error);
 
     if (!rows.length) {
@@ -1476,12 +1486,13 @@
     }
 
     box.classList.remove('hidden');
-    box.innerHTML = rows.map(({ cookie, error }) => `
+    box.innerHTML = rows.map(({ cookie, error, hint }) => `
       <div class="alert">
         ${icon('i-alert', 17)}
         <div class="alert-body">
           <b>${esc(cookie.name)}</b>
           <span>${esc(error)}</span>
+          ${hint ? `<span class="alert-hint">${esc(hint)}</span>` : ''}
         </div>
         <div class="alert-actions">
           <button class="btn btn-ghost btn-sm" type="button" data-retry-cookie="${esc(cookie.id)}">Thử lại</button>
@@ -1575,6 +1586,8 @@
       const devices = sessions.get(cookie.id)?.devices || [];
       if (devices.length) return false;
       if (!hasUgCookie(cookie)) return false;
+      // Lỗi tải danh sách máy (proxy/phiên Meows/cookie hết hạn): mua trial không sửa được.
+      if (cookie.loadFailed) return false;
       // Đã mua nhưng chưa thấy máy: không mua lại cho cùng tài khoản.
       if (cookie.pendingAt && now - cookie.pendingAt < PENDING_COOLDOWN) return false;
       if (respectCooldown && cookie.trialAt && now - cookie.trialAt < TRIAL_COOLDOWN) return false;
@@ -1783,7 +1796,7 @@
   async function runTrialFor(targets = []) {
     if (trialRunning) return;
     if (!appConfig.meows) {
-      toast('Server chưa lưu cookie dịch vụ.', 'error');
+      toast('Server chưa lưu cookie Meows để mua trial (quản lý máy vẫn gọi trực tiếp UGPhone).', 'error');
       openModal('trialModal');
       return;
     }

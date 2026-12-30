@@ -113,6 +113,18 @@ function cookieKey(cookie) {
   return cookie['UGPHONE-Token'] || cookie['access-token'] || cookie['UGPHONE-ID'] || 'default';
 }
 
+/** Phân loại lỗi để UI biết nên sửa cookie UGPhone, proxy hay chỉ thử lại. */
+function errorKindOf(error) {
+  if (error && error.kind) return error.kind;
+  const text = String(error?.message || error || '');
+  if (/Proxy ugphone không khả dụng|HTTP 403|Cloudflare|chặn yêu cầu/i.test(text)) return 'proxy_blocked';
+  if (/cookie Meows|phiên đăng nhập \(HTTP 401/i.test(text)) return 'meows_cookie';
+  if (/UGPhone từ chối phiên đăng nhập \(code|Phiên UGPhone đã hết hạn|UGPhone thiếu thông tin phiên|50050[5-8]|50053[45]|Đăng nhập.*hết hạn/i.test(text)) return 'ug_session';
+  if (/Thiếu UGPHONE-|UGPHONE-PUBLICKEY không hợp lệ/i.test(text)) return 'ug_cookie';
+  if (/quá thời gian|Không gọi được|không phải JSON|HTTP 5\d\d/i.test(text)) return 'network';
+  return '';
+}
+
 const mapDevice = Trial.mapDevice;
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -388,6 +400,7 @@ async function apiTrial(req, res) {
       return res.json({
         ok: false,
         error: error.message || 'Không mua được trial.',
+        errorKind: errorKindOf(error),
       });
     }
   });
@@ -469,7 +482,11 @@ router.get('/cloud-manager/api/health', (req, res) => {
 router.get('/cloud-manager/api/config', async (req, res) => {
   let meows = false;
   try { meows = !!(await services.getMeowsCookie()); } catch { /* treat as unset */ }
-  res.json({ ok: true, meows });
+  res.json({
+    ok: true,
+    meows, // chỉ dùng cho luồng mua trial qua Meows
+    ugDirect: String(process.env.UGPHONE_VIA_MEOWS || '') !== '1',
+  });
 });
 
 router.post('/cloud-manager/api/devices', async (req, res) => {
@@ -486,19 +503,35 @@ router.post('/cloud-manager/api/devices', async (req, res) => {
     if (String(list.code) !== '200') {
       const code = String(list.code || '');
       const upstream = list.msg || list.message || '';
-      const error = (code === '401' || code === '403')
-        ? `UGPhone từ chối phiên đăng nhập (code ${code}). Cookie có thể đã hết hạn hoặc bị đăng xuất ở nơi khác; đăng nhập lại Cloud Phone rồi dán cookie mới.${upstream ? ` (${upstream})` : ''}`
-        : upstream || `deviceList code=${code || '?'}`;
-      return res.json({ ok: true, devices: [], session: null, error });
+      const ugSession = code === '401' || code === '403' || /^50050[5-8]$/.test(code) || /^50053[45]$/.test(code);
+      const error = ugSession
+        ? `Phiên UGPhone đã hết hạn hoặc bị đăng xuất ở nơi khác (code ${code}). Đăng nhập lại Cloud Phone rồi dán cookie.json mới.${upstream ? ` (${upstream})` : ''}`
+        : upstream
+          ? `${upstream} (code ${code})`
+          : `deviceList code=${code || '?'}`;
+      return res.json({
+        ok: true,
+        devices: [],
+        session: null,
+        error,
+        errorKind: ugSession ? 'ug_session' : 'ug_api',
+      });
     }
     return res.json({
       ok: true,
       devices: (list.data?.list || []).map(mapDevice),
       session: null,
       error: null,
+      errorKind: null,
     });
   } catch (error) {
-    return res.json({ ok: true, devices: [], session: null, error: error.message });
+    return res.json({
+      ok: true,
+      devices: [],
+      session: null,
+      error: error.message,
+      errorKind: errorKindOf(error),
+    });
   }
 });
 
@@ -530,16 +563,18 @@ router.post('/cloud-manager/api/session', async (req, res) => {
     }
     // KingDev chưa công bố endpoint session/stream: fallback chỉ trả hướng dẫn
     // (kèm mã đơn KingDev nếu client có), KHÔNG tự bịa URL.
+    const errorKind = errorKindOf(error);
     if (failures >= 2) {
       const guidance = kingdev.streamGuidance({ orderId: body.kingdevOrderId });
       return res.json({
         ok: false,
         session: null,
         error: `${error.message} | ${guidance.message}`,
+        errorKind,
         fallback: guidance,
       });
     }
-    return res.json({ ok: false, session: null, error: error.message });
+    return res.json({ ok: false, session: null, error: error.message, errorKind });
   }
 });
 
@@ -583,7 +618,7 @@ router.post('/cloud-manager/api/share/session', async (req, res) => {
     const session = await withSessionLock(cookieKey(entry.cookie), () => UG.getSession(entry.cookie, entry.serviceId));
     return res.json({ ok: true, session: session.data, device: entry.device });
   } catch (error) {
-    return res.json({ ok: false, error: error.message });
+    return res.json({ ok: false, error: error.message, errorKind: errorKindOf(error) });
   }
 });
 
@@ -694,6 +729,7 @@ module.exports._test = {
   trialCooldowns,
   trialHistory,
   pruneTrialHistoryMap,
+  errorKindOf,
   reset() {
     pendingTrials.clear();
     pendingLocks.clear();

@@ -73,6 +73,34 @@
   }
 
   /**
+   * Lỗi kết nối/phiên dịch vụ không thể sửa bằng cách mua trial thêm —
+   * auto-trial phải dừng thay vì tiêu tiền cho mọi dòng cookie.
+   */
+  function isServiceBlockedError(message) {
+    const lower = text(message).toLowerCase();
+    return /proxy|cloudflare|meows|quá thời gian|không gọi được|không phải json|từ chối phiên|http 40[13]|http 429|http 5\d\d|code 40[13]|thất bại.*403/.test(lower);
+  }
+
+  /** Gợi ý sửa lỗi theo đúng nguyên nhân, tránh bắt user dán lại cookie UGPhone vô ích. */
+  function errorHint(kind, message) {
+    const k = text(kind);
+    if (k === 'meows_cookie' || k === 'meows_session') {
+      return 'Mua trial cần cookie Meows (Quản trị → Cookie); quản lý máy gọi trực tiếp UGPhone, không cần cookie Meows.';
+    }
+    if (k === 'proxy_blocked') {
+      return 'UGPhone/Cloudflare đang chặn kết nối từ server — không phải lỗi cookie. Thử lại hoặc đặt UGPHONE_API_PROXY.';
+    }
+    if (k === 'ug_session' || k === 'ug_cookie') {
+      return 'Cookie UGPhone hết hạn hoặc thiếu trường (UGPHONE-Token/ID/PUBLICKEY + ugBrowserId). Đăng nhập lại Cloud Phone rồi dán cookie.json mới.';
+    }
+    if (k === 'rate_limit') return 'Dịch vụ đang giới hạn yêu cầu, chờ một chút rồi thử lại.';
+    if (k === 'network') return 'Lỗi kết nối tới UGPhone, kiểm tra mạng/proxy rồi thử lại.';
+    return isServiceBlockedError(message)
+      ? 'Lỗi kết nối hoặc phiên dịch vụ — kiểm tra cookie UGPhone/proxy trước khi mua thêm.'
+      : '';
+  }
+
+  /**
    * Một entry thống nhất cho cookie UGPhone, link VSPhone/share và account đã mua.
    * kind: 'ug' (cookie) | 'share' (link share có provider/account) | 'link' (link thường) | 'account'.
    */
@@ -202,6 +230,8 @@
     cookieFingerprint,
     isFreshResponse,
     normalizeShareProvider,
+    isServiceBlockedError,
+    errorHint,
     normalizeEntry,
     mergeEntries,
     accountEntry,

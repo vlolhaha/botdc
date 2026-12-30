@@ -75,8 +75,15 @@ async function reconcileStock(item) {
             // seed từ stock_content trước khi đối chiếu, tránh mất dữ liệu khi migrate từ non-SQL.
             if (item.stock_content) await seedStock(item);
             const lines = await store.getStockLines(item.id);
-            if (lines === null) return item;
-            return applyReconciledCount(item, linesFromText(lines).length);
+            if (lines === null) return item; // chưa có hàng trong shop_stock: không động vào shop_items
+            const contentCount = linesFromText(lines).length;
+            // Nếu shop_stock dòng rỗng ('') nhưng shop_items vẫn có stock/line_count > 0,
+            // có nghĩa là dữ liệu chưa được migrate/sync sang shop_stock (hoặc takeStockLines
+            // vừa tạo hàng trống). KHÔNG được xóa sạch về 0 chỉ vì shop_stock trống.
+            if (contentCount === 0 && (Number(item.stock || 0) > 0 || Number(item.line_count || 0) > 0)) {
+                return item;
+            }
+            return applyReconciledCount(item, contentCount);
         }
         // Không dùng SQL store (dev/test/Supabase REST):
         // - stock_content có dòng tài khoản -> dùng số đó làm nguồn chính.
@@ -118,7 +125,13 @@ async function reconcileStocks(items) {
         const linesMap2 = await store.getStockLinesMap(list.map(i => i.id));
         return await Promise.all(list.map(async item => {
             if (!linesMap2.has(String(item.id))) return item;
-            return applyReconciledCount(item, linesFromText(linesMap2.get(String(item.id))).length);
+            const contentCount = linesFromText(linesMap2.get(String(item.id))).length;
+            // KHÔNG xóa sạch stock/line_count về 0 chỉ vì shop_stock dòng rỗng
+            // trong khi shop_items vẫn còn tồn.
+            if (contentCount === 0 && (Number(item.stock || 0) > 0 || Number(item.line_count || 0) > 0)) {
+                return item;
+            }
+            return applyReconciledCount(item, contentCount);
         }));
     } catch (e) {
         console.error('[shop] đối chiếu tồn hàng loạt thất bại:', e.message);
@@ -164,6 +177,13 @@ async function takeStock(item, quantity) {
             // Sửa dữ liệu cũ bị lệch (nhập acc chỉ cập nhật `stock`, `line_count` vẫn 0)
             // trước khi kiểm tra/ lấy hàng, nếu không buyer bị báo "Kho chỉ còn 0 sản phẩm".
             await reconcileStock(item);
+            // Nếu shop_stock vẫn chưa có dòng và không có stock_content để seed,
+            // sản phẩm thực sự chưa có tài khoản trong kho — không để takeStockLines
+            // tự tạo hàng trống rồi báo sai "Kho chỉ còn 0 tài khoản".
+            const existingBeforeTake = await store.getStockLines(item.id);
+            if (existingBeforeTake === null && !item.stock_content) {
+                throw new Error('Sản phẩm chưa có tài khoản trong kho.');
+            }
             const taken = await store.takeStockLines(item.id, qty);
             // User Shop đọc tồn từ line_count, Shop hệ thống đọc từ stock -> cập nhật cả hai.
             item.stock = taken.remaining;

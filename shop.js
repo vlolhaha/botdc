@@ -75,14 +75,11 @@ async function reconcileStock(item) {
             // seed từ stock_content trước khi đối chiếu, tránh mất dữ liệu khi migrate từ non-SQL.
             if (item.stock_content) await seedStock(item);
             const lines = await store.getStockLines(item.id);
-            if (lines === null) return item; // chưa có hàng trong shop_stock: không động vào shop_items
+            // shop_stock chưa có hàng (null) hoặc hàng rỗng ('') -> sản phẩm không có tài khoản.
+            // Đồng bộ stock/line_count về 0 để user shop hiển thị đúng "hết hàng", không lừa khách.
+            if (lines === null) return applyReconciledCount(item, 0);
             const contentCount = linesFromText(lines).length;
-            // Nếu shop_stock dòng rỗng ('') nhưng shop_items vẫn có stock/line_count > 0,
-            // có nghĩa là dữ liệu chưa được migrate/sync sang shop_stock (hoặc takeStockLines
-            // vừa tạo hàng trống). KHÔNG được xóa sạch về 0 chỉ vì shop_stock trống.
-            if (contentCount === 0 && (Number(item.stock || 0) > 0 || Number(item.line_count || 0) > 0)) {
-                return item;
-            }
+            if (contentCount === 0) return applyReconciledCount(item, 0);
             return applyReconciledCount(item, contentCount);
         }
         // Không dùng SQL store (dev/test/Supabase REST):

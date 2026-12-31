@@ -3673,3 +3673,39 @@ body.admin-mode .sidebar-brand-texts { display: flex; flex-direction: column; ga
 }
 .lucky-side { flex: 1 1 220px; display: flex; flex-direction: column; gap: 10px; }
 .lucky-prize { font-size: 19px; font-weight: 800; margin: 8px 0; color: var(--accent); word-break: break-word; }
+
+/* ==================== BÁO LỖI ==================== */
+.bug-item { display: flex; flex-direction: column; gap: 6px; width: 100%; text-align: left; padding: 12px 14px; background: rgba(255,255,255,.04); border: 1px solid var(--border); border-radius: 12px; cursor: pointer; color: inherit; font: inherit; transition: border-color .15s; }
+.bug-item:hover { border-color: var(--accent); }
+.bug-item-top { display: flex; justify-content: space-between; gap: 12px; align-items: baseline; }
+.bug-item-top b { font-size: 14px; }
+.bug-item-meta { font-size: 12px; color: var(--muted); }
+.bug-image-preview { display: flex; gap: 8px; flex-wrap: wrap; margin: 8px 0; }
+.bug-image-thumb { position: relative; }
+.bug-image-thumb img { width: 72px; height: 72px; object-fit: cover; border-radius: 10px; border: 1px solid var(--border); }
+.bug-image-remove { position: absolute; top: -6px; right: -6px; width: 22px; height: 22px; border-radius: 50%; border: none; background: #ff6b81; color: #fff; cursor: pointer; display: grid; place-items: center; }
+.bug-detail-images { display: grid; gap: 8px; margin: 8px 0; }
+.bug-detail-image { width: 100%; max-height: 300px; object-fit: contain; border-radius: 10px; background: rgba(0,0,0,.2); }
+.bug-detail-modal .modal { max-width: 560px; }
+.bug-detail-title { margin: 10px 0 4px; font-size: 16px; }
+.bug-detail-body { white-space: pre-wrap; font-size: 13.5px; line-height: 1.55; }
+.bug-comment { padding: 10px 12px; border: 1px solid var(--border); border-radius: 10px; margin: 6px 0; background: rgba(255,255,255,.03); }
+.bug-comment.admin { border-color: rgba(57,245,138,.4); }
+.bug-comment-head { display: flex; gap: 8px; align-items: center; margin-bottom: 4px; font-size: 12px; }
+.bug-comment-body { white-space: pre-wrap; font-size: 13px; }
+.bug-comment-form { display: flex; gap: 8px; margin-top: 8px; }
+.bug-comment-form input { flex: 1; }
+
+/* ==================== UPLOAD ẢNH (seller) ==================== */
+.image-input-row { display: flex; gap: 8px; align-items: center; }
+.image-input-row input { flex: 1; min-width: 0; }
+.image-upload-btn { white-space: nowrap; }
+
+/* ==================== NOTEPAD ==================== */
+.notepad-counter { text-align: right; font-size: 11px; color: var(--muted); margin: -6px 0 8px; }
+.notepad-custom-hint { margin: -4px 0 10px; font-size: 12px; }
+.notepad-item { display: flex; justify-content: space-between; gap: 10px; align-items: center; padding: 12px 14px; background: rgba(255,255,255,.04); border: 1px solid var(--border); border-radius: 12px; }
+.notepad-item-main { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.notepad-item-main b { font-size: 13.5px; word-break: break-word; }
+.notepad-item-main .muted { font-size: 11px; }
+.notepad-item-actions { display: flex; gap: 6px; flex-shrink: 0; }

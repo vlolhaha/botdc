@@ -24,6 +24,8 @@ const state = {
   shopPolling: false,
   shopResumeChecked: false,
   chat: { contacts: [], contactsLoaded: false, contactsLoad: null, with: null, withAdmin: false, messages: [], poll: null, unread: 0, open: false },
+  bug: { images: [], reports: [], loading: false },
+  notepad: { items: [], editingId: null, loading: false },
   adminReviews: [],
   deviceCosts: { VM: 60, VSA: 150, VS: 100, UG: 490, UG2: 300 },
   googleReward: 2000,
@@ -1786,7 +1788,7 @@ function syncSidebar(view) {
   const NAV_GROUPS = {
     tasks: TASK_VIEWS,
     leaderboard: LEADERBOARD_VIEWS,
-    tools: ['bypass', 'tempmail', 'transfer'],
+    tools: ['bypass', 'tempmail', 'transfer', 'notepad'],
     clouds: ['buydevice', 'cloud-manager', 'cloudstatus'],
     wallet: ['topup', 'withdraw'],
     advertisers: ['publisher', 'advertisers'],
@@ -2164,6 +2166,8 @@ function loadView(view) {
   if (view === 'dashboard') refreshDashboard();
   else if (view === 'shop') loadShop();
   else if (view === 'user-shop') loadUserShop();
+  else if (view === 'bug-report') loadBugReports();
+  else if (view === 'notepad') loadNotepad();
   else if (view === 'orders') loadOrders();
   else if (view === 'seller') loadSeller();
   else if (view === 'cloudstatus' || view === 'buydevice') loadCloudStatus();
@@ -8108,15 +8112,20 @@ function showPendingChatAttachment(att) {
 function readFileAsAttachment(file) {
   return new Promise((resolve, reject) => {
     if (!file) return reject(new Error('Không có file.'));
-    const max = 1024 * 1024;
-    if (file.size > max) return reject(new Error('File tối đa 1MB.'));
+    const max = 5 * 1024 * 1024;
+    if (file.size > max) return reject(new Error('File tối đa 5MB.'));
     const reader = new FileReader();
     reader.onerror = () => reject(new Error('Không đọc được file.'));
     reader.onload = () => {
       const result = String(reader.result || '');
-      const m = result.match(/^data:([^;]+);base64,(.+)$/);
-      if (!m) return reject(new Error('File không hợp lệ.'));
-      resolve({ name: String(file.name || 'file').slice(0, 120), mime: m[1].toLowerCase(), size: file.size, data: m[2] });
+      // MIME có thể chứa tham số ;codecs=... (audio webm) nên bắt buộc tách theo dấu phẩy đầu tiên.
+      const comma = result.indexOf(',');
+      if (comma < 0) return reject(new Error('File không hợp lệ.'));
+      const meta = result.slice(0, comma); // data:<mime>;base64
+      const data = result.slice(comma + 1);
+      const mimeMatch = /^data:([^;]+)/.exec(meta);
+      if (!mimeMatch || !meta.includes(';base64') || !data) return reject(new Error('File không hợp lệ.'));
+      resolve({ name: String(file.name || 'file').slice(0, 120), mime: mimeMatch[1].toLowerCase(), size: file.size, data });
     };
     reader.readAsDataURL(file);
   });
@@ -8158,7 +8167,7 @@ async function toggleChatRecording() {
       if (!blob.size) return;
       if (blob.size > 1024 * 1024) { toast('Ghi âm tối đa 1MB (hãy ghi ngắn hơn).', 'error'); return; }
       const ext = (blob.type.includes('ogg') ? 'ogg' : 'webm');
-      const file = new File([blob], `voice-${Date.now()}.${ext}`, { type: blob.type || 'audio/webm' });
+      const file = new File([blob], `voice-${Date.now()}.${ext}`, { type: (blob.type || 'audio/webm').split(';')[0] });
       await pickChatFile(file);
     };
     chatRecorder.start();
@@ -8596,4 +8605,437 @@ function settleSessionBoot() {
   }
 })();
 
-// ==============
+// ==============// ==================== BÁO LỖI (diễn đàn) ====================
+function bugStatusLabel(status) {
+  const s = String(status || 'open');
+  if (s === 'processing') return t('bug.statusProcessing');
+  if (s === 'closed') return t('bug.statusClosed');
+  return t('bug.statusOpen');
+}
+
+function bugStatusClass(status) {
+  const s = String(status || 'open');
+  if (s === 'processing') return 'pill pill-warn';
+  if (s === 'closed') return 'pill pill-ok';
+  return 'pill';
+}
+
+function bugTimeLabel(iso) {
+  if (!iso) return '—';
+  try { return new Date(iso).toLocaleString('vi-VN'); } catch (e) { return '—'; }
+}
+
+function bugReportsHtml(reports) {
+  if (!reports.length) return `<div class="empty">${esc(t('bug.empty'))}</div>`;
+  return reports.map(r => `
+    <button class="bug-item" type="button" data-bug-id="${esc(r.id)}">
+      <span class="bug-item-top"><b>${esc(r.title)}</b><span class="${bugStatusClass(r.status)}">${esc(bugStatusLabel(r.status))}</span></span>
+      <span class="bug-item-meta">${esc(r.authorName || '—')} · ${esc(bugTimeLabel(r.createdAt))} · ${esc(t('bug.commentCount', { count: r.commentCount || 0 }))}${(r.images && r.images.length) ? ` · ${esc(t('bug.imageCount', { count: r.images.length }))}` : ''}</span>
+    </button>`).join('');
+}
+
+async function loadBugReports() {
+  const list = $('#bug-list');
+  if (!list) return;
+  list.innerHTML = `<div class="empty">${esc(t('common.loading'))}</div>`;
+  try {
+    const data = await api('/api/bug-reports');
+    state.bug.reports = data.reports || [];
+    list.innerHTML = bugReportsHtml(state.bug.reports);
+    $$('[data-bug-id]', list).forEach(btn => btn.addEventListener('click', () => openBugDetail(btn.dataset.bugId)));
+  } catch (err) {
+    list.innerHTML = `<div class="empty">${esc(err.message || t('bug.empty'))}</div>`;
+  }
+}
+
+function renderBugImagePreview() {
+  const box = $('#bug-image-preview');
+  if (!box) return;
+  if (!state.bug.images.length) { box.classList.add('hidden'); box.innerHTML = ''; return; }
+  box.classList.remove('hidden');
+  box.innerHTML = state.bug.images.map((url, i) => `
+    <span class="bug-image-thumb"><img src="${esc(url)}" alt="" /><button type="button" class="bug-image-remove" data-bug-img-i="${i}" aria-label="remove">${icon('close', 12)}</button></span>`).join('');
+  $$('[data-bug-img-i]', box).forEach(btn => btn.addEventListener('click', () => {
+    state.bug.images.splice(Number(btn.dataset.bugImgI), 1);
+    renderBugImagePreview();
+  }));
+  renderIcons(box);
+}
+
+function readBugImageFile(file) {
+  return new Promise((resolve, reject) => {
+    if (!file) return reject(new Error(t('bug.notImage')));
+    if (!/^image\/(jpeg|png|gif|webp)$/i.test(file.type || '')) return reject(new Error(t('bug.notImage')));
+    if (file.size > 5 * 1024 * 1024) return reject(new Error(t('bug.imageTooLarge')));
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result || ''));
+    reader.onerror = () => reject(new Error(t('bug.notImage')));
+    reader.readAsDataURL(file);
+  });
+}
+
+$('#bug-add-image')?.addEventListener('click', () => {
+  if (state.bug.images.length >= 4) { toast(t('bug.tooManyImages'), 'error'); return; }
+  $('#bug-image-input')?.click();
+});
+
+$('#bug-image-input')?.addEventListener('change', async (e) => {
+  const file = e.target.files && e.target.files[0];
+  e.target.value = '';
+  if (!file) return;
+  if (state.bug.images.length >= 4) { toast(t('bug.tooManyImages'), 'error'); return; }
+  const btn = $('#bug-add-image');
+  const label = btn ? btn.querySelector('span:last-child') : null;
+  const original = label ? label.textContent : '';
+  try {
+    if (btn) btn.disabled = true;
+    if (label) label.textContent = t('bug.uploading');
+    const dataUrl = await readBugImageFile(file);
+    const data = await api('/api/upload/image', { method: 'POST', body: JSON.stringify({ image: dataUrl, kind: 'bugreport', filename: file.name }) });
+    state.bug.images.push(data.url);
+    renderBugImagePreview();
+    toast('OK', 'ok');
+  } catch (err) {
+    toast(err.message || t('bug.notImage'), 'error');
+  } finally {
+    if (btn) btn.disabled = false;
+    if (label) label.textContent = original;
+  }
+});
+
+$('#bug-submit')?.addEventListener('click', async () => {
+  const title = ($('#bug-title')?.value || '').trim();
+  const body = ($('#bug-body')?.value || '').trim();
+  const result = $('#bug-form-result');
+  if (result) result.classList.add('hidden');
+  const btn = $('#bug-submit');
+  try {
+    if (btn) btn.disabled = true;
+    const original = btn ? btn.querySelector('span:last-child') : null;
+    const label = original ? original.textContent : '';
+    if (original) original.textContent = t('bug.submitting');
+    const data = await api('/api/bug-reports', { method: 'POST', body: JSON.stringify({ title, body, images: state.bug.images }) });
+    state.bug.images = [];
+    $('#bug-title').value = '';
+    $('#bug-body').value = '';
+    renderBugImagePreview();
+    if (result) { result.innerHTML = `<b>${esc(t('bug.created'))}</b>`; result.classList.remove('hidden'); }
+    if (original) original.textContent = label;
+    await loadBugReports();
+    toast(t('bug.created'), 'ok');
+  } catch (err) {
+    if (result) { result.innerHTML = `<b class="danger">${esc(err.message || t('bug.notImage'))}</b>`; result.classList.remove('hidden'); }
+    else toast(err.message || t('bug.notImage'), 'error');
+    const original = btn ? btn.querySelector('span:last-child') : null;
+    if (original) original.textContent = t('bug.submit');
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+});
+
+$('#bug-list-refresh')?.addEventListener('click', () => loadBugReports());
+
+async function openBugDetail(id) {
+  try {
+    const data = await api(`/api/bug-reports/${encodeURIComponent(id)}`);
+    const r = data.report;
+    if (!r) return;
+    const imagesHtml = (r.images || []).map(u => `<a href="${esc(u)}" target="_blank" rel="noopener"><img class="bug-detail-image" src="${esc(u)}" alt="" loading="lazy" /></a>`).join('');
+    const commentsHtml = (r.comments || []).map(c => `
+      <div class="bug-comment${c.admin ? ' admin' : ''}">
+        <div class="bug-comment-head"><b>${esc(c.authorName || '—')}</b>${c.admin ? '<span class="pill pill-ok">ADMIN</span>' : ''}<span class="muted">${esc(bugTimeLabel(c.createdAt))}</span></div>
+        <div class="bug-comment-body">${esc(c.body)}</div>
+      </div>`).join('');
+    const isAdminUser = !!(state.user && state.user.isAdmin);
+    const statusActions = isAdminUser ? [
+      r.status !== 'processing' ? { label: t('bug.statusProcessing'), className: 'btn-soft', onClick: async (b) => { await setBugStatus(id, 'processing'); closeModal(); } } : null,
+      r.status !== 'closed' ? { label: t('bug.statusClosed'), className: 'btn-soft', onClick: async () => { await setBugStatus(id, 'closed'); closeModal(); } } : null,
+      { label: t('bug.deleteReport'), className: 'btn-danger', onClick: async () => { await deleteBugReport(id); closeModal(); } },
+    ].filter(Boolean) : [];
+    const body = document.createElement('div');
+    body.innerHTML = `
+      <div class="bug-detail-head"><span class="${bugStatusClass(r.status)}">${esc(bugStatusLabel(r.status))}</span><span class="muted">${esc(r.authorName || '—')} · ${esc(bugTimeLabel(r.createdAt))}</span></div>
+      <h4 class="bug-detail-title">${esc(r.title)}</h4>
+      <p class="bug-detail-body">${esc(r.body)}</p>
+      ${imagesHtml ? `<div class="bug-detail-images">${imagesHtml}</div>` : ''}
+      <div class="bug-comments">
+        <div class="card-subhead"><b>${esc(t('bug.comment'))}</b></div>
+        <div id="bug-detail-comments">${commentsHtml || `<div class="muted" style="padding:8px 0">—</div>`}</div>
+        <form id="bug-comment-form" class="bug-comment-form">
+          <input id="bug-comment-input" placeholder="${esc(t('bug.commentPlaceholder'))}" maxlength="1000" autocomplete="off" />
+          <button type="submit" class="btn btn-primary btn-sm"><span class="ico" data-icon="send" data-size="14"></span>${esc(t('bug.sendComment'))}</button>
+        </form>
+      </div>`;
+    openModal({
+      title: t('bug.detailTitle'),
+      body,
+      className: 'bug-detail-modal',
+      actions: [...statusActions, { label: t('shop.close'), className: 'btn-primary', onClick: () => closeModal() }],
+    });
+    const form = body.querySelector('#bug-comment-form');
+    const input = body.querySelector('#bug-comment-input');
+    form.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const value = (input.value || '').trim();
+      if (!value) return;
+      try {
+        await api(`/api/bug-reports/${encodeURIComponent(id)}/comments`, { method: 'POST', body: JSON.stringify({ body: value }) });
+        closeModal();
+        openBugDetail(id);
+        loadBugReports();
+      } catch (err) {
+        toast(err.message || t('bug.notImage'), 'error');
+      }
+    });
+  } catch (err) {
+    toast(err.message || t('bug.empty'), 'error');
+  }
+}
+
+async function setBugStatus(id, status) {
+  try {
+    await api(`/api/bug-reports/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify({ status }) });
+    loadBugReports();
+    toast('OK', 'ok');
+  } catch (err) {
+    toast(err.message || t('bug.notImage'), 'error');
+  }
+}
+
+async function deleteBugReport(id) {
+  try {
+    await api(`/api/bug-reports/${encodeURIComponent(id)}`, { method: 'DELETE' });
+    loadBugReports();
+    toast('OK', 'ok');
+  } catch (err) {
+    toast(err.message || t('bug.notImage'), 'error');
+  }
+}
+// ==================== UPLOAD ẢNH (postimage, 5 xu/ảnh — báo lỗi miễn phí) ====================
+// Tự gắn nút "Tải ảnh" cạnh mọi ô nhập logo/ảnh (kể cả form sinh động trong modal).
+const IMAGE_INPUT_IDS = new Set(['seller-shop-logo', 'admin-item-logo', 'edit-product-logo', 'cp-shop-logo', 'cp-shop-bg', 'cp-product-logo', 'edit-logo']);
+
+async function pickAndUploadImage(input) {
+  const fileInput = document.createElement('input');
+  fileInput.type = 'file';
+  fileInput.accept = 'image/jpeg,image/png,image/gif,image/webp';
+  fileInput.addEventListener('change', async () => {
+    const file = fileInput.files && fileInput.files[0];
+    if (!file) return;
+    try {
+      const dataUrl = await readBugImageFile(file);
+      input.disabled = true;
+      const data = await api('/api/upload/image', { method: 'POST', body: JSON.stringify({ image: dataUrl, kind: 'seller', filename: file.name }) });
+      input.value = data.url;
+      toast('OK', 'ok');
+    } catch (err) {
+      toast(err.message || t('bug.notImage'), 'error');
+    } finally {
+      input.disabled = false;
+    }
+  });
+  fileInput.click();
+}
+
+function enhanceImageInput(input) {
+  if (!input || input.dataset.imageEnhanced === '1') return;
+  if (!input.parentNode) return;
+  input.dataset.imageEnhanced = '1';
+  const row = document.createElement('div');
+  row.className = 'image-input-row';
+  input.parentNode.insertBefore(row, input);
+  row.appendChild(input);
+  const btn = document.createElement('button');
+  btn.type = 'button';
+  btn.className = 'btn btn-ghost btn-sm image-upload-btn';
+  btn.innerHTML = `${icon('image', 14)}<span>${esc(t('imageUpload.label'))}</span>`;
+  btn.addEventListener('click', () => pickAndUploadImage(input));
+  row.appendChild(btn);
+}
+
+function scanImageInputs(root) {
+  if (!root || !root.querySelectorAll) return;
+  if (root.matches && IMAGE_INPUT_IDS.has(root.id)) enhanceImageInput(root);
+  root.querySelectorAll('input').forEach(el => { if (IMAGE_INPUT_IDS.has(el.id)) enhanceImageInput(el); });
+}
+
+const imageInputObserver = new MutationObserver(mutations => {
+  for (const m of mutations) {
+    for (const node of m.addedNodes) {
+      if (node instanceof HTMLElement) scanImageInputs(node);
+    }
+  }
+});
+imageInputObserver.observe(document.body, { childList: true, subtree: true });
+scanImageInputs(document.body);
+// ==================== NOTEPAD ====================
+// Miễn phí: tạo note + link ngẫu nhiên. Endpoint tuỳ chỉnh tốn 50 xu.
+const NOTEPAD_MAX_BYTES = 1024 * 1024;
+
+function notepadByteSize(text) {
+  try { return new TextEncoder().encode(String(text || '')).length; } catch (e) { return String(text || '').length; }
+}
+
+function notepadFormatSize(bytes) {
+  const b = Number(bytes) || 0;
+  if (b < 1024) return `${b} B`;
+  if (b < 1024 * 1024) return `${(b / 1024).toFixed(1)} KB`;
+  return `${(b / 1024 / 1024).toFixed(2)} MB`;
+}
+
+function updateNotepadCounter() {
+  const el = $('#notepad-byte-counter');
+  const content = $('#notepad-content')?.value || '';
+  if (el) el.textContent = `${notepadFormatSize(notepadByteSize(content))}`;
+}
+
+function notepadLinkFor(slug) {
+  return `${location.origin}/notepad/${encodeURIComponent(slug)}`;
+}
+
+function notepadRawLinkFor(slug) {
+  return `${notepadLinkFor(slug)}/raw`;
+}
+
+function resetNotepadForm() {
+  state.notepad.editingId = null;
+  const setText = (id, v) => { const el = $(id); if (el) el.textContent = v; };
+  setText('#notepad-form-title', t('notepad.createTitle'));
+  setText('#notepad-save-label', t('notepad.save'));
+  $('#notepad-cancel-edit')?.classList.add('hidden');
+  $('#notepad-custom-wrap')?.classList.remove('hidden');
+  $('#notepad-save-result')?.classList.add('hidden');
+  const t0 = $('#notepad-title'); if (t0) t0.value = '';
+  const c0 = $('#notepad-content'); if (c0) c0.value = '';
+  const s0 = $('#notepad-custom-slug'); if (s0) s0.value = '';
+  updateNotepadCounter();
+}
+
+async function loadNotepad() {
+  const list = $('#notepad-list');
+  if (!list) return;
+  list.innerHTML = `<div class="empty">${esc(t('common.loading'))}</div>`;
+  try {
+    const data = await api('/api/notepad');
+    state.notepad.items = data.notes || [];
+    renderNotepadList();
+  } catch (err) {
+    list.innerHTML = `<div class="empty">${esc(err.message || t('notepad.empty'))}</div>`;
+  }
+}
+
+function renderNotepadList() {
+  const list = $('#notepad-list');
+  if (!list) return;
+  if (!state.notepad.items.length) {
+    list.innerHTML = `<div class="empty">${esc(t('notepad.empty'))}</div>`;
+    return;
+  }
+  list.innerHTML = state.notepad.items.map(n => `
+    <div class="notepad-item">
+      <div class="notepad-item-main">
+        <b>${esc(n.title)}</b>
+        <span class="muted">/notepad/${esc(n.slug)} · ${esc(notepadFormatSize(n.size || 0))} · ${esc(new Date(n.updatedAt || n.createdAt).toLocaleString('vi-VN'))}</span>
+      </div>
+      <div class="notepad-item-actions">
+        <button class="btn btn-ghost btn-sm" type="button" data-notepad-copy="${esc(n.slug)}" title="${esc(t('notepad.copyLink'))}">${icon('copy', 14)}</button>
+        <button class="btn btn-ghost btn-sm" type="button" data-notepad-raw="${esc(n.slug)}" title="${esc(t('notepad.rawLink'))}">${icon('eye', 14)}<span>Raw</span></button>
+        <button class="btn btn-ghost btn-sm" type="button" data-notepad-edit="${esc(n.slug)}" title="${esc(t('notepad.edit'))}">${icon('settings', 14)}<span>${esc(t('notepad.edit'))}</span></button>
+        <button class="btn btn-ghost btn-sm" type="button" data-notepad-delete="${esc(n.slug)}" title="${esc(t('notepad.delete'))}">${icon('trash', 14)}</button>
+      </div>
+    </div>`).join('');
+  $$('[data-notepad-copy]', list).forEach(btn => btn.addEventListener('click', () => copyText(notepadLinkFor(btn.dataset.notepadCopy), btn)));
+  $$('[data-notepad-raw]', list).forEach(btn => btn.addEventListener('click', () => copyText(notepadRawLinkFor(btn.dataset.notepadRaw), btn)));
+  $$('[data-notepad-edit]', list).forEach(btn => btn.addEventListener('click', () => editNotepad(btn.dataset.notepadEdit)));
+  $$('[data-notepad-delete]', list).forEach(btn => btn.addEventListener('click', () => deleteNotepad(btn.dataset.notepadDelete)));
+  renderIcons(list);
+}
+
+async function editNotepad(slug) {
+  try {
+    const data = await api(`/api/notepad/${encodeURIComponent(slug)}`);
+    const note = data.note;
+    state.notepad.editingId = slug;
+    const setText = (id, v) => { const el = $(id); if (el) el.textContent = v; };
+    setText('#notepad-form-title', t('notepad.editTitle'));
+    setText('#notepad-save-label', t('notepad.saveEdit'));
+    $('#notepad-cancel-edit')?.classList.remove('hidden');
+    $('#notepad-custom-wrap')?.classList.add('hidden');
+    $('#notepad-save-result')?.classList.add('hidden');
+    const tEl = $('#notepad-title'); if (tEl) tEl.value = note.title || '';
+    const cEl = $('#notepad-content'); if (cEl) cEl.value = note.content || '';
+    updateNotepadCounter();
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  } catch (err) {
+    toast(err.message || t('notepad.empty'), 'error');
+  }
+}
+
+function deleteNotepad(slug) {
+  openModal({
+    title: t('notepad.delete'),
+    body: `<p>${esc(t('notepad.confirmDelete'))}</p>`,
+    actions: [
+      { label: t('notepad.delete'), className: 'btn-danger', onClick: async () => {
+          try {
+            await api(`/api/notepad/${encodeURIComponent(slug)}`, { method: 'DELETE' });
+            toast(t('notepad.deleted'), 'ok');
+            if (state.notepad.editingId === slug) resetNotepadForm();
+            loadNotepad();
+          } catch (err) {
+            toast(err.message || t('notepad.empty'), 'error');
+          }
+          closeModal();
+        } },
+      { label: t('shop.close'), className: 'btn-primary', onClick: () => closeModal() },
+    ],
+  });
+}
+
+$('#notepad-content')?.addEventListener('input', updateNotepadCounter);
+$('#notepad-cancel-edit')?.addEventListener('click', resetNotepadForm);
+$('#notepad-refresh')?.addEventListener('click', () => loadNotepad());
+
+$('#notepad-save-btn')?.addEventListener('click', async () => {
+  const btn = $('#notepad-save-btn');
+  const result = $('#notepad-save-result');
+  const showResult = (html) => { if (result) { result.innerHTML = html; result.classList.remove('hidden'); } };
+  const title = ($('#notepad-title')?.value || '').trim();
+  const content = $('#notepad-content')?.value || '';
+  const customSlug = ($('#notepad-custom-slug')?.value || '').trim().toLowerCase();
+  const editing = state.notepad.editingId;
+  try {
+    if (btn) btn.disabled = true;
+    if (!title) { toast(t('notepad.titleRequired'), 'error'); return; }
+    if (notepadByteSize(content) > NOTEPAD_MAX_BYTES) { toast(t('notepad.tooLarge'), 'error'); return; }
+    let data;
+    if (editing) {
+      data = await api(`/api/notepad/${encodeURIComponent(editing)}`, { method: 'PATCH', body: JSON.stringify({ title, content }) });
+    } else {
+      data = await api('/api/notepad', { method: 'POST', body: JSON.stringify({ title, content, customSlug }) });
+    }
+    const note = data.note;
+    const link = notepadLinkFor(note.slug);
+    const raw = notepadRawLinkFor(note.slug);
+    showResult(`<b>${esc(t('notepad.saved'))}</b>
+      <p class="muted" style="margin:8px 0 4px">${esc(t('notepad.linkTitle'))}</p>
+      <div class="link-box"><code style="word-break:break-all">${esc(link)}</code><button class="btn btn-soft" type="button" id="notepad-result-copy">${icon('copy', 14)}<span>${esc(t('notepad.copyLink'))}</span></button></div>
+      <div class="link-box" style="margin-top:6px"><code style="word-break:break-all">${esc(raw)}</code><button class="btn btn-ghost btn-sm" type="button" id="notepad-result-raw">${icon('eye', 14)}<span>${esc(t('notepad.rawLink'))}</span></button></div>`);
+    $('#notepad-result-copy')?.addEventListener('click', function () { copyText(link, this); });
+    $('#notepad-result-raw')?.addEventListener('click', function () { copyText(raw, this); });
+    renderIcons(result);
+    if (!editing) {
+      $('#notepad-title').value = '';
+      $('#notepad-content').value = '';
+      $('#notepad-custom-slug').value = '';
+      updateNotepadCounter();
+    }
+    toast(t(editing ? 'notepad.updated' : 'notepad.saved'), 'ok');
+    loadNotepad();
+    refreshUser().catch(() => {});
+  } catch (err) {
+    showResult(`<b class="danger">${esc(err.message || t('notepad.empty'))}</b>`);
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+});

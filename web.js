@@ -39,6 +39,9 @@ const withdraw = require('./withdraw');
 const donate = require('./donate');
 const manager = require('./manager');
 const tokenRedeem = require('./token-redeem');
+const postimage = require('./postimage');
+const bugReports = require('./bug-reports');
+const notepad = require('./notepad');
 const passwordReset = require('./password-reset');
 const discordOAuth = require('./discord-oauth');
 const giftcodeLimits = require('./giftcode-limits');
@@ -3911,6 +3914,214 @@ router.post('/api/lucky-spin/spin', requireAuth, ah(async (req, res) => {
     } finally {
         busyUsers.delete(busyKey);
     }
+}));
+
+// ==================== UPLOAD ẢNH (postimage) ====================
+// Miễn phí cho báo lỗi; mọi upload khác tốn 5 xu/ảnh. Link nhập tay thì free.
+router.post('/api/upload/image', requireAuth, ah(async (req, res) => {
+    const kind = String((req.body && req.body.kind) || 'seller');
+    const free = kind === 'bugreport';
+    const key = balanceKey(req.webUser);
+    let debit = null;
+    if (!free) {
+        debit = await db.tryDebitSpendable(key, 5);
+        if (!debit.ok) {
+            return res.status(400).json({ error: `Tải ảnh tốn 5 xu/ảnh (hiện có ${debit.spendable} xu). Nhập link ảnh thì miễn phí.` });
+        }
+    }
+    try {
+        const url = await postimage.uploadImageDataUrl(String((req.body && req.body.image) || ''), { filename: req.body.filename });
+        hook('web:image:uploaded', { userId: req.webUser.id, kind, url });
+        res.json({ ok: true, url });
+    } catch (e) {
+        // Upload thất bại -> hoàn lại 5 xu nếu đã trừ.
+        if (debit) await db.creditSpent(key, debit).catch(() => {});
+        throw e;
+    }
+}));
+
+// ==================== BÁO LỖI (diễn đàn) ====================
+/** Tên hiển thị tác giả báo lỗi: ưu tiên display_name KV, fallback username. */
+async function bugAuthorName(webUser) {
+    try {
+        const stored = await db.getKv(`display_name:${webUser.id}`);
+        return String(stored || webUser.username || 'Người dùng').slice(0, 80);
+    } catch (e) {
+        return String(webUser.username || 'Người dùng').slice(0, 80);
+    }
+}
+
+router.get('/api/bug-reports', requireAuth, ah(async (req, res) => {
+    res.json({ reports: await bugReports.listReports() });
+}));
+
+router.get('/api/bug-reports/:id', requireAuth, ah(async (req, res) => {
+    const report = await bugReports.getReport(req.params.id);
+    if (!report) return res.status(404).json({ error: 'Không tìm thấy báo lỗi.' });
+    res.json({ report });
+}));
+
+router.post('/api/bug-reports', requireAuth, ah(async (req, res) => {
+    const authorName = await bugAuthorName(req.webUser);
+    const report = await bugReports.createReport({ ...req.body, authorId: req.webUser.id, authorName });
+    hook('web:bug-report:created', { id: report.id, authorId: req.webUser.id });
+    res.json({ ok: true, report });
+}));
+
+router.post('/api/bug-reports/:id/comments', requireAuth, ah(async (req, res) => {
+    const admin = await isAdminUser(req.webUser).catch(() => false);
+    const authorName = await bugAuthorName(req.webUser);
+    const out = await bugReports.addComment(req.params.id, {
+        body: req.body.body, authorId: req.webUser.id, authorName, admin,
+    });
+    res.json({ ok: true, ...out });
+}));
+
+router.patch('/api/bug-reports/:id', requireAuth, requireAdmin, ah(async (req, res) => {
+    const report = await bugReports.setStatus(req.params.id, req.body.status);
+    res.json({ ok: true, report });
+}));
+
+router.delete('/api/bug-reports/:id', requireAuth, requireAdmin, ah(async (req, res) => {
+    await bugReports.deleteReport(req.params.id);
+    res.json({ ok: true });
+}));
+
+// ==================== NOTEPAD ====================
+// Miễn phí: tạo note + link ngẫu nhiên. Endpoint tuỳ chỉnh tốn 50 xu.
+// Ai có link đều xem được (không cần đăng nhập). Raw: /notepad/<slug>/raw
+
+function escHtmlNote(text) {
+    return String(text == null ? '' : text)
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+}
+
+function notepadPageHtml(note, rawUrl) {
+    const title = escHtmlNote(note.title || 'Notepad');
+    const content = escHtmlNote(note.content || '');
+    return `<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="robots" content="noindex, nofollow">
+<title>${title} · ASYNCTAS Notepad</title>
+<link rel="icon" type="image/png" href="https://i.postimg.cc/vZd40J8V/asynctas-avatar.png">
+<style>
+  :root { color-scheme: dark; }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, Arial, sans-serif; background: #0a0f1a; color: #e6f0ff; min-height: 100vh; display: flex; flex-direction: column; align-items: center; }
+  header { width: 100%; max-width: 960px; padding: 18px 16px 10px; display: flex; align-items: center; gap: 10px; border-bottom: 1px solid rgba(57,245,138,.15); }
+  header img { width: 36px; height: 36px; border-radius: 10px; }
+  header b { font-size: 15px; letter-spacing: .04em; color: #39f58a; }
+  header small { color: #8fa3bf; font-size: 11px; }
+  main { width: 100%; max-width: 960px; padding: 18px 16px; flex: 1; }
+  h1 { font-size: 22px; margin: 10px 0 4px; word-break: break-word; }
+  .notepad-meta { color: #8fa3bf; font-size: 12px; margin-bottom: 12px; display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
+  .notepad-actions { display: flex; gap: 8px; margin: 12px 0 16px; flex-wrap: wrap; }
+  .btn { cursor: pointer; border: 1px solid rgba(57,245,138,.35); background: rgba(57,245,138,.12); color: #39f58a; border-radius: 8px; padding: 8px 14px; font-size: 13px; font-weight: 600; text-decoration: none; display: inline-flex; align-items: center; gap: 6px; transition: background .15s; }
+  .btn:hover { background: rgba(57,245,138,.22); }
+  pre { white-space: pre-wrap; word-break: break-word; background: #101a2e; border: 1px solid rgba(148,184,255,.12); padding: 16px; border-radius: 12px; font-size: 13px; line-height: 1.55; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; max-height: 72vh; overflow: auto; }
+  footer { width: 100%; max-width: 960px; padding: 12px 16px 22px; color: #5d6f8f; font-size: 11px; text-align: center; border-top: 1px solid rgba(148,184,255,.08); }
+  @media (max-width: 640px) { h1 { font-size: 18px; } pre { max-height: none; } }
+</style>
+</head>
+<body>
+<header>
+  <img src="https://i.postimg.cc/vZd40J8V/asynctas-avatar.png" alt="ASYNCTAS">
+  <div><b>ASYNCTAS Notepad</b><br><small>Note công khai · ai có link đều đọc được</small></div>
+</header>
+<main>
+  <h1>${title}</h1>
+  <div class="notepad-meta">
+    <span>Cập nhật: ${escHtmlNote(new Date(note.updatedAt || Date.now()).toLocaleString('vi-VN'))}</span>
+    <span>·</span>
+    <span>${Math.round((Buffer.byteLength(String(note.content || ''), 'utf8') / 1024) * 10) / 10} KB</span>
+  </div>
+  <div class="notepad-actions">
+    <button class="btn" id="copy-btn" type="button">📋 Copy nội dung</button>
+    <a class="btn" href="${escHtmlNote(rawUrl)}" target="_blank" rel="noopener">📄 Raw</a>
+  </div>
+  <pre id="note-content">${content}</pre>
+</main>
+<footer>asynctas.cc.cd · Notepad công khai — không lưu thông tin nhạy cảm</footer>
+<script>
+  document.getElementById('copy-btn').addEventListener('click', async () => {
+    const text = document.getElementById('note-content').innerText;
+    try {
+      await navigator.clipboard.writeText(text);
+      document.getElementById('copy-btn').textContent = '✓ Đã copy!';
+      setTimeout(() => { document.getElementById('copy-btn').textContent = '📋 Copy nội dung'; }, 1800);
+    } catch (e) {
+      const ta = document.createElement('textarea');
+      ta.value = text; document.body.appendChild(ta); ta.select();
+      document.execCommand('copy'); ta.remove();
+      document.getElementById('copy-btn').textContent = '✓ Đã copy!';
+    }
+  });
+</script>
+</body>
+</html>`;
+}
+
+router.get('/notepad/:slug', ah(async (req, res) => {
+    const slug = String(req.params.slug || '');
+    if (!/^[A-Za-z0-9_-]{3,32}$/.test(slug)) return res.status(404).type('text/plain').send('Không tìm thấy notepad.');
+    const note = await notepad.getRaw(slug);
+    if (!note) return res.status(404).type('text/plain').send('Không tìm thấy notepad.');
+    const rawUrl = `/notepad/${encodeURIComponent(slug)}/raw`;
+    res.set('Cache-Control', 'no-store');
+    res.type('html').send(notepadPageHtml(note, rawUrl));
+}));
+
+router.get('/notepad/:slug/raw', ah(async (req, res) => {
+    const slug = String(req.params.slug || '');
+    if (!/^[A-Za-z0-9_-]{3,32}$/.test(slug)) return res.status(404).type('text/plain').send('Không tìm thấy notepad.');
+    const note = await notepad.getRaw(slug);
+    if (!note) return res.status(404).type('text/plain').send('Không tìm thấy notepad.');
+    res.set('Cache-Control', 'no-store');
+    res.set('X-Content-Type-Options', 'nosniff');
+    res.type('text/plain; charset=utf-8').send(String(note.content || ''));
+}));
+
+router.get('/api/notepad', requireAuth, ah(async (req, res) => {
+    res.json({ notes: await notepad.listMine(req.webUser) });
+}));
+
+router.get('/api/notepad/:slug', requireAuth, ah(async (req, res) => {
+    const note = await notepad.getFull(String(req.params.slug || ''), req.webUser);
+    if (!note) return res.status(404).json({ error: 'Không tìm thấy notepad.' });
+    res.json({ note });
+}));
+
+router.post('/api/notepad', requireAuth, ah(async (req, res) => {
+    const body = req.body && typeof req.body === 'object' ? req.body : {};
+    const note = await notepad.createNote({
+        title: body.title,
+        content: body.content,
+        customSlug: body.customSlug,
+    }, req.webUser);
+    hook('web:notepad:created', { slug: note.slug, custom: note.customSlug, userId: req.webUser.id });
+    res.json({ ok: true, note });
+}));
+
+router.patch('/api/notepad/:slug', requireAuth, ah(async (req, res) => {
+    const body = req.body && typeof req.body === 'object' ? req.body : {};
+    const note = await notepad.updateNote({
+        slug: String(req.params.slug || ''),
+        title: body.title,
+        content: body.content,
+    }, req.webUser);
+    res.json({ ok: true, note });
+}));
+
+router.delete('/api/notepad/:slug', requireAuth, ah(async (req, res) => {
+    await notepad.deleteNote({ slug: String(req.params.slug || '') }, req.webUser);
+    res.json({ ok: true });
 }));
 
 // Advertisers trả 1000 Vcoin cho mỗi user hoàn thành traffic.

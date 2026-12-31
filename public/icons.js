@@ -83,6 +83,7 @@
     users: '<circle cx="9" cy="8" r="3"/><path d="M3 19a6 6 0 0 1 12 0"/><circle cx="17" cy="9" r="2.5"/><path d="M15 19a5 5 0 0 1 6-4.6"/>',
     crown: '<path d="M3 7l4.2 3L12 4l4.8 6L21 7l-2 11H5L3 7Z"/><path d="M5 20h14"/>',
     download: '<path d="M12 3v11"/><path d="m7 10 5 5 5-5"/><path d="M5 20h14"/>',
+    bug: '<rect x="8" y="8" width="8" height="10" rx="4"/><path d="M12 8V5"/><path d="M7 10H4"/><path d="M20 10h-3"/><path d="M7 14H4"/><path d="M20 14h-3"/><path d="M9 5 7 3"/><path d="m15 5 2-2"/><path d="M8 18l-2 2"/><path d="m16 18 2 2"/>',
   };
 
   const NAMES = [
@@ -91,7 +92,7 @@
     'close', 'youtube', 'discord', 'star', 'coin', 'acoin', 'search', 'filter', 'check',
     'plus', 'reply', 'appeal', 'warning', 'refresh', 'copy', 'eye', 'cart', 'wallet',
     'calendar', 'arrowUp', 'arrowDown', 'chevron', 'send', 'bell', 'lock', 'user',
-    'store', 'chart', 'pending', 'refund', 'complaint', 'replyAll', 'trash', 'crown', 'download',
+    'store', 'chart', 'pending', 'refund', 'complaint', 'replyAll', 'trash', 'crown', 'download', 'bug',
   ];
 
   function icon(name, size = 20) {

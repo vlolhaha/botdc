@@ -12,7 +12,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com" />
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
-<link rel="icon" type="image/png" href="https://i.postimg.cc/gkbfN52c/Logo-asynctas-1x.png" />
+<link rel="icon" type="image/png" href="https://i.postimg.cc/vZd40J8V/asynctas-avatar.png" />
 <link rel="stylesheet" href="/styles.css?v=20261231-lucky" />
 <script>
   // Áp theme và ngôn ngữ ngay để không bị flash classic / sai ngôn ngữ.
@@ -33,7 +33,7 @@
   <div class="auth-glow"></div>
   <div class="auth-card">
     <div class="auth-brand">
-      <div class="brand-logo has-logo"><img src="https://i.postimg.cc/gkbfN52c/Logo-asynctas-1x.png" alt="ASYNCTAS" /></div>
+      <div class="brand-logo has-logo"><img src="https://i.postimg.cc/vZd40J8V/asynctas-avatar.png" alt="ASYNCTAS" /></div>
       <div>
         <h1>ASYNCTAS</h1>
         <p data-i18n="auth.subtitle">Coin • Shop • Kiếm coin • Device</p>
@@ -111,7 +111,7 @@
 <div id="app" class="app hidden">
   <aside class="sidebar">
     <div class="sidebar-brand">
-      <div class="brand-logo small has-logo"><img src="https://i.postimg.cc/gkbfN52c/Logo-asynctas-1x.png" alt="ASYNCTAS" /></div>
+      <div class="brand-logo small has-logo"><img src="https://i.postimg.cc/vZd40J8V/asynctas-avatar.png" alt="ASYNCTAS" /></div>
       <span class="sidebar-brand-texts"><span id="sidebar-brand-label" data-i18n="nav.brand">ASYNCTAS</span><small id="sidebar-brand-sub" class="sidebar-brand-sub hidden"></small></span>
       <button id="sidebar-close" class="sidebar-close" type="button" data-i18n-aria-label="nav.closeMenu" title="Đóng menu"><span class="ico" data-icon="close" data-size="18"></span></button>
     </div>
@@ -157,7 +157,8 @@
           <button class="nav-subitem" type="button" data-view="bypass" data-i18n="nav.bypass">Bypass link</button>
           <button class="nav-subitem" type="button" data-view="tempmail" data-i18n="nav.tempmail">Tempmail</button>
           <button class="nav-subitem" type="button" data-view="transfer" data-i18n="nav.transfer">Chuyển tiền</button>
-        </div>
+          <button class="nav-subitem" type="button" data-view="notepad" data-i18n="nav.notepad">Notepad</button>
+                                                             </div>
       </div>
       <div id="nav-group-leaderboard" class="nav-group">
         <button id="nav-leaderboard-toggle" class="nav-item nav-group-toggle" type="button" data-nav-group="leaderboard" aria-expanded="false" aria-controls="nav-sub-leaderboard">
@@ -170,6 +171,7 @@
           <button class="nav-subitem" type="button" data-view="gmail-leaderboard" data-i18n="nav.gmailLeaderboard">Bảng xếp hạng Gmail</button>
         </div>
       </div>
+      <button class="nav-item" data-view="bug-report"><span class="ico" data-icon="bug"></span><span data-i18n="nav.bugReport">Báo lỗi</span></button>
       <button class="nav-item" data-view="orders"><span class="ico" data-icon="orders"></span><span data-i18n="nav.orders">Lịch sử đơn hàng</span></button>
       <button class="nav-item" data-view="profile"><span class="ico" data-icon="profile"></span><span data-i18n="nav.profile">Hồ sơ</span></button>
       <button class="nav-item" data-view="dev_api"><span class="ico" data-icon="bolt"></span><span>Developer API</span></button>
@@ -393,6 +395,31 @@
           </div>
         </div>
         <div id="orders-list" class="order-list"></div>
+      </section>
+
+      <section id="view-bug-report" class="view">
+        <div class="grid two-col">
+          <div class="card">
+            <div class="card-head"><h3><span class="ico" data-icon="bug"></span><span data-i18n="bug.title">Báo lỗi ASYNCTAS</span></h3></div>
+            <p class="muted" data-i18n="bug.desc">Mô tả lỗi bạn gặp, đính kèm ảnh minh hoạ nếu cần. Cả cộng đồng và admin đều có thể trả lời.</p>
+            <label><span data-i18n="bug.subject">Tiêu đề</span>
+              <input id="bug-title" maxlength="140" data-i18n-placeholder="bug.subjectPlaceholder" placeholder="VD: Không mua được sản phẩm VMOS" autocomplete="off" />
+            </label>
+            <label><span data-i18n="bug.bodyLabel">Mô tả chi tiết</span>
+              <textarea id="bug-body" rows="5" maxlength="2000" data-i18n-placeholder="bug.bodyPlaceholder" placeholder="Bạn đã làm gì, lỗi hiện ra sao, có ảnh chụp lại không..."></textarea>
+            </label>
+            <div id="bug-image-preview" class="bug-image-preview hidden"></div>
+            <input type="file" id="bug-image-input" class="hidden" accept="image/jpeg,image/png,image/gif,image/webp" />
+            <button id="bug-add-image" class="btn btn-ghost btn-block" type="button"><span class="ico" data-icon="image"></span><span data-i18n="bug.attachImage">Đính kèm ảnh (miễn phí)</span></button>
+            <button id="bug-submit" class="btn btn-primary btn-block" type="button"><span class="ico" data-icon="send"></span><span data-i18n="bug.submit">Gửi báo lỗi</span></button>
+            <div id="bug-form-result" class="result-box hidden"></div>
+          </div>
+          <div class="card">
+            <div class="card-head"><h3><span class="ico" data-icon="users"></span><span data-i18n="bug.listTitle">Báo lỗi gần đây</span></h3><button id="bug-list-refresh" class="btn btn-ghost btn-sm"><span class="ico" data-icon="refresh"></span><span data-i18n="status.refresh">Làm mới</span></button></div>
+            <p class="muted" data-i18n="bug.listDesc">Bấm vào một báo lỗi để xem chi tiết và bình luận.</p>
+            <div id="bug-list" class="mini-list"></div>
+          </div>
+        </div>
       </section>
 
       <!-- MESSAGES (panel được mở từ topbar) -->
@@ -1382,7 +1409,7 @@
             </div>
             <p class="muted" id="advertisers-cost"></p>
             <div class="advertisers-getcode-row">
-              <div class="advertisers-getcode-box"><img src="https://i.postimg.cc/gkbfN52c/Logo-asynctas-1x.png" alt="ASYNCTAS" /><span data-i18n="advertisers.codeLabel">Mã nhiệm vụ</span></div>
+              <div class="advertisers-getcode-box"><img src="https://i.postimg.cc/vZd40J8V/asynctas-avatar.png" alt="ASYNCTAS" /><span data-i18n="advertisers.codeLabel">Mã nhiệm vụ</span></div>
               <button id="advertisers-create-btn" class="btn btn-primary" type="button"><span class="ico" data-icon="bolt"></span><span data-i18n="advertisers.getCode">Lấy mã</span></button>
             </div>
             <div id="advertisers-result" class="result-box hidden"></div>
@@ -1469,6 +1496,37 @@
           <div class="card">
             <div class="card-head"><h3><span class="ico" data-icon="orders"></span><span data-i18n="donate.listTitle">Đang gọi donate</span></h3><button id="donate-refresh" class="btn btn-ghost btn-sm" data-i18n="admin.refresh">Làm mới</button></div>
             <div id="donate-list" class="mini-list"></div>
+          </div>
+        </div>
+      </section>
+
+      <section id="view-notepad" class="view">
+        <div class="section-head">
+          <div><h3 data-i18n="notepad.title">Notepad</h3><p class="muted" data-i18n="notepad.desc">Tạo note text công khai, chia sẻ bằng link. Nội dung tối đa 1MB.</p></div>
+        </div>
+        <div class="grid two-col">
+          <div class="card">
+            <div class="card-head">
+              <h3><span class="ico" data-icon="copy"></span><span id="notepad-form-title" data-i18n="notepad.createTitle">Tạo note mới</span></h3>
+              <button id="notepad-cancel-edit" class="btn btn-ghost btn-sm hidden" type="button"><span class="ico" data-icon="close"></span><span data-i18n="notepad.cancelEdit">Huỷ sửa</span></button>
+            </div>
+            <label><span data-i18n="notepad.titleLabel">Tiêu đề (bắt buộc)</span>
+              <input id="notepad-title" maxlength="140" data-i18n-placeholder="notepad.titlePlaceholder" placeholder="VD: Code mẫu, tài liệu..." autocomplete="off" />
+            </label>
+            <label><span data-i18n="notepad.contentLabel">Nội dung</span>
+              <textarea id="notepad-content" rows="14" spellcheck="false" data-i18n-placeholder="notepad.contentPlaceholder" placeholder="Dán nội dung văn bản vào đây..."></textarea>
+            </label>
+            <div class="notepad-counter"><span id="notepad-byte-counter">0 B</span> / 1 MB</div>
+            <label id="notepad-custom-wrap"><span data-i18n="notepad.customSlugLabel">Endpoint tuỳ chỉnh</span>
+              <input id="notepad-custom-slug" maxlength="32" data-i18n-placeholder="notepad.customSlugPlaceholder" placeholder="VD: tai-lieu-cong-dong" autocomplete="off" />
+            </label>
+            <p class="muted notepad-custom-hint" data-i18n="notepad.customSlugHint">Chỉ a-z, 0-9, "-", "_", 3-32 ký tự. Tuỳ chọn: để trống tạo link ngẫu nhiên. Đặt endpoint tuỳ chỉnh tốn 50 xu.</p>
+            <button id="notepad-save-btn" class="btn btn-primary btn-block" type="button"><span class="ico" data-icon="check"></span><span id="notepad-save-label" data-i18n="notepad.save">Tạo note</span></button>
+            <div id="notepad-save-result" class="result-box hidden"></div>
+          </div>
+          <div class="card">
+            <div class="card-head"><h3><span class="ico" data-icon="orders"></span><span data-i18n="notepad.listTitle">Notepad của bạn</span></h3><button id="notepad-refresh" class="btn btn-ghost btn-sm"><span class="ico" data-icon="refresh"></span><span data-i18n="status.refresh">Làm mới</span></button></div>
+            <div id="notepad-list" class="mini-list"></div>
           </div>
         </div>
       </section>
@@ -2744,7 +2802,7 @@ ERRORS: {"error":"..."} với HTTP 4xx/5xx</pre>
     <div id="chat-attach-preview" class="chat-attach-preview hidden"></div>
     <form id="chat-form" class="chat-form chat-form-rich">
       <input id="chat-file" type="file" class="hidden" accept="image/*,audio/*,video/mp4,video/webm,application/pdf,text/plain,.zip" />
-      <button id="chat-attach-btn" class="icon-btn chat-tool-btn" type="button" title="Đính kèm file/ảnh"><span class="ico" data-icon="file"></span></button>
+      <button id="chat-attach-btn" class="icon-btn chat-tool-btn" type="button" title="Đính kèm ảnh/file"><span class="ico" data-icon="image"></span></button>
       <button id="chat-record-btn" class="icon-btn chat-tool-btn" type="button" title="Ghi âm"><span class="ico" data-icon="mic"></span></button>
       <input id="chat-input" data-i18n-placeholder="chat.inputPlaceholder" placeholder="Nhập tin nhắn..." autocomplete="off" />
       <button id="chat-send" class="btn btn-primary" type="submit"><span class="ico" data-icon="send"></span><span data-i18n="chat.send">Gửi</span></button>

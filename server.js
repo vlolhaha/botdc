@@ -568,7 +568,7 @@ app.get('/p/:code', async (req, res) => {
 <html lang="vi" data-theme="bubble"><head><meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
 <title>ASYNCTAS — ${escapeHtml(title)}</title>
-<link rel="icon" type="image/png" href="https://i.postimg.cc/gkbfN52c/Logo-asynctas-1x.png" />
+<link rel="icon" type="image/png" href="https://i.postimg.cc/vZd40J8V/asynctas-avatar.png" />
 <link rel="stylesheet" href="/styles.css?v=${REDEEM_ASSET_VERSION}" />
 </head><body>
 <div class="redeem-page"><div class="card redeem-card">
@@ -657,7 +657,7 @@ app.get('/redeem', async (req, res) => {
 <html lang="vi" data-theme="${theme}"><head><meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
 <title>ASYNCTAS — Vượt link</title>
-<link rel="icon" type="image/png" href="https://i.postimg.cc/gkbfN52c/Logo-asynctas-1x.png" />
+<link rel="icon" type="image/png" href="https://i.postimg.cc/vZd40J8V/asynctas-avatar.png" />
 <link rel="stylesheet" href="/styles.css?v=${REDEEM_ASSET_VERSION}" />
 <script nonce="${redeemNonce}">try{var th=localStorage.getItem('asynctas_theme');if(th==='bubble'||th==='classic')document.documentElement.dataset.theme=th;}catch(e){}</script>
 </head><body>
@@ -669,7 +669,7 @@ app.get('/redeem', async (req, res) => {
   ${advertiserHtml}
   <p class="redeem-stat">Bước 1 — Xác minh trình duyệt</p>
   <div class="redeem-cap-gate" id="redeem-cap-gate" role="button" tabindex="0" aria-label="Xác minh Acapcha">
-    <img class="redeem-cap-logo" src="https://i.postimg.cc/gkbfN52c/Logo-asynctas-1x.png" alt="ASYNCTAS" />
+    <img class="redeem-cap-logo" src="https://i.postimg.cc/vZd40J8V/asynctas-avatar.png" alt="ASYNCTAS" />
     <span id="redeem-cap-gate-text">Ấn để xác minh không phải robot</span>
   </div>
   <div class="redeem-cap-popup hidden" id="redeem-cap-popup" role="dialog" aria-modal="true">

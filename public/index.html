@@ -8,12 +8,12 @@
 <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate" />
 <meta http-equiv="Pragma" content="no-cache" />
 <meta http-equiv="Expires" content="0" />
-<meta name="description" content="Dashboard quản lý coin, shop, nhiệm vụ vượt link và mua device." />
+<meta name="description" content="Dashboard quản lý coin, shop, kiếm coin vượt link và mua device." />
 <link rel="preconnect" href="https://fonts.googleapis.com" />
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
 <link rel="icon" type="image/png" href="https://i.postimg.cc/gkbfN52c/Logo-asynctas-1x.png" />
-<link rel="stylesheet" href="/styles.css?v=20261227-lite1" />
+<link rel="stylesheet" href="/styles.css?v=20261231-lucky" />
 <script>
   // Áp theme và ngôn ngữ ngay để không bị flash classic / sai ngôn ngữ.
   try { document.documentElement.dataset.theme = localStorage.getItem('asynctas_theme') || 'bubble'; }
@@ -36,7 +36,7 @@
       <div class="brand-logo has-logo"><img src="https://i.postimg.cc/gkbfN52c/Logo-asynctas-1x.png" alt="ASYNCTAS" /></div>
       <div>
         <h1>ASYNCTAS</h1>
-        <p data-i18n="auth.subtitle">Coin • Shop • Nhiệm vụ • Device</p>
+        <p data-i18n="auth.subtitle">Coin • Shop • Kiếm coin • Device</p>
       </div>
     </div>
 
@@ -131,7 +131,7 @@
       </div>
       <div id="nav-group-tasks" class="nav-group">
         <button id="nav-tasks-toggle" class="nav-item nav-group-toggle" type="button" data-nav-group="tasks" aria-expanded="false" aria-controls="nav-sub-tasks">
-          <span class="ico" data-icon="link"></span><span data-i18n="nav.tasksGroup">Nhiệm vụ</span><span class="nav-caret" aria-hidden="true"></span>
+          <span class="ico" data-icon="link"></span><span data-i18n="nav.tasksGroup">Kiếm coin</span><span class="nav-caret" aria-hidden="true"></span>
         </button>
         <div id="nav-sub-tasks" class="nav-sub hidden">
           <button class="nav-subitem" type="button" data-view="tasks" data-i18n="nav.tasks">Vượt link</button>
@@ -387,7 +387,10 @@
       <section id="view-orders" class="view">
         <div class="section-head">
           <div><h3 data-i18n="orders.title">Lịch sử đơn hàng</h3><p class="muted" data-i18n="orders.desc">Các đơn hàng trong 7 ngày gần đây.</p></div>
-          <button id="orders-refresh" class="btn btn-soft"><span class="ico" data-icon="refresh"></span><span data-i18n="status.refresh">Làm mới</span></button>
+          <div class="section-actions">
+            <button id="orders-download-all" class="btn btn-soft"><span class="ico" data-icon="download"></span><span data-i18n="orders.downloadAll">Tải tất cả</span></button>
+            <button id="orders-refresh" class="btn btn-soft"><span class="ico" data-icon="refresh"></span><span data-i18n="status.refresh">Làm mới</span></button>
+          </div>
         </div>
         <div id="orders-list" class="order-list"></div>
       </section>
@@ -1121,6 +1124,20 @@
             <p class="muted" data-i18n="tasks.rewardDesc">Top vượt link được cộng coin tự động vào Chủ nhật hằng tuần.</p>
             <ul id="reward-list" class="reward-list"></ul>
             <div id="task-period" class="period-box" data-i18n="tasks.period" data-vars='{"period":"—"}'>Kỳ hiện tại: —</div>
+          </div>
+        </div>
+        <div class="card lucky-card">
+          <div class="card-head">
+            <h3><span class="ico" data-icon="gift"></span><span data-i18n="lucky.title">Lucky Spin</span></h3>
+            <span class="pill" id="lucky-status">—</span>
+          </div>
+          <p class="muted" data-i18n="lucky.desc">Vượt ít nhất 1 link hôm nay để nhận 1 lượt quay. Mỗi ngày tối đa 1 lượt quay, sang ngày phải vượt link lại để nhận tiếp.</p>
+          <div class="lucky-body">
+            <div id="lucky-wheel" class="lucky-wheel" aria-hidden="true"><div class="lucky-wheel-core"><span class="ico" data-icon="gift" data-size="26"></span></div></div>
+            <div class="lucky-side">
+              <button id="lucky-spin-btn" class="btn btn-primary btn-block" type="button"><span class="ico" data-icon="gift"></span><span data-i18n="lucky.spin">Quay ngay</span></button>
+              <div id="lucky-result" class="result-box hidden"></div>
+            </div>
           </div>
         </div>
         <div class="card link-history-card">
@@ -2768,7 +2785,7 @@ ERRORS: {"error":"..."} với HTTP 4xx/5xx</pre>
   </div>
 </div>
 
-<script src="/icons.js?v=20261217a"></script>
+<script src="/icons.js?v=20261231-lucky"></script>
 <script src="/i18n.js?v=20261227-lite1"></script>
 <script src="/badge-utils.js?v=20261220a"></script>
 <script src="/nav-utils.js?v=20261222a"></script>
@@ -2776,7 +2793,7 @@ ERRORS: {"error":"..."} với HTTP 4xx/5xx</pre>
 <script src="/identicon.js?v=20261222a"></script>
 <script src="/qrcode.js?v=20261222a"></script>
 <script src="/terminal-token.js?v=20261219a"></script>
-<script src="/app.js?v=20261227-lite1"></script>
+<script src="/app.js?v=20261231-lucky"></script>
 <script src="/cloud-manager-utils.js?v=20261220a"></script>
 <script src="/cloud-manager.js?v=20261217a"></script>
 </body>

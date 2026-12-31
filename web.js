@@ -3807,6 +3807,112 @@ router.get('/api/tasks/link-history', requireAuth, ah(async (req, res) => {
     res.json({ history, serverTime: new Date().toISOString() });
 }));
 
+// ==================== LUCKY SPIN ====================
+// Vòng quay may mắn trong mục Kiếm coin: mỗi user tối đa 1 lượt quay/ngày,
+// điều kiện mở lượt là đã vượt ít nhất 1 link trong ngày. Sang ngày phải vượt lại.
+// Tỷ lệ trúng KHÔNG được trả về client (yêu cầu: không hiện % ra đâu).
+const LUCKY_SPIN_PRIZES = [
+    // Trọng số theo yêu cầu; chọn ngẫu nhiên theo trọng số, không nhân bản % ra UI.
+    { type: 'coins', label: '10–50 coin', weight: 75, coins: () => 10 + Math.floor(Math.random() * 41) },
+    { type: 'coins', label: '67 coin', weight: 15, coins: 67 },
+    { type: 'coins', label: '100 coin', weight: 5, coins: 100 },
+    { type: 'token', label: '1 code VMOS', weight: 10, provider: 'vm' },
+    { type: 'token', label: '1 code UGPhone', weight: 1, provider: 'ug' },
+    { type: 'coins', label: '1000 coin', weight: 0.0001, coins: 1000 },
+];
+
+function pickLuckySpinPrize() {
+    const total = LUCKY_SPIN_PRIZES.reduce((sum, prize) => sum + prize.weight, 0);
+    let roll = Math.random() * total;
+    for (const prize of LUCKY_SPIN_PRIZES) {
+        roll -= prize.weight;
+        if (roll < 0) return prize;
+    }
+    return LUCKY_SPIN_PRIZES[0];
+}
+
+/** KV lưu kết quả quay trong ngày để reload trang vẫn thấy giải đã trúng. */
+function luckySpinKvKey(key, today) {
+    return `lucky_spin_result:${key}:${today}`;
+}
+
+router.get('/api/lucky-spin', requireAuth, ah(async (req, res) => {
+    const key = balanceKey(req.webUser);
+    const today = getTodayString();
+    const [spunToday, linksToday, prizeRaw] = await Promise.all([
+        db.checkDailyLimit(key, 'lucky_spin', today),
+        todayLinkCount(key, today),
+        db.getKv(luckySpinKvKey(key, today)).catch(() => null),
+    ]);
+    let todayPrize = null;
+    if (prizeRaw) {
+        try { todayPrize = JSON.parse(prizeRaw); } catch (e) { todayPrize = null; }
+    }
+    const spun = (Number(spunToday) || 0) > 0;
+    const links = Number(linksToday) || 0;
+    res.json({
+        ok: true,
+        spunToday: spun,
+        linksToday: links,
+        canSpin: !spun && links >= 1,
+        todayPrize,
+    });
+}));
+
+router.post('/api/lucky-spin/spin', requireAuth, ah(async (req, res) => {
+    const key = balanceKey(req.webUser);
+    const today = getTodayString();
+    const busyKey = `lucky-spin:${key}`;
+    if (busyUsers.has(busyKey)) {
+        return res.status(429).json({ error: 'Bạn đang có thao tác khác, thử lại sau giây lát.' });
+    }
+    busyUsers.add(busyKey);
+    try {
+        const [spunToday, linksToday] = await Promise.all([
+            db.checkDailyLimit(key, 'lucky_spin', today),
+            todayLinkCount(key, today),
+        ]);
+        if ((Number(spunToday) || 0) > 0) {
+            return res.status(400).json({ error: 'Hôm nay bạn đã quay rồi. Quay lại sau 0h giờ VN nhé!' });
+        }
+        if ((Number(linksToday) || 0) < 1) {
+            return res.status(400).json({ error: 'Bạn cần vượt ít nhất 1 link hôm nay để nhận lượt quay.' });
+        }
+
+        // Chốt lượt quay TRƯỚC khi giao giải: request sau sẽ thấy đã quay và bị chặn.
+        await db.increaseDailyLimit(key, 'lucky_spin', today);
+
+        let out;
+        try {
+            const prize = pickLuckySpinPrize();
+            out = { type: prize.type, label: prize.label };
+            if (prize.type === 'coins') {
+                const coins = typeof prize.coins === 'function' ? prize.coins() : prize.coins;
+                out.coins = coins;
+                out.newBalance = await db.updateCoins(key, coins);
+            } else {
+                // Token quà Lucky Spin: dùng 1 lần, không hạn sử dụng, redeem tại Buy Device.
+                const created = await tokenRedeem.createTokenRecord({
+                    provider: prize.provider, account: '', purchaseId: 'lucky-spin', userId: req.webUser.id,
+                });
+                out.token = created.token;
+                out.provider = prize.provider;
+            }
+        } catch (e) {
+            // Giao giải lỗi -> trả lại lượt quay cho user (decreaseDailyLimit sinh ra để rollback).
+            await db.decreaseDailyLimit(key, 'lucky_spin', today).catch(() => {});
+            console.error('[lucky-spin] giao giải thất bại:', e.message);
+            return res.status(500).json({ error: 'Không giao được phần thưởng, vui lòng thử lại.' });
+        }
+
+        await db.setKv(luckySpinKvKey(key, today), JSON.stringify(out)).catch(() => {});
+        hook('web:lucky-spin:spin', { userId: req.webUser.id, prizeType: out.type, label: out.label });
+        res.json({ ok: true, prize: out, linksToday: Number(linksToday) || 0 });
+    } finally {
+        busyUsers.delete(busyKey);
+    }
+}));
+
 // Advertisers trả 1000 Vcoin cho mỗi user hoàn thành traffic.
 const ADVERTISERS_VCOIN_PER_USER = 1000;
 

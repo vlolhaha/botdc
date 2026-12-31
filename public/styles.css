@@ -3652,3 +3652,24 @@ body.admin-mode .sidebar-brand-texts { display: flex; flex-direction: column; ga
 [data-performance="low"] .product:hover,
 [data-performance="low"] .btn:active,
 [data-performance="low"] .nav-item:active { transform: none !important; }
+
+/* ==================== LUCKY SPIN ==================== */
+.section-actions { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
+.danger { color: #ff8ba0; }
+.lucky-body { display: flex; gap: 18px; align-items: center; flex-wrap: wrap; }
+.lucky-wheel {
+  width: 132px; height: 132px; border-radius: 50%; flex: 0 0 auto;
+  display: grid; place-items: center; position: relative;
+  background: conic-gradient(from 20deg, #1f7a3d, #2ea85c 25%, #1f7a3d 25%, #2ea85c 50%, #1f7a3d 50%, #2ea85c 75%, #1f7a3d 75%, #2ea85c);
+  border: 3px solid rgba(57, 245, 138, 0.35);
+  box-shadow: 0 0 24px rgba(57, 245, 138, 0.25), inset 0 0 18px rgba(0, 0, 0, 0.35);
+}
+.lucky-wheel.spinning { animation: lucky-rotate 1.4s linear infinite; }
+@keyframes lucky-rotate { to { transform: rotate(360deg); } }
+.lucky-wheel-core {
+  width: 62px; height: 62px; border-radius: 50%;
+  background: var(--panel); border: 2px solid rgba(57, 245, 138, 0.4);
+  display: grid; place-items: center; color: var(--accent);
+}
+.lucky-side { flex: 1 1 220px; display: flex; flex-direction: column; gap: 10px; }
+.lucky-prize { font-size: 19px; font-weight: 800; margin: 8px 0; color: var(--accent); word-break: break-word; }

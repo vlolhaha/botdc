@@ -2168,7 +2168,7 @@ function loadView(view) {
   else if (view === 'seller') loadSeller();
   else if (view === 'cloudstatus' || view === 'buydevice') loadCloudStatus();
   else if (view === 'cloud-manager') window.CloudManager?.init();
-  else if (view === 'tasks') { loadTasks(); loadLinkHistory(); }
+  else if (view === 'tasks') { loadTasks(); loadLinkHistory(); loadLuckySpin(); }
   else if (view === 'google') loadGoogle();
   else if (view === 'giftcode') $('#giftcode-input').focus();
   else if (view === 'profile') { loadDevApiTokens(); loadPinStatus(); }
@@ -2870,6 +2870,157 @@ function buyUserShopProduct(productId) {
 
 // ==================== ORDERS ====================
 $('#orders-refresh').addEventListener('click', () => loadOrders());
+$('#orders-download-all').addEventListener('click', () => downloadAllOrders());
+
+/** Escape an toàn cho file text (không cần, text thuần) và format tiền theo currency đơn hàng. */
+function orderExportTotal(o) {
+  const total = Number(o.total) || 0;
+  const unit = o.currency === 'acoin' ? 'ACOIN' : 'coin';
+  return `${total} ${unit}`;
+}
+
+function orderExportAccounts(o) {
+  const list = Array.isArray(o.accounts) ? o.accounts : String(o.accounts || '').split('\n').filter(Boolean);
+  return list.length ? list.join('\n') : '(trống)';
+}
+
+/** Một đơn -> đoạn text dễ đọc. */
+function orderToText(o) {
+  const lines = [
+    t('orders.exportOrder', { id: o.id }),
+    t('orders.exportItem', { item: o.itemName || '—', qty: num(o.quantity) }),
+    t('orders.exportShop', { shop: o.shopName || '—' }),
+  ];
+  if (o.sellerName) lines.push(t('orders.exportSeller', { seller: o.sellerName }));
+  lines.push(
+    t('orders.exportTotal', { total: orderExportTotal(o) }),
+    t('orders.exportStatus', { status: statusLabel(String(o.status || 'completed')) }),
+    t('orders.exportTime', { time: o.createdAt ? new Date(o.createdAt).toLocaleString('vi-VN') : '—' }),
+    t('orders.exportAccounts'),
+    orderExportAccounts(o),
+  );
+  return lines.join('\n');
+}
+
+function ordersToText(orders) {
+  const stamp = new Date().toISOString().slice(0, 10);
+  const body = (orders || []).map(orderToText).join('\n\n' + '-'.repeat(40) + '\n\n');
+  return `${t('orders.exportTitle')}\n${t('orders.exportAllCount', { count: (orders || []).length })}\nNgày xuất: ${stamp}\n\n${body}\n`;
+}
+
+function downloadTextFile(filename, text) {
+  const blob = new Blob([text], { type: 'text/plain;charset=utf-8' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  setTimeout(() => { URL.revokeObjectURL(url); a.remove(); }, 0);
+}
+
+function safeFilename(name) {
+  return String(name || 'don-hang').replace(/[^a-zA-Z0-9._-]+/g, '_').slice(0, 60) || 'don-hang';
+}
+
+function downloadOrder(order) {
+  if (!order) return;
+  const content = `${t('orders.exportTitle')}\nNgày xuất: ${new Date().toISOString().slice(0, 10)}\n\n${orderToText(order)}\n`;
+  downloadTextFile(`asynctas-${safeFilename(order.id)}.txt`, content);
+}
+
+function downloadAllOrders() {
+  if (!state.orders || !state.orders.length) { toast(t('orders.empty'), 'error'); return; }
+  downloadTextFile(`asynctas-lich-su-don-hang.txt`, ordersToText(state.orders));
+}
+
+// ==================== LUCKY SPIN ====================
+// Không hiển thị % tỷ lệ trúng ở bất kỳ đâu (yêu cầu); trạng thái chỉ nói số lượt còn lại.
+function renderLuckyPrize(prize) {
+  if (!prize) return '';
+  if (prize.type === 'token') {
+    return `<b>${esc(t('lucky.congrats'))}</b>`
+      + `<div class="lucky-prize">${esc(prize.label)}</div>`
+      + `<div class="accounts-box" id="lucky-token-text">${esc(prize.token || '')}</div>`
+      + `<p class="muted">${esc(t('lucky.tokenNote'))}</p>`
+      + `<button class="btn btn-soft btn-sm" type="button" id="lucky-copy-token">${icon('copy', 14)}<span>${esc(t('lucky.copyToken'))}</span></button>`;
+  }
+  return `<b>${esc(t('lucky.congrats'))}</b><div class="lucky-prize">+${num(prize.coins)} coin</div>`;
+}
+
+function bindLuckyCopy(prize) {
+  const copyBtn = $('#lucky-copy-token');
+  if (copyBtn && prize && prize.token) {
+    copyBtn.addEventListener('click', () => copyText(prize.token, copyBtn));
+  }
+}
+
+function renderLuckyState(data) {
+  const status = $('#lucky-status');
+  const btn = $('#lucky-spin-btn');
+  const result = $('#lucky-result');
+  if (!btn) return;
+  const spunToday = !!(data && data.spunToday);
+  const linksOk = data && Number(data.linksToday) >= 1;
+  if (spunToday) {
+    if (status) status.textContent = t('lucky.doneToday');
+    btn.disabled = true;
+  } else if (!linksOk) {
+    if (status) status.textContent = t('lucky.needLinks');
+    btn.disabled = true;
+  } else {
+    if (status) status.textContent = t('lucky.ready');
+    btn.disabled = false;
+  }
+  if (result && data && data.todayPrize) {
+    result.innerHTML = renderLuckyPrize(data.todayPrize);
+    result.classList.remove('hidden');
+    bindLuckyCopy(data.todayPrize);
+  }
+}
+
+async function loadLuckySpin() {
+  const btn = $('#lucky-spin-btn');
+  const status = $('#lucky-status');
+  if (!btn) return;
+  try {
+    const data = await api('/api/lucky-spin');
+    renderLuckyState(data);
+  } catch (err) {
+    if (status) status.textContent = '—';
+    btn.disabled = true;
+  }
+}
+
+$('#lucky-spin-btn').addEventListener('click', async () => {
+  const btn = $('#lucky-spin-btn');
+  const wheel = $('#lucky-wheel');
+  const result = $('#lucky-result');
+  const status = $('#lucky-status');
+  if (!btn || btn.disabled) return;
+  btn.disabled = true;
+  if (wheel) wheel.classList.add('spinning');
+  if (status) status.textContent = t('lucky.spinning');
+  try {
+    const data = await api('/api/lucky-spin/spin', { method: 'POST' });
+    if (wheel) wheel.classList.remove('spinning');
+    if (result) {
+      result.innerHTML = renderLuckyPrize(data.prize);
+      result.classList.remove('hidden');
+    }
+    bindLuckyCopy(data.prize);
+    if (status) status.textContent = t('lucky.doneToday');
+    refreshUser().catch(() => {});
+  } catch (err) {
+    if (wheel) wheel.classList.remove('spinning');
+    if (result) {
+      result.innerHTML = `<b class="danger">${esc(err.message || t('lucky.errorRetry'))}</b>`;
+      result.classList.remove('hidden');
+    }
+    // Đồng bộ lại trạng thái thật (lượt quay được hoàn khi giao giải lỗi).
+    loadLuckySpin().catch(() => {});
+  }
+});
 
 async function loadOrders() {
   const root = $('#orders-list');
@@ -2894,9 +3045,10 @@ function renderOrders() {
     // Đơn mua shop hệ thống chỉ xem/copy tài khoản, không có nút khiếu nại/duyệt của User Shop.
     const isShopPurchase = o.source === 'shop';
     const actions = isShopPurchase
-      ? (Array.isArray(o.accounts) && o.accounts.length
-        ? `<button class="btn btn-ghost btn-sm" type="button" data-order-shop-view="${esc(o.id)}">${icon('eye', 14)}<span>${esc(t('orders.view'))}</span></button>`
-        : '')
+      ? `<button class="btn btn-ghost btn-sm" type="button" data-order-download="${esc(o.id)}">${icon('download', 14)}<span>${esc(t('orders.download'))}</span></button>`
+        + (Array.isArray(o.accounts) && o.accounts.length
+          ? `<button class="btn btn-ghost btn-sm" type="button" data-order-shop-view="${esc(o.id)}">${icon('eye', 14)}<span>${esc(t('orders.view'))}</span></button>`
+          : '')
       : `
           ${/pending/i.test(status) ? `<button class="btn btn-soft btn-sm" data-order-action="complete" data-id="${esc(o.id)}">${icon('check', 14)}<span>${esc(t('orders.complete'))}</span></button>` : ''}
           ${/complete|pending/i.test(status) ? `<button class="btn btn-soft btn-sm" data-order-action="review" data-id="${esc(o.id)}">${icon('star', 14)}<span>${esc(t('orders.review'))}</span></button>` : ''}
@@ -2904,7 +3056,8 @@ function renderOrders() {
           <button class="btn btn-ghost btn-sm" data-order-action="view" data-id="${esc(o.id)}">${icon('eye', 14)}<span>${esc(t('orders.view'))}</span></button>
           ${/pending/i.test(status) ? `<button class="btn btn-soft btn-sm" data-order-action="complain" data-id="${esc(o.id)}">${icon('complaint', 14)}<span>${esc(t('orders.complain'))}</span></button>` : ''}
           ${/pending/i.test(status) && !o.viewed ? `<button class="btn btn-danger btn-sm" data-order-action="return" data-id="${esc(o.id)}">${icon('refund', 14)}<span>${esc(t('orders.return'))}</span></button>` : ''}
-          ${isComplaint && isSeller() ? `<button class="btn btn-soft btn-sm" data-order-action="appeal" data-id="${esc(o.id)}">${icon('appeal', 14)}<span>${esc(t('orders.appeal'))}</span></button>` : ''}`;
+          ${isComplaint && isSeller() ? `<button class="btn btn-soft btn-sm" data-order-action="appeal" data-id="${esc(o.id)}">${icon('appeal', 14)}<span>${esc(t('orders.appeal'))}</span></button>` : ''}
+          <button class="btn btn-ghost btn-sm" type="button" data-order-download="${esc(o.id)}">${icon('download', 14)}<span>${esc(t('orders.download'))}</span></button>`;
     return `
       <div class="order-card">
         <div class="order-head">
@@ -2921,6 +3074,10 @@ function renderOrders() {
       </div>`;
   }).join('');
   $$('[data-order-action]', root).forEach(btn => btn.addEventListener('click', () => handleOrderAction(btn.dataset.orderAction, btn.dataset.id)));
+  $$('[data-order-download]', root).forEach(btn => btn.addEventListener('click', () => {
+    const order = state.orders.find(x => String(x.id) === String(btn.dataset.orderDownload));
+    downloadOrder(order);
+  }));
   $$('[data-order-shop-view]', root).forEach(btn => btn.addEventListener('click', () => {
     const o = state.orders.find(x => String(x.id) === String(btn.dataset.orderShopView));
     if (!o) return;

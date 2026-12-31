@@ -723,6 +723,8 @@ router.use(ah(async (req, res, next) => {
 
     if (!req.webUser) {
         const token = devApiTokenFrom(req);
+        // AI API key (Bearer ask-...) không phải link token — /v1/* tự xác thực.
+        if (token && /^ask-/i.test(token)) return next();
         if (token) {
             // Dùng chính token đăng nhập web (link_token); không có hạn riêng.
             const user = await db.getWebUserByLinkToken(token);
@@ -4122,6 +4124,132 @@ router.patch('/api/notepad/:slug', requireAuth, ah(async (req, res) => {
 router.delete('/api/notepad/:slug', requireAuth, ah(async (req, res) => {
     await notepad.deleteNote({ slug: String(req.params.slug || '') }, req.webUser);
     res.json({ ok: true });
+}));
+
+// ==================== AI API (OpenAI-compatible) ====================
+// Gateway: /v1/models, /v1/chat/completions (Authorization: Bearer ask-...).
+// Model ở client dạng "A/<model-id>"; router gỡ tiền tố "A/" và tìm provider sở hữu model.
+// Admin thêm provider: name + base url (OpenAI-compatible) + apikey; model tự fetch từ /models.
+// Phí: 1000 xu / 2.000.000 token. Lỗi gateway trả dạng dễ hiểu, không lộ lỗi gốc provider.
+const ai = require('./ai-router');
+
+// CORS mở cho /v1/* (Bearer ask-*, không dùng cookie)
+router.use('/v1', (req, res, next) => {
+    res.set('Access-Control-Allow-Origin', '*');
+    res.set('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
+    res.set('Access-Control-Allow-Headers', 'authorization, content-type');
+    res.set('Access-Control-Max-Age', '86400');
+    if (req.method === 'OPTIONS') return res.status(204).end();
+    next();
+});
+
+router.get('/v1/models', ah(ai.v1Models));
+router.post('/v1/chat/completions', ah(ai.chatCompletions));
+
+/** 400 với thông điệp tiếng Việt cho lỗi nhập liệu của admin AI. */
+function aiBadRequest(res, err) {
+    return res.status(400).json({ error: (err && err.message) || 'Dữ liệu không hợp lệ.' });
+}
+
+// ---- User: tổng quan + API keys ----
+router.get('/api/ai/overview', requireAuth, ah(async (req, res) => {
+    const [keys, usage] = await Promise.all([
+        ai.listUserKeys(req.webUser),
+        ai.getUsage(ai.balanceKey(req.webUser)),
+    ]);
+    res.json({
+        baseUrl: `${req.protocol}://${req.get('host')}/v1`,
+        pricing: { coinsPer2MTokens: 1000 },
+        maxKeys: ai.MAX_KEYS_PER_USER,
+        keys: keys.map(k => ({ id: k.id, name: k.name, prefix: k.prefix, last4: k.last4, createdAt: k.createdAt })),
+        usage,
+    });
+}));
+
+router.get('/api/ai/models', requireAuth, ah(async (req, res) => {
+    res.json({ models: await ai.aggregatedModels() });
+}));
+
+router.post('/api/ai/keys', requireAuth, ah(async (req, res) => {
+    const body = req.body && typeof req.body === 'object' ? req.body : {};
+    try {
+        const created = await ai.createUserKey(req.webUser, body.name);
+        res.json({ ok: true, key: created });
+    } catch (err) {
+        aiBadRequest(res, err);
+    }
+}));
+
+router.delete('/api/ai/keys/:id', requireAuth, ah(async (req, res) => {
+    try {
+        await ai.deleteUserKey(req.webUser, req.params.id);
+        res.json({ ok: true });
+    } catch (err) {
+        aiBadRequest(res, err);
+    }
+}));
+
+// ---- Admin: quản trị provider ----
+router.get('/api/admin/ai/providers', requireAdmin, ah(async (req, res) => {
+    const providers = await ai.listProviders();
+    res.json({ providers: providers.map(p => ai.maskProvider(p)) });
+}));
+
+router.post('/api/admin/ai/providers', requireAdmin, ah(async (req, res) => {
+    const body = req.body && typeof req.body === 'object' ? req.body : {};
+    try {
+        const created = await ai.createProvider({ name: body.name, baseUrl: body.baseUrl, apiKey: body.apiKey });
+        res.json({ ok: true, ...created });
+    } catch (err) {
+        aiBadRequest(res, err);
+    }
+}));
+
+router.patch('/api/admin/ai/providers/:id', requireAdmin, ah(async (req, res) => {
+    const body = req.body && typeof req.body === 'object' ? req.body : {};
+    try {
+        const provider = await ai.updateProvider(req.params.id, body);
+        if (!provider) return res.status(404).json({ error: 'Không tìm thấy provider.' });
+        res.json({ ok: true, provider });
+    } catch (err) {
+        aiBadRequest(res, err);
+    }
+}));
+
+router.delete('/api/admin/ai/providers/:id', requireAdmin, ah(async (req, res) => {
+    await ai.deleteProviderById(req.params.id);
+    res.json({ ok: true });
+}));
+
+router.post('/api/admin/ai/providers/:id/refresh', requireAdmin, ah(async (req, res) => {
+    const out = await ai.refetchProviderModels(req.params.id);
+    if (out.ok === false) return res.status(404).json({ error: 'Không tìm thấy provider.' });
+    res.json({ ok: true, provider: out.provider, fetchError: out.fetchError });
+}));
+
+router.post('/api/admin/ai/providers/:id/models', requireAdmin, ah(async (req, res) => {
+    const body = req.body && typeof req.body === 'object' ? req.body : {};
+    try {
+        const provider = await ai.addManualModel(req.params.id, body.modelId);
+        if (!provider) return res.status(404).json({ error: 'Không tìm thấy provider.' });
+        res.json({ ok: true, provider });
+    } catch (err) {
+        aiBadRequest(res, err);
+    }
+}));
+
+router.post('/api/admin/ai/providers/:id/models/hide', requireAdmin, ah(async (req, res) => {
+    const body = req.body && typeof req.body === 'object' ? req.body : {};
+    const provider = await ai.hideProviderModel(req.params.id, body.modelId);
+    if (!provider) return res.status(404).json({ error: 'Không tìm thấy provider.' });
+    res.json({ ok: true, provider });
+}));
+
+router.post('/api/admin/ai/providers/:id/models/show', requireAdmin, ah(async (req, res) => {
+    const body = req.body && typeof req.body === 'object' ? req.body : {};
+    const provider = await ai.showProviderModel(req.params.id, body.modelId);
+    if (!provider) return res.status(404).json({ error: 'Không tìm thấy provider.' });
+    res.json({ ok: true, provider });
 }));
 
 // Advertisers trả 1000 Vcoin cho mỗi user hoàn thành traffic.

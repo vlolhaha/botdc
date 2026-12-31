@@ -6,6 +6,9 @@
   'use strict';
 
   const PATHS = {
+    pencil: '<path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L9 17l-4 1 1-4L16.5 3.5Z"/>',
+    ai: '<path d="M12 3.5 13.8 9l5.5 1.8L13.8 12.6 12 18l-1.8-5.4L4.7 10.8 10.2 9 12 3.5Z"/><path d="M18.6 14.5l.8 1.9 1.9.8-1.9.8-.8 1.9-.8-1.9-1.9-.8 1.9-.8.8-1.9Z"/>',
+    key: '<circle cx="8" cy="15" r="4.5"/><path d="m11.3 11.7 8.9-8.9"/><path d="m15.7 6.9 2.4 2.4"/>',
     home: '<path d="M3 10.5 12 3l9 7.5"/><path d="M5.5 9.5V20a1 1 0 0 0 1 1H10v-6h4v6h3.5a1 1 0 0 0 1-1V9.5"/>',
     shop: '<path d="M4 9h16l-1.2 10.2a1.8 1.8 0 0 1-1.8 1.6H7a1.8 1.8 0 0 1-1.8-1.6L4 9Z"/><path d="M4 9 5.6 4.8A1.5 1.5 0 0 1 7 3.8h10a1.5 1.5 0 0 1 1.4 1L20 9"/><path d="M9 13h6"/>',
     device: '<rect x="6" y="2.5" width="12" height="19" rx="2.5"/><path d="M10.5 18.5h3"/>',
@@ -93,6 +96,8 @@
     'plus', 'reply', 'appeal', 'warning', 'refresh', 'copy', 'eye', 'cart', 'wallet',
     'calendar', 'arrowUp', 'arrowDown', 'chevron', 'send', 'bell', 'lock', 'user',
     'store', 'chart', 'pending', 'refund', 'complaint', 'replyAll', 'trash', 'crown', 'download', 'bug',
+    'image', 'bolt', 'exchange', 'cookie', 'link', 'globe', 'cloud', 'back', 'x', 'admin', 'users',
+    'ai', 'key', 'pencil',
   ];
 
   function icon(name, size = 20) {

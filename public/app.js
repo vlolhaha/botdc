@@ -1939,7 +1939,7 @@ const VIEW_TITLE_KEYS = {
   leaderboard: 'lb.coins', 'topup-leaderboard': 'nav.topupLeaderboard',
   'invite-leaderboard': 'nav.inviteLeaderboard', 'gmail-leaderboard': 'nav.gmailLeaderboard',
   transfer: 'nav.transfer',
-  orders: 'nav.orders', seller: 'nav.seller', profile: 'nav.profile',
+  orders: 'nav.orders', seller: 'nav.seller', profile: 'nav.profile', ai: 'nav.ai',
   admin: 'nav.admin', messages: 'chat.title',
 };
 
@@ -1988,6 +1988,7 @@ $('#avatar-seller').addEventListener('click', () => {
   if (isSeller()) switchView('seller');
   else requestSeller();
 });
+$('#avatar-ai')?.addEventListener('click', () => { closeAvatarMenu(); switchView('ai'); });
 $('#avatar-admin').addEventListener('click', () => { closeAvatarMenu(); switchView('admin'); });
 $('#avatar-manager')?.addEventListener('click', () => { closeAvatarMenu(); switchView('admin'); });
 $('#avatar-publisher')?.addEventListener('click', () => { closeAvatarMenu(); switchView('publisher'); });
@@ -2168,6 +2169,7 @@ function loadView(view) {
   else if (view === 'user-shop') loadUserShop();
   else if (view === 'bug-report') loadBugReports();
   else if (view === 'notepad') loadNotepad();
+  else if (view === 'ai') loadAiView();
   else if (view === 'orders') loadOrders();
   else if (view === 'seller') loadSeller();
   else if (view === 'cloudstatus' || view === 'buydevice') loadCloudStatus();
@@ -9039,3 +9041,309 @@ $('#notepad-save-btn')?.addEventListener('click', async () => {
     if (btn) btn.disabled = false;
   }
 });
+// ==================== AI API ====================
+// Gateway OpenAI-compatible: /v1/models, /v1/chat/completions (Bearer ask-...).
+// Model ở client dạng "A/<model-id>". Giá: 1000 xu / 2M token.
+state.ai = { overview: null, providers: [] };
+
+async function loadAiView() {
+  const list = $('#ai-key-list');
+  if (list) list.innerHTML = `<div class="empty">${esc(t('common.loading'))}</div>`;
+  try {
+    const data = await api('/api/ai/overview');
+    state.ai.overview = data;
+    renderAiOverview(data);
+  } catch (err) {
+    if (isAuthError(err)) return showAuth();
+    if (list) list.innerHTML = `<div class="empty">${esc(err.message || t('notepad.empty'))}</div>`;
+    return;
+  }
+  if (isAdmin()) {
+    try {
+      const data = await api('/api/admin/ai/providers');
+      state.ai.providers = data.providers || [];
+      renderAiProviders();
+    } catch (err) {
+      const box = $('#ai-admin-providers');
+      if (box) box.innerHTML = `<div class="empty">${esc(err.message || 'Lỗi tải providers.')}</div>`;
+    }
+  }
+  try {
+    const data = await api('/api/ai/models');
+    const box = $('#ai-models-available');
+    if (box) {
+      const models = data.models || [];
+      box.innerHTML = models.length
+        ? models.map(m => `<span class="ai-model-chip">${esc(m.id)}</span>`).join('')
+        : `<span class="muted">${esc(t('ai.modelsEmpty'))}</span>`;
+    }
+  } catch (e) { /* danh sách model là phụ, bỏ qua lỗi */ }
+}
+
+function renderAiOverview(data) {
+  const u = data.usage || { total: {}, today: {} };
+  const total = u.total || {}, today = u.today || {};
+  setText('#ai-base-url', data.baseUrl || `${location.origin}/v1`);
+  setText('#ai-usage-requests', num(total.requests || 0));
+  setText('#ai-usage-total', num(total.totalTokens || 0));
+  setText('#ai-usage-today', num(today.totalTokens || 0));
+  setText('#ai-usage-input', num(total.inputTokens || 0));
+  setText('#ai-usage-input-today', num(today.inputTokens || 0));
+  setText('#ai-usage-output', num(total.outputTokens || 0));
+  setText('#ai-usage-output-today', num(today.outputTokens || 0));
+  setText('#ai-usage-cache', num(total.cacheTokens || 0));
+  setText('#ai-usage-cache-today', num(today.cacheTokens || 0));
+  setText('#ai-usage-toolcalls', num(total.toolCalls || 0));
+  setText('#ai-usage-toolcalls-today', num(today.toolCalls || 0));
+  const note = $('.ai-pricing-note');
+  if (note) note.textContent = t('ai.pricingNote', { max: data.maxKeys || 10 });
+  renderAiKeys(data.keys || []);
+}
+
+function renderAiKeys(keys) {
+  const list = $('#ai-key-list');
+  if (!list) return;
+  if (!keys.length) {
+    list.innerHTML = `<div class="empty">${esc(t('ai.keysEmpty'))}</div>`;
+    return;
+  }
+  list.innerHTML = keys.map(k => `
+    <div class="ai-key-row">
+      <div class="ai-key-info">
+        <b>${esc(k.name)}</b>
+        <span class="muted mono">ask-•••…${esc(k.last4)}</span>
+        <span class="muted">${esc(new Date(k.createdAt).toLocaleString('vi-VN'))}</span>
+      </div>
+      <button class="btn btn-ghost btn-sm danger" type="button" data-ai-key-delete="${esc(k.id)}" title="${esc(t('ai.keyDelete'))}">${icon('trash', 14)}</button>
+    </div>`).join('');
+  $$('[data-ai-key-delete]', list).forEach(btn => btn.addEventListener('click', () => deleteAiKey(btn.dataset.aiKeyDelete)));
+  renderIcons(list);
+}
+
+$('#ai-copy-base')?.addEventListener('click', function () {
+  copyText($('#ai-base-url')?.textContent || '', this);
+});
+
+$('#ai-key-create')?.addEventListener('click', async () => {
+  const input = $('#ai-key-name');
+  const btn = $('#ai-key-create');
+  const wrap = $('#ai-new-key-wrap');
+  const name = (input?.value || '').trim();
+  try {
+    if (btn) btn.disabled = true;
+    const data = await api('/api/ai/keys', { method: 'POST', body: JSON.stringify({ name }) });
+    const key = data.key;
+    if (input) input.value = '';
+    if (wrap) {
+      wrap.innerHTML = `<b>${esc(t('ai.keyCreatedOnce'))}</b>
+        <div class="link-box" style="margin-top:8px"><code style="word-break:break-all">${esc(key.key)}</code><button class="btn btn-soft" type="button" id="ai-new-key-copy">${icon('copy', 14)}<span>${esc(t('ai.copy'))}</span></button></div>`;
+      wrap.classList.remove('hidden');
+      $('#ai-new-key-copy')?.addEventListener('click', function () { copyText(key.key, this); });
+      renderIcons(wrap);
+    }
+    toast(t('ai.keysTitle'), 'ok');
+    loadAiView();
+  } catch (err) {
+    toast(err.message || t('ai.keysEmpty'), 'error');
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+});
+
+function deleteAiKey(id) {
+  openModal({
+    title: t('ai.keyDelete'),
+    body: `<p>${esc(t('ai.keyDeleteConfirm'))}</p>`,
+    actions: [
+      { label: t('ai.keyDelete'), className: 'btn-danger', onClick: async () => {
+          try {
+            await api(`/api/ai/keys/${encodeURIComponent(id)}`, { method: 'DELETE' });
+            toast(t('ai.keyDelete'), 'ok');
+            loadAiView();
+          } catch (err) {
+            toast(err.message || t('ai.keysEmpty'), 'error');
+          }
+          closeModal();
+        } },
+      { label: t('shop.close'), className: 'btn-primary', onClick: () => closeModal() },
+    ],
+  });
+}
+
+// ---- Admin: quản trị provider ----
+function aiProviderFormModal({ title, submitLabel, provider, onSubmit }) {
+  const body = document.createElement('div');
+  body.innerHTML = `
+    <label>${esc(t('ai.providerName'))}<input id="ai-pm-name" maxlength="80" autocomplete="off" value="${esc(provider ? provider.name : '')}" /></label>
+    <label>${esc(t('ai.providerBaseUrl'))}<input id="ai-pm-baseurl" maxlength="500" autocomplete="off" placeholder="https://api.openai.com/v1" value="${esc(provider ? provider.baseUrl : '')}" /></label>
+    <label>${esc(t('ai.providerApiKey'))}<input id="ai-pm-apikey" type="password" autocomplete="new-password" placeholder="${esc(t('ai.providerApiKeyHint'))}" /></label>
+    <p class="muted">${esc(t('ai.providerApiKeyHint'))}</p>`;
+  openModal({
+    title,
+    body,
+    actions: [
+      { label: submitLabel, className: 'btn-primary', onClick: async (btn) => {
+          const name = (body.querySelector('#ai-pm-name')?.value || '').trim();
+          const baseUrl = (body.querySelector('#ai-pm-baseurl')?.value || '').trim();
+          const apiKey = (body.querySelector('#ai-pm-apikey')?.value || '').trim();
+          if (btn) btn.disabled = true;
+          try {
+            await onSubmit({ name, baseUrl, apiKey });
+            closeModal();
+            await loadAiView();
+          } catch (err) {
+            toast(err.message || t('ai.adminAddProvider'), 'error');
+            if (btn) btn.disabled = false;
+          }
+        } },
+      { label: t('shop.close'), className: 'btn-soft', onClick: () => closeModal() },
+    ],
+  });
+}
+
+$('#ai-admin-add-provider')?.addEventListener('click', () => {
+  aiProviderFormModal({
+    title: t('ai.adminAddProvider'),
+    submitLabel: t('ai.providerCreate'),
+    provider: null,
+    onSubmit: async ({ name, baseUrl, apiKey }) => {
+      await api('/api/admin/ai/providers', { method: 'POST', body: JSON.stringify({ name, baseUrl, apiKey }) });
+      toast(t('ai.providerCreate'), 'ok');
+    },
+  });
+});
+
+function renderAiProviders() {
+  const box = $('#ai-admin-providers');
+  if (!box) return;
+  const providers = state.ai.providers || [];
+  if (!providers.length) {
+    box.innerHTML = `<div class="empty">${esc(t('ai.providerEmpty'))}</div>`;
+    return;
+  }
+  box.innerHTML = providers.map(p => {
+    const hidden = p.hidden || [];
+    const models = p.models || [];
+    const modelChips = models.length
+      ? models.map(m => `<span class="ai-model-chip">${esc(m)}<button class="ai-model-hide" type="button" data-ai-hide-model="${esc(m)}" data-provider-id="${esc(p.id)}" title="${esc(t('ai.modelsHide'))}" aria-label="${esc(t('ai.modelsHide'))}">×</button></span>`).join('')
+      : `<span class="muted">${esc(t('ai.providerNoModels'))}</span>`;
+    const hiddenChips = hidden.length
+      ? `<div class="ai-provider-hidden"><span class="muted">${esc(t('ai.modelsHidden'))}:</span> ${hidden.map(m => `<span class="ai-model-chip hidden-chip">${esc(m)}<button class="ai-model-show" type="button" data-ai-show-model="${esc(m)}" data-provider-id="${esc(p.id)}" title="${esc(t('ai.modelsShow'))}" aria-label="${esc(t('ai.modelsShow'))}">↺</button></span>`).join(' ')}</div>`
+      : '';
+    const keyInfo = p.hasApiKey ? t('ai.providerKeySet', { tail: p.apiKeyTail || '' }) : t('ai.providerKeyMissing');
+    const fetchError = p.fetchError ? `<div class="ai-provider-error">${esc(t('ai.providerFetchError', { error: p.fetchError }))}</div>` : '';
+    return `
+    <div class="ai-provider">
+      <div class="ai-provider-head">
+        <div class="ai-provider-info">
+          <b>${esc(p.name)}</b>
+          <span class="muted mono">${esc(p.baseUrl)}</span>
+          <span class="muted">${esc(t('ai.providerModels', { count: models.length }))} · ${esc(keyInfo)}</span>
+        </div>
+        <div class="ai-provider-actions">
+          <button class="btn btn-ghost btn-sm" type="button" data-ai-refresh="${esc(p.id)}" title="${esc(t('ai.providerRefresh'))}" aria-label="${esc(t('ai.providerRefresh'))}">${icon('refresh', 15)}</button>
+          <button class="btn btn-ghost btn-sm" type="button" data-ai-edit="${esc(p.id)}" title="${esc(t('ai.providerEdit'))}" aria-label="${esc(t('ai.providerEdit'))}">${icon('pencil', 15)}</button>
+          <button class="btn btn-ghost btn-sm danger" type="button" data-ai-delete-provider="${esc(p.id)}" title="${esc(t('ai.providerDelete'))}" aria-label="${esc(t('ai.providerDelete'))}">${icon('trash', 15)}</button>
+        </div>
+      </div>
+      ${fetchError}
+      <div class="ai-provider-models">${modelChips}</div>
+      ${hiddenChips}
+      <form class="ai-provider-manual" data-provider-id="${esc(p.id)}">
+        <input name="modelId" data-i18n-placeholder="ai.modelsManualPlaceholder" placeholder="model-id" autocomplete="off" maxlength="200" />
+        <button class="btn btn-soft btn-sm" type="submit">${icon('plus', 14)}<span>${esc(t('ai.modelsManualButton'))}</span></button>
+      </form>
+    </div>`;
+  }).join('');
+  $$('[data-ai-refresh]', box).forEach(btn => btn.addEventListener('click', () => refreshAiProvider(btn.dataset.aiRefresh, btn)));
+  $$('[data-ai-edit]', box).forEach(btn => btn.addEventListener('click', () => editAiProvider(btn.dataset.aiEdit)));
+  $$('[data-ai-delete-provider]', box).forEach(btn => btn.addEventListener('click', () => deleteAiProvider(btn.dataset.aiDeleteProvider)));
+  $$('[data-ai-hide-model]', box).forEach(btn => btn.addEventListener('click', () => toggleAiModel(btn, 'hide')));
+  $$('[data-ai-show-model]', box).forEach(btn => btn.addEventListener('click', () => toggleAiModel(btn, 'show')));
+  $$('.ai-provider-manual', box).forEach(form => form.addEventListener('submit', (e) => {
+    e.preventDefault();
+    addManualAiModel(form);
+  }));
+  renderIcons(box);
+}
+
+async function refreshAiProvider(id, btn) {
+  if (btn) btn.disabled = true;
+  try {
+    const data = await api(`/api/admin/ai/providers/${encodeURIComponent(id)}/refresh`, { method: 'POST' });
+    toast(t('ai.providerRefreshed', { count: (data.provider && data.provider.models || []).length }), 'ok');
+    loadAiView();
+  } catch (err) {
+    toast(err.message || t('ai.providerRefresh'), 'error');
+    if (btn) btn.disabled = false;
+  }
+}
+
+function editAiProvider(id) {
+  const provider = (state.ai.providers || []).find(p => p.id === id);
+  if (!provider) return;
+  aiProviderFormModal({
+    title: t('ai.providerEdit'),
+    submitLabel: t('ai.providerSave'),
+    provider,
+    onSubmit: async ({ name, baseUrl, apiKey }) => {
+      const body = { name, baseUrl };
+      if (apiKey) body.apiKey = apiKey; // để trống = giữ nguyên key cũ
+      await api(`/api/admin/ai/providers/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify(body) });
+      toast(t('ai.providerSave'), 'ok');
+    },
+  });
+}
+
+function deleteAiProvider(id) {
+  const provider = (state.ai.providers || []).find(p => p.id === id);
+  openModal({
+    title: t('ai.providerDelete'),
+    body: `<p>${esc(t('ai.providerDeleteConfirm'))}</p>${provider ? `<p class="muted mono">${esc(provider.name)} · ${esc(provider.baseUrl)}</p>` : ''}`,
+    actions: [
+      { label: t('ai.providerDelete'), className: 'btn-danger', onClick: async () => {
+          try {
+            await api(`/api/admin/ai/providers/${encodeURIComponent(id)}`, { method: 'DELETE' });
+            toast(t('ai.providerDelete'), 'ok');
+            loadAiView();
+          } catch (err) {
+            toast(err.message || t('ai.providerDelete'), 'error');
+          }
+          closeModal();
+        } },
+      { label: t('shop.close'), className: 'btn-primary', onClick: () => closeModal() },
+    ],
+  });
+}
+
+async function toggleAiModel(btn, action) {
+  const modelId = action === 'hide' ? btn.dataset.aiHideModel : btn.dataset.aiShowModel;
+  const providerId = btn.dataset.providerId;
+  if (!modelId || !providerId) return;
+  btn.disabled = true;
+  try {
+    await api(`/api/admin/ai/providers/${encodeURIComponent(providerId)}/models/${action}`, { method: 'POST', body: JSON.stringify({ modelId }) });
+    loadAiView();
+  } catch (err) {
+    toast(err.message || t('ai.modelsHide'), 'error');
+    btn.disabled = false;
+  }
+}
+
+async function addManualAiModel(form) {
+  const input = form.querySelector('input[name="modelId"]');
+  const modelId = (input?.value || '').trim();
+  const providerId = form.dataset.providerId;
+  const btn = form.querySelector('button[type="submit"]');
+  if (!modelId || !providerId) return;
+  if (btn) btn.disabled = true;
+  try {
+    await api(`/api/admin/ai/providers/${encodeURIComponent(providerId)}/models`, { method: 'POST', body: JSON.stringify({ modelId }) });
+    if (input) input.value = '';
+    loadAiView();
+  } catch (err) {
+    toast(err.message || t('ai.modelsManualAdd'), 'error');
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+}

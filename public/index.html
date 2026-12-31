@@ -271,6 +271,7 @@
           <div id="avatar-dropdown" class="avatar-dropdown hidden" role="menu">
             <button id="avatar-profile" class="dropdown-item" type="button" role="menuitem"><span class="ico" data-icon="profile" data-size="17"></span><span data-i18n="topbar.profile">Hồ sơ</span></button>
             <button id="avatar-orders" class="dropdown-item" type="button" role="menuitem"><span class="ico" data-icon="orders" data-size="17"></span><span data-i18n="topbar.orders">Lịch sử đơn hàng</span></button>
+            <button id="avatar-ai" class="dropdown-item" type="button" role="menuitem"><span class="ico" data-icon="ai" data-size="17"></span><span data-i18n="nav.ai">AI API</span></button>
             <button id="avatar-seller" class="dropdown-item" type="button" role="menuitem"><span class="ico" data-icon="seller" data-size="17"></span><span data-i18n="topbar.sellerRequest">Gửi yêu cầu seller</span></button>
             <button id="avatar-admin" class="dropdown-item admin-only hidden" type="button" role="menuitem"><span class="ico" data-icon="admin" data-size="17"></span><span data-i18n="nav.admin">Quản trị</span></button>
         <button id="avatar-publisher" class="dropdown-item" type="button" role="menuitem"><span class="ico" data-icon="user" data-size="17"></span><span data-i18n="nav.publisher">Publisher</span></button>
@@ -1528,6 +1529,56 @@
             <div class="card-head"><h3><span class="ico" data-icon="orders"></span><span data-i18n="notepad.listTitle">Notepad của bạn</span></h3><button id="notepad-refresh" class="btn btn-ghost btn-sm"><span class="ico" data-icon="refresh"></span><span data-i18n="status.refresh">Làm mới</span></button></div>
             <div id="notepad-list" class="mini-list"></div>
           </div>
+        </div>
+      </section>
+
+      <section id="view-ai" class="view">
+        <div class="section-head">
+          <div><h3 data-i18n="ai.title">AI API</h3><p class="muted" data-i18n="ai.desc">Gọi AI (tương thích OpenAI) bằng xu. 1000 xu / 2.000.000 token.</p></div>
+        </div>
+        <div class="grid two-col">
+          <div class="card">
+            <div class="card-head"><h3><span class="ico" data-icon="ai"></span><span data-i18n="ai.endpointTitle">Kết nối</span></h3></div>
+            <label><span data-i18n="ai.baseUrlLabel">Base URL</span>
+              <div class="link-box"><code id="ai-base-url">https://asynctas.cc.cd/v1</code><button id="ai-copy-base" class="btn btn-soft" type="button"><span class="ico" data-icon="copy" data-size="14"></span><span data-i18n="ai.copy">Copy</span></button></div>
+            </label>
+            <p class="muted" data-i18n="ai.modelsHint">Model dạng A/&lt;model-id&gt;. Gọi GET /v1/models để xem danh sách.</p>
+            <details class="ai-models-details"><summary data-i18n="ai.availableModels">Danh sách model khả dụng</summary><div id="ai-models-available" class="ai-provider-models"></div></details>
+            <div class="ai-usage-grid">
+              <div class="ai-stat"><b id="ai-usage-requests">0</b><span data-i18n="ai.statRequests">Lượt gọi</span></div>
+              <div class="ai-stat"><b id="ai-usage-total">0</b><span data-i18n="ai.statTokens">Tokens tổng</span></div>
+              <div class="ai-stat"><b id="ai-usage-today">0</b><span data-i18n="ai.statTokensToday">Tokens hôm nay</span></div>
+            </div>
+            <table class="ai-usage-table">
+              <thead><tr><th data-i18n="ai.tableMetric">Chỉ số</th><th data-i18n="ai.tableTotal">Tổng</th><th data-i18n="ai.tableToday">Hôm nay</th></tr></thead>
+              <tbody>
+                <tr><td data-i18n="ai.inputTokens">Input tokens</td><td id="ai-usage-input">0</td><td id="ai-usage-input-today">0</td></tr>
+                <tr><td data-i18n="ai.outputTokens">Output tokens</td><td id="ai-usage-output">0</td><td id="ai-usage-output-today">0</td></tr>
+                <tr><td data-i18n="ai.cacheTokens">Cache tokens</td><td id="ai-usage-cache">0</td><td id="ai-usage-cache-today">0</td></tr>
+                <tr><td data-i18n="ai.toolCalls">Tool calls</td><td id="ai-usage-toolcalls">0</td><td id="ai-usage-toolcalls-today">0</td></tr>
+              </tbody>
+            </table>
+          </div>
+          <div class="card">
+            <div class="card-head">
+              <h3><span class="ico" data-icon="key"></span><span data-i18n="ai.keysTitle">API Keys</span></h3>
+              <div class="section-actions">
+                <input id="ai-key-name" data-i18n-placeholder="ai.keyNamePlaceholder" placeholder="Tên key" autocomplete="off" maxlength="80" />
+                <button id="ai-key-create" class="btn btn-primary" type="button"><span class="ico" data-icon="plus" data-size="14"></span><span data-i18n="ai.keyCreate">Tạo key</span></button>
+              </div>
+            </div>
+            <div id="ai-new-key-wrap" class="result-box hidden"></div>
+            <div id="ai-key-list" class="mini-list"></div>
+            <p class="muted ai-pricing-note" id="ai-pricing-note">Giá: 1000 xu cho mỗi 2.000.000 token. Tối đa 10 key/tài khoản.</p>
+          </div>
+        </div>
+        <div class="card admin-only hidden" id="ai-admin-panel">
+          <div class="card-head">
+            <h3><span class="ico" data-icon="admin"></span><span data-i18n="ai.adminTitle">Quản trị AI Provider</span></h3>
+            <button id="ai-admin-add-provider" class="btn btn-soft" type="button"><span class="ico" data-icon="plus" data-size="14"></span><span data-i18n="ai.adminAddProvider">Thêm provider</span></button>
+          </div>
+          <p class="muted" data-i18n="ai.adminHint">Provider OpenAI-compatible (name + base URL + API key). Model tự lấy từ base URL/models; ẩn model để xoá khỏi /v1/models và không gọi được. Có thể thêm model thủ công.</p>
+          <div id="ai-admin-providers" class="ai-providers"></div>
         </div>
       </section>
 

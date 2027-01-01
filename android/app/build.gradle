@@ -4,6 +4,11 @@ plugins {
     id "com.google.gms.google-services"
 }
 
+def localProps = new Properties()
+def lpFile = rootProject.file("local.properties")
+if (lpFile.exists()) lpFile.withInputStream { localProps.load(it) }
+def releaseStoreFile = localProps.getProperty("RELEASE_STORE_FILE", "").trim()
+
 android {
     namespace "com.asynctas.app"
     compileSdk 35
@@ -16,9 +21,30 @@ android {
         versionName "1.0"
     }
 
+    lint {
+        // Lint vital tốn rất nhiều RAM/CPU trên máy 2 vCPU / 2.2GB và không cần thiết cho app WebView mỏng.
+        // App vẫn được kiểm tra compile/signing như bình thường.
+        checkReleaseBuilds = false
+    }
+
+    signingConfigs {
+        release {
+            if (releaseStoreFile && file(releaseStoreFile).exists()) {
+                storeFile file(releaseStoreFile)
+                storePassword localProps.getProperty("RELEASE_STORE_PASSWORD")
+                keyAlias localProps.getProperty("RELEASE_KEY_ALIAS", "asynctas")
+                keyPassword localProps.getProperty("RELEASE_KEY_PASSWORD")
+            }
+        }
+    }
+
     buildTypes {
         release {
             minifyEnabled false
+            // Máy không có RELEASE_* trong local.properties -> ký tạm bằng debug (xem README mục 8); cảnh báo rõ trong log.
+            def hasReleaseKey = releaseStoreFile && file(releaseStoreFile).exists()
+            if (!hasReleaseKey) println "[android] CẢNH BÁO: thiếu release keystore (local.properties RELEASE_*) -> release APK ký bằng debug keystore."
+            signingConfig hasReleaseKey ? signingConfigs.release : signingConfigs.debug
             proguardFiles getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro"
         }
     }

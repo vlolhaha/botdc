@@ -9375,3 +9375,22 @@ async function addManualAiModel(form) {
     if (btn) btn.disabled = false;
   }
 }
+
+// ============ APK promo (chỉ Android; ẩn 2h hoặc ẩn vĩnh viễn) ============
+(function initApkPromo() {
+  const el = document.getElementById('apk-promo');
+  if (!el) return;
+  const SNOOZE_MS = 2 * 60 * 60 * 1000;
+  const isAndroid = /android/i.test(navigator.userAgent);
+  const snoozeUntil = Number(localStorage.getItem('asynctas_apk_snooze_until') || 0);
+  const dismissed = localStorage.getItem('asynctas_apk_dismissed') === '1';
+  const hide = () => { el.classList.add('hidden'); el.setAttribute('hidden', ''); };
+  const snooze = () => { localStorage.setItem('asynctas_apk_snooze_until', String(Date.now() + SNOOZE_MS)); hide(); };
+  const dismiss = () => { localStorage.setItem('asynctas_apk_dismissed', '1'); hide(); };
+  document.getElementById('apkPromoClose')?.addEventListener('click', snooze);
+  document.getElementById('apkPromoSnooze')?.addEventListener('click', snooze);
+  document.getElementById('apkPromoDismiss')?.addEventListener('click', dismiss);
+  if (isAndroid && !dismissed && Date.now() > snoozeUntil) {
+    window.setTimeout(() => { el.classList.remove('hidden'); el.removeAttribute('hidden'); }, 1200);
+  }
+})();

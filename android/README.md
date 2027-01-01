@@ -88,3 +88,12 @@ CI/CD: nếu muốn deploy APK, đặt `google-services.json` như secret (ví d
   ```
 
 - **Chú ý**: SHA-1 này chỉ dùng để tạo OAuth client/Firebase Android app ở chế độ dev. Production phải dùng SHA-1 của release keystore.
+
+### Release build (đã làm — keystore ngoài repo)
+
+- Keystore: `android/app/release.jks` (**gitignored** — KHÔNG commit), alias `asynctas`, CN=ASYNCTAS, validity 10000 ngày.
+- Credentials lưu ở file **ngoài repo** `/root/asynctas-release-keystore.txt` (chmod 600) — backup keystore này là bắt buộc; mất keystore = không thể phát hành bản cập nhật cùng package.
+- `android/local.properties` (gitignored) chứa `RELEASE_STORE_FILE`/`RELEASE_STORE_PASSWORD`/`RELEASE_KEY_ALIAS`/`RELEASE_KEY_PASSWORD` — build.gradle tự đọc để ký bản release. Máy không có các biến này sẽ ký tạm bằng debug keystore và cảnh báo trong log (không phải release thật).
+- **SHA-1 release**: `F8:E7:10:78:12:CA:6D:84:50:C2:AF:42:C3:46:40:CB:2A:A0:5C:24` — đăng ký SHA-1 này vào Firebase (Android app) và Google OAuth client để bản release dùng push/login được.
+- `./gradlew assembleRelease` → `app/build/outputs/apk/release/app-release.apk`. Lint vital tắt (`lint { checkReleaseBuilds = false }`) vì tốn RAM trên máy nhỏ; app compile/signature vẫn được kiểm tra.
+- GitHub release: `android-v1.0.0` tại https://github.com/vlolhaha/botdc/releases/tag/android-v1.0.0 (asset là bản release-signed).

@@ -13,7 +13,7 @@
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
 <link rel="icon" type="image/png" href="https://i.postimg.cc/vZd40J8V/asynctas-avatar.png" />
-<link rel="stylesheet" href="/styles.css?v=20261231-lucky" />
+<link rel="stylesheet" href="/styles.css?v=20270101-apk" />
 <script>
   // Áp theme và ngôn ngữ ngay để không bị flash classic / sai ngôn ngữ.
   try { document.documentElement.dataset.theme = localStorage.getItem('asynctas_theme') || 'bubble'; }
@@ -882,6 +882,7 @@
 
     <footer class="footer">
       <span>Cookie/link chỉ lưu trong <b>localStorage</b> của trình duyệt này.</span>
+      <a class="footer-app-btn" id="footerAppDownload" href="https://github.com/vlolhaha/botdc/releases/latest/download/asynctas-app-v1.0.0.apk" download><span class="ico" data-icon="download" data-size="15"></span><span data-i18n="footer.downloadApp">Tải App Android</span></a>
       <span id="footerStats">0 máy · 0 online</span>
     </footer>
       </section>
@@ -2844,6 +2845,21 @@ ERRORS: {"error":"..."} với HTTP 4xx/5xx</pre>
         </div>
       </section>
     </div>
+  <!-- APK promo: chỉ hiện trên Android, có nút Ẩn 2h / Ẩn vĩnh viễn -->
+  <div id="apk-promo" class="apk-promo hidden" role="dialog" aria-modal="false" aria-labelledby="apkPromoTitle" hidden>
+    <img class="apk-promo-logo" src="https://i.postimg.cc/vZd40J8V/asynctas-avatar.png" alt="ASYNCTAS" />
+    <div class="apk-promo-body">
+      <h3 id="apkPromoTitle" data-i18n="apkPromo.title">Dùng ASYNCTAS mọi lúc mọi nơi</h3>
+      <p id="apkPromoDesc" data-i18n="apkPromo.desc">Tải app Android chính thức: mở nhanh, nhận thông báo đẩy và bấm vào là vào đúng đoạn chat.</p>
+      <div class="apk-promo-actions">
+        <a class="btn btn-primary btn-sm apk-promo-download" id="apkPromoDownload" href="https://github.com/vlolhaha/botdc/releases/latest/download/asynctas-app-v1.0.0.apk" download><span class="ico" data-icon="download" data-size="15"></span><span data-i18n="apkPromo.download">Tải APK</span></a>
+        <button type="button" class="btn btn-ghost btn-sm" id="apkPromoSnooze" data-i18n="apkPromo.snooze">Ẩn 2h</button>
+        <button type="button" class="btn btn-ghost btn-sm" id="apkPromoDismiss" data-i18n="apkPromo.dismiss">Ẩn vĩnh viễn</button>
+      </div>
+    </div>
+    <button type="button" class="apk-promo-close" id="apkPromoClose" aria-label="Đóng" data-i18n-aria-label="apkPromo.close"><span class="ico" data-icon="close" data-size="17"></span></button>
+  </div>
+
   </main>
 </div>
 

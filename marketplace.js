@@ -14,6 +14,7 @@ const storage = require('./sql-store');
 const pluginEngine = require('./plugin-engine');
 const adminRoles = require('./admin-roles');
 const badges = require('./badges');
+const push = require('./push');
 const { randomId } = require('./utils');
 
 const router = express.Router();
@@ -683,6 +684,15 @@ router.post('/api/messages', requireAuth, ah(async (req, res) => {
         id: randomId(), from: req.webUser.id, to, content, attachment, createdAt: new Date().toISOString(),
     });
     hook('web:message:sent', { id: message.id, from: req.webUser.id, to, hasAttachment: !!attachment });
+    // Push FCM fire-and-forget (không chặn response): thông báo cho người nhận.
+    push.notifyChatMessage({
+        toUserId: String(to),
+        senderId: String(req.webUser.id),
+        senderName: await displayName(req.webUser.id),
+        content,
+        hasAttachment: !!attachment,
+        origin: `${req.protocol}://${req.get('host')}`,
+    }).catch(e => console.error('[push] notify lỗi:', e.message));
     res.json({
         ok: true,
         message: {

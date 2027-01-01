@@ -4252,6 +4252,74 @@ router.post('/api/admin/ai/providers/:id/models/show', requireAdmin, ah(async (r
     res.json({ ok: true, provider });
 }));
 
+// ==================== PUSH (FCM) ====================
+// Token đăng ký qua web/app; backend tự ký service account qua JWT RS256.
+// KHÔNG trả service account cho client — chỉ hiện projectId/clientEmail cho admin.
+const push = require('./push');
+
+router.post('/api/push/register', requireAuth, ah(async (req, res) => {
+    const body = req.body && typeof req.body === 'object' ? req.body : {};
+    try {
+        await push.registerToken({
+            token: body.token,
+            userId: String(req.webUser.id),
+            ownerKey: balanceKey(req.webUser),
+            platform: body.platform || 'android',
+        });
+        res.json({ ok: true });
+    } catch (err) {
+        res.status(400).json({ error: err.message || 'Token không hợp lệ.' });
+    }
+}));
+
+router.post('/api/push/unregister', requireAuth, ah(async (req, res) => {
+    const body = req.body && typeof req.body === 'object' ? req.body : {};
+    await push.unregisterToken(String(body.token || '')).catch(() => {});
+    res.json({ ok: true });
+}));
+
+router.get('/api/admin/push', requireAdmin, ah(async (req, res) => {
+    const sa = await push.getServiceAccount();
+    const rows = await db.listKv('fcm:token:').catch(() => []);
+    res.json({
+        configured: !!sa,
+        projectId: sa ? sa.projectId : null,
+        clientEmail: sa ? sa.clientEmail : null,
+        totalTokens: (rows || []).length,
+    });
+}));
+
+router.post('/api/admin/push/service-account', requireAdmin, ah(async (req, res) => {
+    const body = req.body && typeof req.body === 'object' ? req.body : {};
+    const raw = body.json || body.serviceAccount || body.service_account;
+    let parsed = raw;
+    if (typeof raw === 'string') { try { parsed = JSON.parse(raw); } catch (e) { return res.status(400).json({ error: 'Service account không phải JSON hợp lệ.' }); } }
+    try {
+        const out = await push.saveServiceAccount(parsed);
+        res.json({ ok: true, projectId: out.projectId, clientEmail: out.clientEmail });
+    } catch (err) {
+        res.status(400).json({ error: err.message });
+    }
+}));
+
+router.delete('/api/admin/push/service-account', requireAdmin, ah(async (req, res) => {
+    await push.clearServiceAccount();
+    res.json({ ok: true });
+}));
+
+router.post('/api/admin/push/test', requireAdmin, ah(async (req, res) => {
+    const body = req.body && typeof req.body === 'object' ? req.body : {};
+    const token = String(body.token || '').trim();
+    if (!token) return res.status(400).json({ error: 'Thiếu token.' });
+    try {
+        const out = await push.sendTest(token, { title: body.title, body: body.body, url: body.url });
+        if (out.ok) return res.json({ ok: true, sent: true });
+        return res.status(502).json({ error: 'Gửi thử thất bại (có thể token đã hết hạn).', invalid: !!out.invalid });
+    } catch (err) {
+        res.status(400).json({ error: err.message });
+    }
+}));
+
 // Advertisers trả 1000 Vcoin cho mỗi user hoàn thành traffic.
 const ADVERTISERS_VCOIN_PER_USER = 1000;
 

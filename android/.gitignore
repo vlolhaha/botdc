@@ -1,0 +1,19 @@
+# Gradle
+.gradle/
+build/
+*/build/
+!gradle/wrapper/gradle-wrapper.jar
+
+# Kotlin / compile
+*.class
+
+# Local config & secrets
+local.properties
+google-services.json
+*.jks
+*.keystore
+
+# IDE
+.idea/
+*.iml
+.DS_Store

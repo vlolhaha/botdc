@@ -5,6 +5,7 @@
 'use strict';
 const db = require('./database');
 const storage = require('./sql-store');
+const push = require('./push');
 
 const KV_KEY = 'admin_notification';
 const DEFAULT_TTL_MS = 7 * 24 * 60 * 60 * 1000;
@@ -69,6 +70,14 @@ async function publish({ message, by = '', ttlMs = DEFAULT_TTL_MS } = {}) {
     };
     await db.setKv(KV_KEY, JSON.stringify(notification));
     const discord = await sendToDiscord(text);
+    // Push FCM fire-and-forget tới mọi token đang đăng ký (không chặn response).
+    push.sendAdminAnnouncement({
+        title: 'ASYNCTAS · Thông báo mới',
+        body: text,
+        data: { type: 'announcement' },
+        url: '',
+        tag: 'announce',
+    }).catch(e => console.error('[push] announce lỗi:', e.message));
     return { notification, discord };
 }
 

@@ -8572,7 +8572,16 @@ function settleSessionBoot() {
       showAuth();
     }
   }, SESSION_BOOT_TIMEOUT_MS);
-  const initialView = location.hash.replace('#', '');
+  // Deep link từ notification (#messages?peer=<id>): mở đúng đoạn chat sau khi vào app.
+  const rawHash = location.hash.replace(/^#/, '');
+  const [initialViewRaw, queryPart] = rawHash.split('?');
+  const initialView = initialViewRaw || '';
+  const deepLinkPeer = new URLSearchParams(queryPart || '').get('peer');
+  if (deepLinkPeer) {
+    try {
+      history.replaceState(null, '', '#' + (initialView || 'messages'));
+    } catch (e) { /* bỏ qua */ }
+  }
   try {
     let timer = null;
     // api() không có timeout riêng: ép timeout bằng Promise.race để không treo UI.
@@ -8593,6 +8602,12 @@ function settleSessionBoot() {
         console.error('[bootSession] enterApp lỗi:', enterErr);
       }
       if (initialView && initialView !== 'dashboard' && VIEW_TITLE_KEYS[initialView]) switchView(initialView);
+      // Deep link từ notification: mở panel chat với đúng người.
+      if (deepLinkPeer) {
+        await openChatWith(deepLinkPeer, null).catch(e => console.error('[push-deeplink] mở chat lỗi:', e));
+        // Dọn hash khỏi URL sau khi mở.
+        try { history.replaceState(null, '', '#' + (state.view || 'dashboard')); } catch (e) { /* bỏ qua */ }
+      }
     } else {
       // Không có session hợp lệ (kể cả timeout) -> quay về form đăng nhập.
       settleSessionBoot();

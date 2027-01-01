@@ -15,7 +15,6 @@ import android.webkit.WebViewClient
 import android.net.Uri
 import android.webkit.ValueCallback
 import android.widget.FrameLayout
-import androidx.activity.result.ActivityResultContracts
 import androidx.activity.result.contract.ActivityResultContract
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.app.ActivityCompat
@@ -58,7 +57,7 @@ class MainActivity : AppCompatActivity() {
         PushRegistrar.registerCurrentToken(this)
     }
 
-    override fun onNewIntent(intent: Intent?) {
+    override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
         handleDeepLink(intent)
@@ -89,7 +88,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun handleDeepLink(intent: Intent?) {
-        val url = intent?.dataString() ?: intent?.getStringExtra("url") ?: ""
+        val url = intent?.dataString ?: intent?.getStringExtra("url") ?: ""
         if (url.isBlank()) return
         if (!url.startsWith("http")) return
         if (!this::webView.isInitialized) return

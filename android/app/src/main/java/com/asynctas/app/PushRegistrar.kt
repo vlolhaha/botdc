@@ -84,7 +84,7 @@ object PushRegistrar {
             conn.setRequestProperty("Content-Type", "application/json")
             conn.setRequestProperty("Cookie", "asynctas_session=$cookie")
             conn.outputStream.use { it.write("{\"token\":\"$token\"}".toByteArray(Charsets.UTF_8)) }
-            var _ = conn.responseCode
+            val code = conn.responseCode
             prefs(context).edit().remove(LAST_TOKEN).apply()
         } catch (e: Exception) {
             Log.e(TAG, "unregister lỗi: ${e.message}")

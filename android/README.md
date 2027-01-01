@@ -76,3 +76,15 @@ CI/CD: nếu muốn deploy APK, đặt `google-services.json` như secret (ví d
 - External links mở trong trình duyệt mặc định
 - Tải file bằng `DownloadManager` (tải blob chưa hỗ trợ — cần dùng trình duyệt web)
 - File upload dùng Storage Access Framework (`ACTION_OPEN_DOCUMENT`)
+
+## 8. SHA-1 / keystore
+
+- **Debug keystore** (máy phát triển/`~/.android/debug.keystore`):
+  SHA-1: `06:86:49:8D:8B:07:6C:88:41:0E:78:65:B2:C1:09:E1:1D:66:A5:52` (từ ./gradlew signingReport)
+- Khi build release, keystore khác — cần tạo keystore release riêng và dùng SHA-1 của keystore release đó làm dấu vân tay cho **Firebase Android app (package com.asynctas.app)** và **Google OAuth client** (Android). Ví dụ:
+  ```bash
+  keytool -genkeypair -v -keystore release.jks -alias asynctas -keyalg RSA -keysize 2048 -validity 10000
+  ./gradlew signingReport   # lấy SHA-1 của keystore release trong app/build.gradle (xem mục signingConfigs)
+  ```
+
+- **Chú ý**: SHA-1 này chỉ dùng để tạo OAuth client/Firebase Android app ở chế độ dev. Production phải dùng SHA-1 của release keystore.

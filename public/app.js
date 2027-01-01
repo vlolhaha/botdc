@@ -1350,14 +1350,16 @@ $('#forgot-verify')?.addEventListener('click', async () => {
   } catch (err) { showForgotResult(err.message, true); }
 });
 
-// Nút "Đăng nhập bằng Discord" là button thật: chuyển hướng sang route OAuth.
+// Nút "Đăng nhập bằng Discord" / "Google" là button thật: chuyển hướng sang route OAuth.
 $('#discord-login-btn')?.addEventListener('click', () => { location.href = '/api/auth/discord'; });
+$('#google-login-btn')?.addEventListener('click', () => { location.href = '/api/auth/google'; });
 
-// Nút "Đăng nhập bằng Discord" chỉ hiện khi server cấu hình đủ env OAuth.
+// Nút chỉ hiện khi server cấu hình đủ env OAuth.
 (async () => {
   try {
     const options = await api('/api/auth/options');
     $('#discord-login-btn')?.classList.toggle('hidden', !options.discord);
+    $('#google-login-btn')?.classList.toggle('hidden', !options.google);
   } catch (e) { /* route chưa sẵn: giữ ẩn */ }
   const params = new URLSearchParams(location.search);
   if (params.get('discord') === 'error') {
@@ -1370,19 +1372,30 @@ $('#discord-login-btn')?.addEventListener('click', () => { location.href = '/api
       box.classList.remove('hidden');
     }
   } else if (params.get('discord') === '2fa' && params.get('ticket')) {
-    promptOauthTwofa(params.get('ticket'));
+    promptOauthTwofa(params.get('ticket'), 'discord');
+  } else if (params.get('google') === 'error') {
+    const message = `${t('auth.googleError')} ${t('auth.googleRetryHint')}`;
+    toast(message, 'error');
+    const box = $('#google-auth-error');
+    if (box) {
+      setText(box, message);
+      box.classList.remove('hidden');
+    }
+  } else if (params.get('google') === '2fa' && params.get('ticket')) {
+    promptOauthTwofa(params.get('ticket'), 'google');
   }
 })();
 
-/** OAuth Discord xong nhưng tài khoản có 2FA/PIN: nhập mã trước khi mở phiên. */
-function promptOauthTwofa(ticket) {
+/** OAuth xong nhưng tài khoản có 2FA/PIN: nhập mã trước khi mở phiên. */
+function promptOauthTwofa(ticket, provider = 'discord') {
+  const withLabel = (key) => t(`auth.${provider === 'google' ? 'google' : 'discord'}2fa${key}`);
   const wrap = document.createElement('div');
   wrap.innerHTML = `
-    <p class="muted">${esc(t('auth.discord2faDesc'))}</p>
+    <p class="muted">${esc(withLabel('Desc'))}</p>
     <label>${esc(t('auth.twofaCode'))}<input data-twofa-code inputmode="numeric" maxlength="6" placeholder="${esc(t('auth.twofaPlaceholder'))}" /></label>
     <label>${esc(t('auth.pin'))}<input data-pin autocomplete="off" placeholder="${esc(t('auth.pinPlaceholder'))}" /></label>`;
   openModal({
-    title: t('auth.discord2faTitle'),
+    title: withLabel('Title'),
     body: wrap,
     actions: [
       {
@@ -1395,7 +1408,7 @@ function promptOauthTwofa(ticket) {
         label: t('auth.login'), className: 'btn-primary', onClick: async btn => {
           btn.disabled = true;
           try {
-            const data = await api('/api/auth/discord/2fa', {
+            const data = await api(`/api/auth/${provider}/2fa`, {
               method: 'POST',
               body: JSON.stringify({
                 ticket,

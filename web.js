@@ -44,6 +44,7 @@ const bugReports = require('./bug-reports');
 const notepad = require('./notepad');
 const passwordReset = require('./password-reset');
 const discordOAuth = require('./discord-oauth');
+const googleOAuth = require('./google-oauth');
 const giftcodeLimits = require('./giftcode-limits');
 const accountBans = require('./account-bans');
 const bypass = require('./bypass');
@@ -1246,7 +1247,7 @@ async function uniqueWebUsername(base) {
 
 /** Có đủ env OAuth không - client dùng để ẩn/hiện nút. */
 router.get('/api/auth/options', ah(async (req, res) => {
-    res.json({ discord: discordOAuth.config(req).enabled });
+    res.json({ discord: discordOAuth.config(req).enabled, google: googleOAuth.config(req).enabled });
 }));
 
 /**
@@ -1347,6 +1348,108 @@ router.post('/api/auth/discord/2fa', ah(async (req, res) => {
     await db.deleteKv(kvKey);
     await createSession(req, res, user.id);
     hook('web:user:login', { id: user.id, username: user.username, method: 'discord-oauth-2fa' });
+    res.json({ user: await userPayload(user) });
+}));
+
+// Cookie state OAuth Google (HttpOnly, SameSite=Lax, path hẹp đúng route Google)
+const OAUTH_STATE_GOOGLE_COOKIE = 'oauth_state_google';
+const OAUTH_STATE_GOOGLE_TTL_MS = 10 * 60 * 1000;
+
+function googleStateCookieOptions(req) {
+    return {
+        httpOnly: true,
+        sameSite: 'lax',
+        path: '/api/auth/google',
+        maxAge: OAUTH_STATE_GOOGLE_TTL_MS,
+        secure: process.env.COOKIE_SECURE === '1' || !!(req && req.secure),
+    };
+}
+
+/** Cookie state path hẹp; state dùng 1 lần (KV). Cookie path khác Discord. */
+router.get('/api/auth/google', ah(async (req, res) => {
+    const config = googleOAuth.config(req);
+    if (!config.enabled) return res.status(503).json({ error: 'Chưa cấu hình đăng nhập Google.' });
+    const state = await googleOAuth.createState();
+    res.cookie(OAUTH_STATE_GOOGLE_COOKIE, state, googleStateCookieOptions(req));
+    res.redirect(googleOAuth.authorizeUrl(state, req));
+}));
+
+router.get('/api/auth/google/callback', ah(async (req, res) => {
+    const config = googleOAuth.config(req);
+    if (!config.enabled) return res.status(503).json({ error: 'Chưa cấu hình đăng nhập Google.' });
+    const code = String(req.query.code || '');
+    const state = String(req.query.state || '');
+    const cookieState = String(parseCookies(req.headers.cookie)[OAUTH_STATE_GOOGLE_COOKIE] || '');
+    res.clearCookie(OAUTH_STATE_GOOGLE_COOKIE, { path: '/api/auth/google' });
+    if (!code || !state || !cookieState || state !== cookieState || !(await googleOAuth.consumeState(state))) {
+        return res.redirect('/?google=error');
+    }
+    try {
+        const { accessToken } = await googleOAuth.exchangeCode(code, req);
+        const profile = await googleOAuth.fetchUser(accessToken);
+        // Tra cứu web user theo danh tính Google (KV); không có cột google_id.
+        const mapRaw = await db.getKv(`google:user:${profile.id}`);
+        let user = null;
+        if (mapRaw) {
+            try {
+                const map = JSON.parse(mapRaw);
+                if (map && map.userId) user = await db.getWebUserById(map.userId);
+            } catch (e) { user = null; }
+        }
+        if (!user) {
+            const username = await uniqueWebUsername(googleOAuth.sanitizeUsername(
+                profile.name || (profile.email && profile.email.split('@')[0]) || `google_${profile.id.slice(-6)}`,
+                profile.id,
+            ));
+            user = await db.createWebUser({
+                id: randomId(),
+                username,
+                password_hash: hashPassword(crypto.randomBytes(32).toString('hex')),
+                link_token: await generateUniqueLinkToken(db),
+            });
+            await db.setKv(`google:user:${profile.id}`, JSON.stringify({ userId: user.id, email: profile.email, name: profile.name, picture: profile.picture }));
+        }
+        if (user.twofa_enabled || await pin2fa.hasPin(user.id)) {
+            const ticket = crypto.randomBytes(32).toString('hex');
+            await db.setKv(`oauth_pending:${sha256(ticket)}`, JSON.stringify({
+                userId: user.id,
+                expiresAt: new Date(Date.now() + 5 * 60 * 1000).toISOString(),
+            }));
+            hook('web:user:google-oauth-twofa', { id: user.id });
+            return res.redirect(`/?google=2fa&ticket=${encodeURIComponent(ticket)}`);
+        }
+        await createSession(req, res, user.id);
+        hook('web:user:login', { id: user.id, username: user.username, method: 'google-oauth', googleId: profile.id });
+        return res.redirect('/#dashboard');
+    } catch (e) {
+        // Không log code/token/secret.
+        console.error('[oauth] Google login lỗi:', e.message);
+        return res.redirect('/?google=error');
+    }
+}));
+
+/** Bước 2 của OAuth Google khi tài khoản bật 2FA/PIN: xác thực mã rồi mới tạo session. */
+router.post('/api/auth/google/2fa', ah(async (req, res) => {
+    const ticket = String(req.body.ticket || '');
+    if (!ticket) return res.status(400).json({ error: 'Thiếu mã phiên đăng nhập.' });
+    const kvKey = `oauth_pending:${sha256(ticket)}`;
+    const raw = await db.getKv(kvKey);
+    if (!raw) return res.status(401).json({ error: 'Phiên đăng nhập Google đã hết hạn, hãy thử lại.' });
+    let pending = null;
+    try { pending = JSON.parse(raw); } catch (e) { pending = null; }
+    if (!pending || !pending.userId || Date.parse(pending.expiresAt) <= Date.now()) {
+        await db.deleteKv(kvKey);
+        return res.status(401).json({ error: 'Phiên đăng nhập Google đã hết hạn, hãy thử lại.' });
+    }
+    const user = await db.getWebUserById(pending.userId);
+    if (!user) {
+        await db.deleteKv(kvKey);
+        return res.status(401).json({ error: 'Tài khoản không tồn tại.' });
+    }
+    if (!(await enforceTwoFactor(res, user, req.body.code, req.body.pin))) return;
+    await db.deleteKv(kvKey);
+    await createSession(req, res, user.id);
+    hook('web:user:login', { id: user.id, username: user.username, method: 'google-oauth-2fa' });
     res.json({ user: await userPayload(user) });
 }));
 

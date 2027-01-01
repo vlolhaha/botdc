@@ -63,6 +63,29 @@ function esc(value) {
     .replace(/'/g, '&#39;');
 }
 
+// Chỉ http/https/mailto — chặn javascript:/data: URL từ API.
+function safeHttpUrl(url) {
+  const u = String(url || '').trim();
+  try {
+    const parsed = new URL(u, window.location.origin);
+    const p = parsed.protocol.toLowerCase();
+    return (p === 'http:' || p === 'https:' || p === 'mailto:') ? u : '#';
+  } catch (e) {
+    return '#';
+  }
+}
+
+// Data-URI an toàn cho <img>/<audio>/<video> chat attachment: mime image|audio|video/*,
+// data phải là base64 hợp lệ và giới hạn ~5MB.
+function safeDataUri(mime, data) {
+  const m = String(mime || '').toLowerCase();
+  if (!/^(image|audio|video)\/[a-z0-9.+-]{1,40}$/.test(m)) return null;
+  const d = String(data || '');
+  if (d.length > 7_000_000) return null;
+  if (!/^[A-Za-z0-9+/=\r\n]+$/.test(d)) return null;
+  return `data:${m};base64,${d.replace(/[\r\n]/g, '')}`;
+}
+
 /**
  * URL an toàn để nhúng vào style `background-image:url("...")`.
  * Chỉ http(s) và không có ký tự phá cú pháp CSS/attribute: esc() không đủ vì
@@ -3011,7 +3034,7 @@ async function loadLuckySpin() {
   }
 }
 
-$('#lucky-spin-btn').addEventListener('click', async () => {
+$('#lucky-spin-btn')?.addEventListener('click', async () => {
   const btn = $('#lucky-spin-btn');
   const wheel = $('#lucky-wheel');
   const result = $('#lucky-result');
@@ -4087,7 +4110,7 @@ async function retryDeviceShare({ provider, account, shareHours }, box) {
     });
     const saved = saveShareToCloudManager({ provider, account, url: data.link, shareHours: data.shareHours });
     box.className = 'result-box';
-    box.innerHTML = `<div>Link share: <a href="${esc(data.link)}" target="_blank" rel="noopener">${esc(data.link)}</a></div>
+    box.innerHTML = `<div>Link share: <a href="${esc(safeHttpUrl(data.link))}" target="_blank" rel="noopener">${esc(data.link)}</a></div>
       <div>${esc(saved ? 'Đã lưu vào Cloud Manager.' : 'Không lưu được vào Cloud Manager (localStorage đầy?). Link vẫn dùng được.')}</div>`;
   } catch (err) {
     box.className = 'result-box error';
@@ -4116,7 +4139,7 @@ $('#cloud-buy-btn').addEventListener('click', async e => {
     if (data.share && !data.share.skipped) {
       if (data.share.ok && data.share.link) {
         const saved = saveShareToCloudManager({ provider: data.share.provider, account: inputData, url: data.share.link, shareHours: data.share.shareHours });
-        html += `<div>Link share: <a href="${esc(data.share.link)}" target="_blank" rel="noopener">${esc(data.share.link)}</a></div>
+        html += `<div>Link share: <a href="${esc(safeHttpUrl(data.share.link))}" target="_blank" rel="noopener">${esc(data.share.link)}</a></div>
           <div>${esc(saved ? 'Đã lưu vào Cloud Manager.' : 'Không lưu được vào Cloud Manager (localStorage đầy?). Link vẫn dùng được.')}</div>`;
       } else {
         html += `<div class="warn-line">Máy đã mua thành công nhưng chưa lấy được link share: ${esc(data.share.message || 'lỗi không rõ')}</div>
@@ -4262,7 +4285,7 @@ async function getTaskLink(providerId, btn) {
     if (box) {
       box.className = 'result-box';
       box.innerHTML = `${icon('check', 15)} ${esc(t('tasks.created', { reward: num(data.reward), remaining: num(data.remaining) }))}<br>
-        <a href="${esc(data.url)}" target="_blank" rel="noopener" style="color:var(--accent);font-weight:700">${esc(data.url)}</a>`;
+        <a href="${esc(safeHttpUrl(data.url))}" target="_blank" rel="noopener" style="color:var(--accent);font-weight:700">${esc(data.url)}</a>`;
       box.classList.remove('hidden');
     }
     loadTasks();
@@ -4321,7 +4344,7 @@ async function loadLinkHistory() {
       return `<div class="mini-row link-history-row">
         <span><b>${esc(row.providerName || row.provider || '—')}</b> · ${esc(t(statusKey))}
           <small class="muted">${esc(created)} · ${esc(t('tasks.linkHistoryUntil', { at: until }))}</small></span>
-        <a href="${esc(row.url)}" target="_blank" rel="noopener">${esc(t('tasks.openLink'))}</a>
+        <a href="${esc(safeHttpUrl(row.url))}" target="_blank" rel="noopener">${esc(t('tasks.openLink'))}</a>
       </div>`;
     }).join('');
   } catch (err) {
@@ -4695,7 +4718,7 @@ async function loadPublisher() {
             <small class="muted">${esc(t('publisher.clicksN', { count: num(link.clicks) }))} · ${esc(created)}</small></span>
           <span>
             <button class="btn btn-ghost btn-sm" type="button" data-copy-url="${esc(link.url)}">${esc(t('publisher.copyLink'))}</button>
-            <a class="btn btn-ghost btn-sm" href="${esc(link.url)}" target="_blank" rel="noopener">${esc(t('publisher.openLink'))}</a>
+            <a class="btn btn-ghost btn-sm" href="${esc(safeHttpUrl(link.url))}" target="_blank" rel="noopener">${esc(t('publisher.openLink'))}</a>
             <button class="btn btn-ghost btn-sm" type="button" data-delete-link="${esc(link.id)}">${esc(t('publisher.deleteBtn'))}</button>
           </span>
         </div>`;
@@ -7483,7 +7506,7 @@ async function loadAdminPlugins() {
           <b>${esc(p.name)} ${p.enabled ? '' : `<small class="muted">(${esc(t('admin.pluginOffLabel'))})</small>`}</b>
           <div class="plugin-meta">
             ID: <code>${esc(p.id)}</code><br/>
-            ${p.gistUrl ? `<a href="${esc(p.gistUrl)}" target="_blank" rel="noopener">Gist</a> · ` : ''}${esc(t('admin.pluginUrl'))}: ${esc(p.sourceUrl || '—')}<br/>
+            ${p.gistUrl ? `<a href="${esc(safeHttpUrl(p.gistUrl))}" target="_blank" rel="noopener">Gist</a> · ` : ''}${esc(t('admin.pluginUrl'))}: ${esc(p.sourceUrl || '—')}<br/>
             Routes: ${esc(routes)}<br/>
             Discord commands: ${esc(cmds)}<br/>
             ${esc(t('admin.pluginLastLoaded'))}: ${esc(p.lastLoadedAt || '—')}
@@ -8059,7 +8082,8 @@ function chatAttachmentHtml(att) {
   if (!att || !att.data || !att.mime) return '';
   const mime = String(att.mime).toLowerCase();
   const name = String(att.name || 'file');
-  const src = `data:${esc(mime)};base64,${att.data}`;
+  const src = safeDataUri(mime, att.data);
+  if (!src) return '';
   if (mime.startsWith('image/')) {
     return `<div class="chat-attachment"><a href="${src}" download="${esc(name)}" target="_blank" rel="noopener"><img src="${src}" alt="${esc(name)}" loading="lazy" /></a></div>`;
   }
@@ -8117,7 +8141,8 @@ function showPendingChatAttachment(att) {
   const box = $('#chat-attach-preview');
   if (!box) return;
   const isImage = att && String(att.mime || '').startsWith('image/');
-  const thumb = isImage ? `<img src="data:${esc(att.mime)};base64,${att.data}" alt="preview" />` : `<span class="ico" data-icon="file"></span>`;
+  const safeUri = isImage ? safeDataUri(att.mime, att.data) : null;
+  const thumb = safeUri ? `<img src="${safeUri}" alt="preview" />` : `<span class="ico" data-icon="file"></span>`;
   box.innerHTML = `${thumb}<span class="chat-attach-name">${esc(att.name || 'file')} (${esc(formatBytes(att.size || 0))})</span><button type="button" class="icon-btn" id="chat-attach-clear" title="Bỏ file"><span class="ico" data-icon="close"></span></button>`;
   box.classList.remove('hidden');
   renderIcons(box);
@@ -8770,7 +8795,7 @@ async function openBugDetail(id) {
     const data = await api(`/api/bug-reports/${encodeURIComponent(id)}`);
     const r = data.report;
     if (!r) return;
-    const imagesHtml = (r.images || []).map(u => `<a href="${esc(u)}" target="_blank" rel="noopener"><img class="bug-detail-image" src="${esc(u)}" alt="" loading="lazy" /></a>`).join('');
+    const imagesHtml = (r.images || []).map(u => `<a href="${esc(safeHttpUrl(u))}" target="_blank" rel="noopener"><img class="bug-detail-image" src="${esc(safeHttpUrl(u))}" alt="" loading="lazy" /></a>`).join('');
     const commentsHtml = (r.comments || []).map(c => `
       <div class="bug-comment${c.admin ? ' admin' : ''}">
         <div class="bug-comment-head"><b>${esc(c.authorName || '—')}</b>${c.admin ? '<span class="pill pill-ok">ADMIN</span>' : ''}<span class="muted">${esc(bugTimeLabel(c.createdAt))}</span></div>
@@ -9381,12 +9406,14 @@ async function addManualAiModel(form) {
   const el = document.getElementById('apk-promo');
   if (!el) return;
   const SNOOZE_MS = 2 * 60 * 60 * 1000;
+  const safeGet = (k) => { try { return localStorage.getItem(k); } catch (e) { return null; } };
+  const safeSet = (k, v) => { try { localStorage.setItem(k, v); } catch (e) { /* storage bị chặn */ } };
   const isAndroid = /android/i.test(navigator.userAgent);
-  const snoozeUntil = Number(localStorage.getItem('asynctas_apk_snooze_until') || 0);
-  const dismissed = localStorage.getItem('asynctas_apk_dismissed') === '1';
+  const snoozeUntil = Number(safeGet('asynctas_apk_snooze_until') || 0);
+  const dismissed = safeGet('asynctas_apk_dismissed') === '1';
   const hide = () => { el.classList.add('hidden'); el.setAttribute('hidden', ''); };
-  const snooze = () => { localStorage.setItem('asynctas_apk_snooze_until', String(Date.now() + SNOOZE_MS)); hide(); };
-  const dismiss = () => { localStorage.setItem('asynctas_apk_dismissed', '1'); hide(); };
+  const snooze = () => { safeSet('asynctas_apk_snooze_until', String(Date.now() + SNOOZE_MS)); hide(); };
+  const dismiss = () => { safeSet('asynctas_apk_dismissed', '1'); hide(); };
   document.getElementById('apkPromoClose')?.addEventListener('click', snooze);
   document.getElementById('apkPromoSnooze')?.addEventListener('click', snooze);
   document.getElementById('apkPromoDismiss')?.addEventListener('click', dismiss);

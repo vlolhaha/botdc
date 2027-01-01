@@ -203,7 +203,7 @@ async function supabaseFetch(endpoint, method = 'GET', body = null, extraHeaders
     };
     if (body !== null) options.body = JSON.stringify(body);
 
-    const res = await fetch(`${SUPABASE_URL}/rest/v1/${endpoint}`, options);
+    const res = await fetch(`${SUPABASE_URL}/rest/v1/${endpoint}`, { ...options, signal: AbortSignal.timeout(15000) });
     if (!res.ok) {
         const err = await res.text();
         throw new Error(`Supabase Error: ${res.status} ${res.statusText} - ${err}`);
@@ -639,6 +639,25 @@ module.exports = {
         const filter = `kv?key=eq.${enc(String(key))}&value=eq.${enc(String(expectedValue))}`;
         const res = await supabaseFetch(filter, 'PATCH', { value: String(newValue) });
         return Array.isArray(res) && res.length > 0;
+    },
+
+    /** Ghi KV chỉ khi key CHƯA tồn tại (insert-if-absent). Dùng để claim slug nguyên tử: trả true nếu thắng. */
+    async insertKvExclusive(key, value) {
+        const k = String(key);
+        if (USE_LOCAL) {
+            const row = findOne('kv', { key: k });
+            if (row) return false;
+            insertRow('kv', { key: k, value: String(value) });
+            return true;
+        }
+        try {
+            const res = await supabaseFetch('kv?on_conflict=key', 'POST', { key: k, value: String(value) }, { Prefer: 'return=representation,resolution=ignore-duplicates' });
+            return Array.isArray(res) && res.length > 0;
+        } catch (e) {
+            // Conflict (đã có row) -> mất claim, không phải lỗi mạng
+            if (/409|duplicate/i.test(String(e.message || ''))) return false;
+            throw e;
+        }
     },
 
     /** Xoá hẳn 1 key KV (dọn hết hạn không để lại row rỗng). */

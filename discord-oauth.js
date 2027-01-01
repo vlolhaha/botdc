@@ -16,10 +16,9 @@ const AUTHORIZE_URL = 'https://discord.com/oauth2/authorize';
 const TOKEN_URL = 'https://discord.com/api/oauth2/token';
 const USER_URL = 'https://discord.com/api/users/@me';
 
-// Mặc định chủ dự án yêu cầu để chạy được ngay. LƯU Ý: nên chuyển client secret
-// sang env DISCORD_CLIENT_SECRET khi deploy thay vì để trong code.
+// Client id công khai của Discord OAuth (không bí mật). Client secret CHỈ từ env
+// DISCORD_CLIENT_SECRET — không nhúng secret vào code (repo public).
 const DEFAULT_CLIENT_ID = '1571380737540755626';
-const DEFAULT_CLIENT_SECRET = 'W5N7skNZH5lWO74ndk3p_q1wgVoZowRC';
 /** Domain web chính thức (dùng cho redirect OAuth mặc định). */
 const OFFICIAL_DOMAIN = 'https://asynctas.cc.cd';
 /**
@@ -61,7 +60,7 @@ function resolveRedirect(req = null) {
 /** Cấu hình OAuth (không trả secret qua API public). */
 function config(req = null) {
     const clientId = String(process.env.DISCORD_CLIENT_ID || DEFAULT_CLIENT_ID).trim();
-    const clientSecret = String(process.env.DISCORD_CLIENT_SECRET || DEFAULT_CLIENT_SECRET).trim();
+    const clientSecret = String(process.env.DISCORD_CLIENT_SECRET || '').trim();
     const redirect = resolveRedirect(req);
     return { clientId, clientSecret, redirect, enabled: isEnabled({ clientId, clientSecret, redirect }) };
 }
@@ -80,7 +79,7 @@ async function consumeState(state) {
     let raw = null;
     try { raw = await db.getKv(key); } catch (e) { raw = null; }
     if (!raw) return false;
-    try { await db.setKv(key, ''); } catch (e) { /* vẫn coi là đã dùng */ }
+    try { await db.deleteKv(key); } catch (e) { /* vẫn coi là đã dùng */ }
     try {
         const parsed = JSON.parse(raw);
         return Date.now() - Number(parsed.at || 0) <= STATE_TTL_MS;
@@ -152,7 +151,6 @@ module.exports = {
     STATE_PREFIX,
     STATE_TTL_MS,
     DEFAULT_CLIENT_ID,
-    DEFAULT_CLIENT_SECRET,
     OFFICIAL_DOMAIN,
     OFFICIAL_REDIRECT,
     isEnabled,

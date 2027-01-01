@@ -21,14 +21,14 @@ function clearEnv() {
     delete process.env.DISCORD_OAUTH_REDIRECT;
 }
 
-test('mặc định: dùng client id/secret của chủ dự án + domain chính thức', () => {
+test('mặc định: client id công khai nhưng KHÔNG có secret; enabled = false', () => {
     clearEnv();
     const cfg = oauth.config();
     assert.equal(cfg.clientId, oauth.DEFAULT_CLIENT_ID);
-    assert.equal(cfg.clientSecret, oauth.DEFAULT_CLIENT_SECRET);
+    assert.equal(cfg.clientSecret, '');
     assert.equal(cfg.redirect, 'https://asynctas.cc.cd/api/auth/discord/callback');
     assert.equal(cfg.redirect, oauth.OFFICIAL_REDIRECT);
-    assert.equal(cfg.enabled, true);
+    assert.equal(cfg.enabled, false);
 });
 
 test('redirect: env ưu tiên, localhost dev dựng từ host hiện tại', () => {
@@ -47,6 +47,7 @@ test('redirect: env ưu tiên, localhost dev dựng từ host hiện tại', () 
 
 test('authorize + đổi token dùng CÙNG redirect_uri (khớp Developer Portal)', async () => {
     clearEnv();
+    process.env.DISCORD_CLIENT_SECRET = 'client-secret';
     const req = { get: () => 'asynctas.cc.cd' };
     const authorize = new URL(oauth.authorizeUrl('state-abc', req));
     assert.equal(authorize.searchParams.get('redirect_uri'), oauth.OFFICIAL_REDIRECT);
@@ -68,6 +69,7 @@ test('authorize + đổi token dùng CÙNG redirect_uri (khớp Developer Portal
     }
     assert.equal(sent.get('redirect_uri'), oauth.OFFICIAL_REDIRECT);
     assert.equal(sent.get('code'), 'code-test');
+    delete process.env.DISCORD_CLIENT_SECRET;
 });
 
 test('isEnabled: thiếu client id hoặc secret thì tắt (UI ẩn nút)', () => {

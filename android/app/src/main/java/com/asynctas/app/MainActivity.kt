@@ -89,9 +89,11 @@ class MainActivity : AppCompatActivity() {
 
     private fun handleDeepLink(intent: Intent?) {
         val url = intent?.dataString ?: intent?.getStringExtra("url") ?: ""
-        if (url.isBlank()) return
-        if (!url.startsWith("http")) return
         if (!this::webView.isInitialized) return
+        if (url.isBlank() || !url.startsWith("http")) {
+            webView.loadUrl(PushRegistrar.SITE_URL)
+            return
+        }
         webView.loadUrl(url)
     }
 
@@ -123,9 +125,15 @@ class MainActivity : AppCompatActivity() {
             ): Boolean {
                 filePickerCallback = callback
                 val intent = Intent(Intent.ACTION_OPEN_DOCUMENT)
-                val accept = fileChooserParams.acceptTypes?.firstOrNull()
-                if (accept != null) intent.type = accept
-                filePicker.launch(intent)
+                val accept = fileChooserParams.acceptTypes?.firstOrNull()?.split(',')?.firstOrNull()
+                    ?.trim()?.takeIf { it.contains('/') } ?: "*/*"
+                try {
+                    intent.type = accept
+                    filePicker.launch(intent)
+                } catch (e: Exception) {
+                    filePickerCallback?.onReceiveValue(null)
+                    filePickerCallback = null
+                }
                 return true
             }
         }
@@ -134,7 +142,9 @@ class MainActivity : AppCompatActivity() {
             override fun shouldOverrideUrlLoading(view: WebView?, request: android.webkit.WebResourceRequest?): Boolean {
                 val url = request?.url?.toString() ?: return false
                 val host = android.net.Uri.parse(url).host?.lowercase(Locale.US) ?: ""
-                if (host.contains("asynctas.cc.cd") || host == "localhost" || host == "127.0.0.1") return false
+                val allowed = host == "asynctas.cc.cd" || host.endsWith(".asynctas.cc.cd")
+                    || host == "localhost" || host == "127.0.0.1"
+                if (allowed) return false
                 val external = Intent(Intent.ACTION_VIEW, Uri.parse(url))
                 external.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                 startActivity(external)

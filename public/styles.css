@@ -170,8 +170,8 @@ textarea { resize: vertical; }
 .session-restore.hidden { display: none !important; }
 .session-restore-spinner {
   width: 34px; height: 34px; border-radius: 50%;
-  border: 3px solid color-mix(in srgb, var(--primary) 18%, transparent);
-  border-top-color: var(--primary);
+  border: 3px solid color-mix(in srgb, var(--accent) 18%, transparent);
+  border-top-color: var(--accent);
   animation: session-spin .8s linear infinite;
 }
 .session-restore-title { font-weight: 700; font-size: 15px; }

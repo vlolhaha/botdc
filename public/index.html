@@ -720,7 +720,7 @@
           <span class="count-badge" id="vsphoneCount">0</span>
         </button>
             <button class="btn btn-soft" id="cmBuyAccountBtn" type="button">
-              <svg class="ico" aria-hidden="true"><use href="/cloud-manager/icons.svg#i-bolt"></use></svg>
+              <svg class="ico" aria-hidden="true"><use href="/cloud-manager/icons.svg#i-zap"></use></svg>
               <span>Mua account</span>
             </button>
             <button class="btn btn-primary" id="cmBuyDeviceBtn" type="button">
@@ -882,7 +882,7 @@
 
     <footer class="footer">
       <span>Cookie/link chỉ lưu trong <b>localStorage</b> của trình duyệt này.</span>
-      <a class="footer-app-btn" id="footerAppDownload" href="https://github.com/vlolhaha/botdc/releases/latest/download/asynctas-app-v1.0.0.apk" download><span class="ico" data-icon="download" data-size="15"></span><span data-i18n="footer.downloadApp">Tải App Android</span></a>
+      <a class="footer-app-btn" id="footerAppDownload" href="https://github.com/vlolhaha/botdc/releases/download/android-v1.0.1/asynctas-app-v1.0.1.apk" download><span class="ico" data-icon="download" data-size="15"></span><span data-i18n="footer.downloadApp">Tải App Android</span></a>
       <span id="footerStats">0 máy · 0 online</span>
     </footer>
       </section>
@@ -910,7 +910,7 @@
   <div class="modal-card cm-buy-card">
     <div class="modal-head">
       <div class="modal-title">
-        <span class="modal-icon"><svg class="ico" aria-hidden="true"><use href="/cloud-manager/icons.svg#i-bolt"></use></svg></span>
+        <span class="modal-icon"><svg class="ico" aria-hidden="true"><use href="/cloud-manager/icons.svg#i-zap"></use></svg></span>
         <div><h3 id="cmBuyTitle">Mua account / máy</h3><p>Dùng chung API của dashboard.</p></div>
       </div>
       <button class="icon-btn" type="button" data-close="cmBuyModal" aria-label="Đóng">
@@ -2328,7 +2328,7 @@
           <div class="card-head"><h3>AI docs</h3><span class="pill">Máy đọc</span></div>
           <pre class="terminal-output">TOKEN=your_login_token
 BASE=<span data-api-base>https://asynctas.cc.cd</span>
-AUTH: Authorization: Bearer <token> (hoặc x-api-key)
+AUTH: Authorization: Bearer &lt;token&gt; (hoặc x-api-key)
 RATE_LIMIT: 120 request/phút/token
 BLOCKED: POST $BASE/api/device/buycloud
 ENDPOINTS:
@@ -2847,12 +2847,12 @@ ERRORS: {"error":"..."} với HTTP 4xx/5xx</pre>
     </div>
   <!-- APK promo: chỉ hiện trên Android, có nút Ẩn 2h / Ẩn vĩnh viễn -->
   <div id="apk-promo" class="apk-promo hidden" role="dialog" aria-modal="false" aria-labelledby="apkPromoTitle" hidden>
-    <img class="apk-promo-logo" src="https://i.postimg.cc/vZd40J8V/asynctas-avatar.png" alt="ASYNCTAS" />
+    <img class="apk-promo-logo" src="/asynctas-avatar.png" alt="ASYNCTAS" />
     <div class="apk-promo-body">
       <h3 id="apkPromoTitle" data-i18n="apkPromo.title">Dùng ASYNCTAS mọi lúc mọi nơi</h3>
       <p id="apkPromoDesc" data-i18n="apkPromo.desc">Tải app Android chính thức: mở nhanh, nhận thông báo đẩy và bấm vào là vào đúng đoạn chat.</p>
       <div class="apk-promo-actions">
-        <a class="btn btn-primary btn-sm apk-promo-download" id="apkPromoDownload" href="https://github.com/vlolhaha/botdc/releases/latest/download/asynctas-app-v1.0.0.apk" download><span class="ico" data-icon="download" data-size="15"></span><span data-i18n="apkPromo.download">Tải APK</span></a>
+        <a class="btn btn-primary btn-sm apk-promo-download" id="apkPromoDownload" href="https://github.com/vlolhaha/botdc/releases/download/android-v1.0.1/asynctas-app-v1.0.1.apk" download><span class="ico" data-icon="download" data-size="15"></span><span data-i18n="apkPromo.download">Tải APK</span></a>
         <button type="button" class="btn btn-ghost btn-sm" id="apkPromoSnooze" data-i18n="apkPromo.snooze">Ẩn 2h</button>
         <button type="button" class="btn btn-ghost btn-sm" id="apkPromoDismiss" data-i18n="apkPromo.dismiss">Ẩn vĩnh viễn</button>
       </div>

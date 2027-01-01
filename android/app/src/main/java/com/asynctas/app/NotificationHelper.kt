@@ -33,7 +33,7 @@ object NotificationHelper {
                 channel.enableVibration(true)
                 channel.setVibrationPattern(longArrayOf(0, 250, 250, 250))
                 channel.enableLights(true)
-                channel.lightColor = 0x393FF58A.toInt()
+                channel.lightColor = 0xFF39F58A.toInt()
                 channel.setShowBadge(true)
                 manager.createNotificationChannel(channel)
             }

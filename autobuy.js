@@ -2,9 +2,8 @@
  * AutoBuy: gateway hợp nhất claim cloud phone (vm = VMOS, vs = VSPhone, umo = UMOCloud,
  * bb = BBCloud).
  *
- * - Base URL: AUTOBUY_URL (mặc định https://buffer-powdering-around.ngrok-free.dev).
- * - API key: AUTOBUY_API_KEY -> KV `autobuy_api_key` -> mặc định `sk-asynctas` (như docs).
- *   Header `x-api-key`.
+ * - Base URL: AUTOBUY_URL (bắt buộc — không có mặc định; thiếu -> AutoBuy tắt).
+ * - API key: AUTOBUY_API_KEY (env) hoặc KV `autobuy_api_key`. Header `x-api-key`.
  * - Claim máy: POST /claim { provider, account, claimProxies? }.
  * - Lấy account từ pool: GET /reg_vm | /reg_vs | /reg_umo | /reg_bb (response text).
  *
@@ -12,8 +11,8 @@
  */
 const db = require('./database');
 
-const DEFAULT_URL = 'https://buffer-powdering-around.ngrok-free.dev';
-const DEFAULT_API_KEY = 'sk-asynctas';
+const DEFAULT_URL = ''; // fail-closed: thiếu env AUTOBUY_URL -> AutoBuy tắt
+const DEFAULT_API_KEY = '';
 const API_KEY_KV = 'autobuy_api_key';
 const REQUEST_TIMEOUT_MS = 60 * 1000;
 // Claim có thể mở browser, giải captcha, retry -> chờ lâu hơn request thường.
@@ -73,7 +72,7 @@ function cloudBuyCost(deviceCosts = {}) {
 }
 
 function baseUrl() {
-    return String(process.env.AUTOBUY_URL || DEFAULT_URL).replace(/\/+$/, '');
+    return String(process.env.AUTOBUY_URL || '').replace(/\/+$/, '');
 }
 
 async function apiKey() {
@@ -82,8 +81,8 @@ async function apiKey() {
     try {
         const stored = String((await db.getKv(API_KEY_KV)) || '').trim();
         if (stored) return stored;
-    } catch (e) { /* KV lỗi: dùng mặc định */ }
-    return DEFAULT_API_KEY;
+    } catch (e) { /* KV lỗi: không có key */ }
+    return '';
 }
 
 /** Tìm URL đầu tiên trong response (link máy có thể nằm ở field tuỳ ý). */
@@ -108,6 +107,9 @@ function findUrl(node, depth = 0) {
 
 /** Gọi AutoBuy, trả { ok, status, text, data }. Không ném lỗi mạng. */
 async function request(path, options = {}) {
+    if (!baseUrl() || !(await apiKey())) {
+        return { ok: false, status: 503, message: 'Kho tài khoản (AutoBuy) chưa được cấu hình trên máy chủ — báo admin.' };
+    }
     const key = await apiKey();
     const headers = {
         'x-api-key': key,
@@ -224,14 +226,14 @@ async function claim({ provider, account, claimProxies = '' } = {}) {
     }
 }
 
-const VMOS_SHARE_DEFAULT_URL = 'https://thriving-nurturing-production-ee0f9212.up.railway.app';
-const VMOS_SHARE_DEFAULT_KEY = 'sk-asynctas';
+const VMOS_SHARE_DEFAULT_URL = ''; // fail-closed: thiếu env VMOS_SHARE_URL -> tắt
+const VMOS_SHARE_DEFAULT_KEY = '';
 
 function vmosShareBaseUrl() {
-    return String(process.env.VMOS_SHARE_URL || VMOS_SHARE_DEFAULT_URL).replace(/\/+$/, '');
+    return String(process.env.VMOS_SHARE_URL || '').replace(/\/+$/, '');
 }
 function vmosShareApiKey() {
-    return String(process.env.VMOS_SHARE_API_KEY || VMOS_SHARE_DEFAULT_KEY).trim();
+    return String(process.env.VMOS_SHARE_API_KEY || '').trim();
 }
 
 async function requestVmosShare(path, { body, timeoutMs = REQUEST_TIMEOUT_MS } = {}) {
@@ -375,9 +377,7 @@ async function health() {
 }
 
 module.exports = {
-    DEFAULT_URL,
-    DEFAULT_API_KEY,
-    API_KEY_KV,
+        API_KEY_KV,
     CLOUD_BUY_COST,
     PROVIDER_META,
     POOL_PATHS,

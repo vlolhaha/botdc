@@ -3,6 +3,16 @@
 Bot Discord bán/đăng ký tài khoản cloud kèm **web dashboard** đầy đủ: tài khoản web riêng,
 shop lưu kho trên GitHub Gist, nhiệm vụ vượt link, bảng xếp hạng và trang quản trị.
 
+## Android app (ASYNCTAS)
+
+App WebView chính thức cho điện thoại Android — mở ASYNCTAS nhanh, nhận thông báo đẩy (FCM) thật kể cả khi app bị kill, bấm vào là vào đúng đoạn chat.
+
+- **Tải APK**: https://github.com/vlolhaha/botdc/releases/latest/download/asynctas-app-v1.0.1.apk (sideload; bật "Cài từ nguồn không rõ nguồn gốc")
+- Package: `com.asynctas.app` · minSdk 26 · release-signed (SHA-1 `F8:E7:10:78:12:CA:6D:84:50:C2:AF:42:C3:46:40:CB:2A:A0:5C:24`)
+- Build/ký: xem `android/README.md`
+- Push (FCM) cần `FIREBASE_SERVICE_ACCOUNT` (Firebase Console → Project settings → Service accounts → Generate new private key) hoặc nhập qua Admin Dashboard; không có thì push tắt.
+- Đăng nhập Google/Discord OAuth cần `GOOGLE_CLIENT_SECRET` / `DISCORD_CLIENT_SECRET` (thiếu → nút tương ứng bị ẩn).
+
 ## Tính năng
 
 ### Bot Discord

@@ -104,7 +104,7 @@ async function getAccessToken(sa) {
     signer.update(unsigned);
     const signature = signer.sign(sa.privateKey, 'base64');
     const jwt = `${unsigned}.${b64url(signature)}`;
-    const res = await fetch(FCM_TOKEN_URL, {
+    const res = await fetch(FCM_TOKEN_URL, { signal: AbortSignal.timeout(10_000),
         method: 'POST',
         headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
         body: new URLSearchParams({
@@ -141,7 +141,7 @@ async function sendOnce(sa, accessToken, token, { title, body, data = {}, url, t
         },
     };
     if (url) message.data.url = String(url).slice(0, 500);
-    const res = await fetch(`${FCM_BASE_URL}/v1/projects/${encodeURIComponent(sa.projectId)}/messages:send`, {
+    const res = await fetch(`${FCM_BASE_URL}/v1/projects/${encodeURIComponent(sa.projectId)}/messages:send`, { signal: AbortSignal.timeout(15_000),
         method: 'POST',
         headers: {
             'Authorization': `Bearer ${accessToken}`,
@@ -203,12 +203,18 @@ async function registerToken({ token, userId, ownerKey, platform } = {}) {
     const o = String(ownerKey || '').trim() || (u ? `web_${u}` : '');
     if (!u) throw new Error('Thiếu userId.');
     // Giới hạn token/user: giữ token mới nhất.
-    const existing = await db.listKv(INDEX_USER_PREFIX + u).catch(() => []);
-    // (listKv(prefix) trả về row đầy đủ; dùng trực tiếp KV của user này kiểm soát số lượng)
     // Lưu KV token
     await db.setKv(TOKEN_PREFIX + t, JSON.stringify({ token: t, userId: u, ownerKey: o, platform: String(platform || 'android'), updatedAt: new Date().toISOString() }));
     await addToIndex(INDEX_USER_PREFIX, u, t);
-    if (o) await addToIndex(INDEX_OWNER_PREFIX, o, t);
+    if (o) {
+        await addToIndex(INDEX_OWNER_PREFIX, o, t);
+        // Giới hạn token/danh tính: giữ 20 token mới nhất.
+        const owned = await readIndex(INDEX_OWNER_PREFIX, o);
+        if (owned.length > MAX_TOKENS_PER_OWNER) {
+            const drop = owned.slice(0, owned.length - MAX_TOKENS_PER_OWNER);
+            for (const tk of drop) await unregisterToken(tk).catch(() => {});
+        }
+    }
     // Giảm bớt token thừa: bảo toàn 10 token mới nhất của user.
     const tokens = await readIndex(INDEX_USER_PREFIX, u);
     if (tokens.length > MAX_TOKENS_PER_USER) {
@@ -353,9 +359,23 @@ async function sendTest(token, { title, body, url } = {}) {
     });
 }
 
+/** Xoá toàn bộ token FCM của 1 user (dùng khi logout). */
+async function unregisterUserTokens(userId) {
+    const u = String(userId || '').trim();
+    if (!u) return 0;
+    const tokens = await readIndex(INDEX_USER_PREFIX, u).catch(() => []);
+    let removed = 0;
+    for (const t of tokens) {
+        try { await unregisterToken(t); removed++; } catch (e) { /* bỏ qua */ }
+    }
+    await db.setKv(INDEX_USER_PREFIX + u, '[]').catch(() => {});
+    return removed;
+}
+
 module.exports = {
     registerToken,
     unregisterToken,
+    unregisterUserTokens,
     sendToUser,
     sendToOwner,
     sendAdminAnnouncement,

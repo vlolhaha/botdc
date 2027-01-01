@@ -96,4 +96,5 @@ CI/CD: nếu muốn deploy APK, đặt `google-services.json` như secret (ví d
 - `android/local.properties` (gitignored) chứa `RELEASE_STORE_FILE`/`RELEASE_STORE_PASSWORD`/`RELEASE_KEY_ALIAS`/`RELEASE_KEY_PASSWORD` — build.gradle tự đọc để ký bản release. Máy không có các biến này sẽ ký tạm bằng debug keystore và cảnh báo trong log (không phải release thật).
 - **SHA-1 release**: `F8:E7:10:78:12:CA:6D:84:50:C2:AF:42:C3:46:40:CB:2A:A0:5C:24` — đăng ký SHA-1 này vào Firebase (Android app) và Google OAuth client để bản release dùng push/login được.
 - `./gradlew assembleRelease` → `app/build/outputs/apk/release/app-release.apk`. Lint vital tắt (`lint { checkReleaseBuilds = false }`) vì tốn RAM trên máy nhỏ; app compile/signature vẫn được kiểm tra.
-- GitHub release: `android-v1.0.0` tại https://github.com/vlolhaha/botdc/releases/tag/android-v1.0.0 (asset là bản release-signed).
+- GitHub release: `android-v1.0.1` tại https://github.com/vlolhaha/botdc/releases/tag/android-v1.0.1 (asset `asynctas-app-v1.0.1.apk`, release-signed). Bản v1.0.0 có bug màn hình trắng khi mở từ icon — đã fix trong v1.0.1.
+- Link tải vĩnh viễn: https://github.com/vlolhaha/botdc/releases/download/android-v1.0.1/asynctas-app-v1.0.1.apk

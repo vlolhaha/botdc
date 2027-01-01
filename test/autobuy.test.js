@@ -7,8 +7,10 @@ const path = require('path');
 // DB tạm để test không ghi vào data/local-db.json (database.js đọc env lúc require).
 const TMP_DB = path.join(os.tmpdir(), `autobuy-test-${process.pid}-${Date.now()}.json`);
 process.env.LOCAL_DB_FILE = TMP_DB;
-delete process.env.AUTOBUY_API_KEY;
-delete process.env.AUTOBUY_URL;
+process.env.AUTOBUY_URL = 'https://autobuy.test';
+process.env.AUTOBUY_API_KEY = 'test-autobuy-key';
+process.env.VMOS_SHARE_URL = 'https://vmos-share.test';
+process.env.VMOS_SHARE_API_KEY = 'test-vmos-share-key';
 
 const autobuy = require('../autobuy');
 
@@ -78,12 +80,12 @@ test('claim: gửi đúng /claim, provider chuẩn hoá, claimProxies và header
         const result = await autobuy.claim({ provider: 'UMOCloud', account: 'a@b.c|pass', claimProxies: 'socks4://1.2.3.4:1080' });
         assert.equal(result.ok, true);
         assert.equal(calls.length, 1);
-        assert.equal(calls[0].url, `${autobuy.DEFAULT_URL}/claim`);
+        assert.equal(calls[0].url, 'https://autobuy.test/claim');
         const body = JSON.parse(calls[0].init.body);
         assert.equal(body.provider, 'umo');
         assert.equal(body.account, 'a@b.c|pass');
         assert.equal(body.claimProxies, 'socks4://1.2.3.4:1080');
-        assert.equal(calls[0].init.headers['x-api-key'], 'sk-asynctas');
+        assert.equal(calls[0].init.headers['x-api-key'], 'test-autobuy-key');
     } finally {
         global.fetch = original;
     }
@@ -94,7 +96,7 @@ test('share: POST /share đúng body/header, VM/VS, trả link từ response', a
     const original = global.fetch;
     global.fetch = async (url, init) => {
         calls.push({ url: String(url), init });
-        if (String(url).includes('thriving-nurturing-production-ee0f9212.up.railway.app')) {
+        if (String(url).includes('vmos-share.test')) {
             return new Response(JSON.stringify({
                 ok: true,
                 shareUrl: 'https://cloud.vmoscloud.com/screen/share/vm_token_123',
@@ -125,9 +127,9 @@ test('share: POST /share đúng body/header, VM/VS, trả link từ response', a
         assert.equal(result.service, 'VSPhone');
         assert.equal(result.link, 'https://cloud.vsphone.com/screen/share/abc123');
         assert.equal(calls.length, 1);
-        assert.equal(calls[0].url, `${autobuy.DEFAULT_URL}/share`);
+        assert.equal(calls[0].url, 'https://autobuy.test/share');
         assert.equal(calls[0].init.method, 'POST');
-        assert.equal(calls[0].init.headers['x-api-key'], 'sk-asynctas');
+        assert.equal(calls[0].init.headers['x-api-key'], 'test-autobuy-key');
         assert.deepEqual(JSON.parse(calls[0].init.body), { provider: 'vs', account: 'a@b.c|pass', shareHours: 12 });
 
         // VM dùng vmos-share service
@@ -136,8 +138,8 @@ test('share: POST /share đúng body/header, VM/VS, trả link từ response', a
         assert.equal(vm.provider, 'vm');
         assert.equal(vm.link, 'https://cloud.vmoscloud.com/screen/share/vm_token_123');
         assert.equal(calls.length, 2);
-        assert.equal(calls[1].url, 'https://thriving-nurturing-production-ee0f9212.up.railway.app/share');
-        assert.equal(calls[1].init.headers['x-api-key'], 'sk-asynctas');
+        assert.equal(calls[1].url, 'https://vmos-share.test/share');
+        assert.equal(calls[1].init.headers['x-api-key'], 'test-vmos-share-key');
         assert.deepEqual(JSON.parse(calls[1].init.body), { account: 'vm@example.com|pw123', hours: 6 });
 
         // CirroPlay đã bị bỏ: share bị từ chối, không gọi mạng.
@@ -207,7 +209,7 @@ test('takeAccount: gọi đúng /reg_umo và parse account', async () => {
     };
     try {
         const result = await autobuy.takeAccount('umo');
-        assert.equal(calls[0], `${autobuy.DEFAULT_URL}/reg_umo`);
+        assert.equal(calls[0], 'https://autobuy.test/reg_umo');
         assert.equal(result.ok, true);
         assert.equal(result.account, 'x@y.com');
         assert.equal(result.userId, 'uid');
@@ -245,7 +247,7 @@ test('provider bb: mapping, giá mặc định 150 và endpoint /reg_bb', async 
     };
     try {
         const result = await autobuy.takeAccount('bb');
-        assert.equal(calls[0], `${autobuy.DEFAULT_URL}/reg_bb`);
+        assert.equal(calls[0], 'https://autobuy.test/reg_bb');
         assert.equal(result.ok, true);
         assert.equal(result.account, 'bb@example.com');
         assert.equal(result.password, 'pass-bb');

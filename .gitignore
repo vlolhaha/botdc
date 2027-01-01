@@ -5,3 +5,24 @@ wgcf-profile.conf
 wireproxy.conf
 bin/
 public/cloud-manager/vendor/
+
+# Secrets & local artifacts (KHÔNG commit — chứa credential thật)
+.env*
+dump.rdb
+.gitingore
+.playwright-mcp/
+vmreg/
+vmos/
+vsphone/
+debug-curl.js
+simple-curl-test.js
+curl-demo.js
+test-meows-curl.js
+meows-api-curl.js
+test.js
+get_meows_cookie.py
+test_*.py
+test_*.js
+opencode.jsonc
+*.jks
+*.keystore

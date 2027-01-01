@@ -10,8 +10,8 @@ fs.mkdirSync(TMP_DIR, { recursive: true });
 process.env.LOCAL_DB_FILE = TMP_DB;
 process.env.NODE_ENV = 'test';
 delete process.env.DISCORD_OAUTH_REDIRECT;
-delete process.env.DISCORD_CLIENT_ID;
-delete process.env.DISCORD_CLIENT_SECRET;
+process.env.DISCORD_CLIENT_ID = 'client-id';
+process.env.DISCORD_CLIENT_SECRET = 'client-secret';
 
 const express = require('express');
 const web = require('../web');
@@ -56,7 +56,7 @@ test('GET /api/auth/discord: redirect_uri lấy từ host hiện tại (web.js t
     assert.match(setCookie, /SameSite=Lax/i);
     assert.match(setCookie, /Path=\/api\/auth\/discord/i);
     // Không lộ secret trong URL authorize.
-    assert.equal(location.toString().includes(oauth.DEFAULT_CLIENT_SECRET), false);
+    assert.equal(location.toString().includes(process.env.DISCORD_CLIENT_SECRET), false);
 });
 
 test('callback từ chối khi state không khớp cookie oauth_state (chống login CSRF)', async () => {

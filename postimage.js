@@ -5,9 +5,9 @@
  */
 const crypto = require('crypto');
 
-const POSTIMAGE_KEY = '54ffba772e56e2201c7adab18edc5989';
-const POSTIMAGE_O = '2b819584285c102318568238c7d4a4c7';
-const POSTIMAGE_M = '59c2ad4b46b0c1e12d5703302bff0120';
+const POSTIMAGE_KEY = String(process.env.POSTIMAGE_API_KEY || '').trim();
+const POSTIMAGE_O = String(process.env.POSTIMAGE_O || '').trim();
+const POSTIMAGE_M = String(process.env.POSTIMAGE_M || '').trim();
 const UPLOAD_URL = 'https://api.postimage.org/1/upload';
 const MAX_BYTES = 5 * 1024 * 1024; // tối đa 5MB
 
@@ -48,6 +48,7 @@ async function uploadImageDataUrl(dataUrl, { filename } = {}) {
     if (buffer.length > MAX_BYTES) throw new Error('Ảnh tối đa 5MB.');
     const name = String(filename || `image-${Date.now()}.${EXT_BY_MIME[mime] || 'jpg'}`).slice(0, 120);
 
+    if (!POSTIMAGE_KEY) throw new Error('Dịch vụ lưu ảnh chưa được cấu hình (POSTIMAGE_API_KEY).');
     const fd = new FormData();
     fd.append('file', new Blob([buffer], { type: mime }), name);
     fd.append('key', POSTIMAGE_KEY);

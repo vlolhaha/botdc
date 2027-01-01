@@ -19,10 +19,6 @@ object PushRegistrar {
 
     fun registerCurrentToken(context: Context) {
         val prefs = prefs(context)
-        if (prefs.getString(LAST_TOKEN, null) != null && prefs.getString(LAST_TOKEN, null)?.isNotBlank() == true) {
-            // Token cũ: chỉ làm mới khi cần (xem onNewToken).
-            // Nhưng vẫn đăng ký lần đầu sau khi app bật lại (cookie có thể thiếu).
-        }
         try {
             FirebaseMessaging.getInstance().token.addOnSuccessListener { token ->
                 if (token.isNullOrBlank()) return@addOnSuccessListener
@@ -81,6 +77,8 @@ object PushRegistrar {
             val conn = url.openConnection() as HttpURLConnection
             conn.requestMethod = "POST"
             conn.doOutput = true
+            conn.connectTimeout = 10_000
+            conn.readTimeout = 10_000
             conn.setRequestProperty("Content-Type", "application/json")
             conn.setRequestProperty("Cookie", "asynctas_session=$cookie")
             conn.outputStream.use { it.write("{\"token\":\"$token\"}".toByteArray(Charsets.UTF_8)) }

@@ -425,7 +425,10 @@ async function reserveCoins(ownerKey, reserveCost) {
 async function settleCoins(ownerKey, reserveCost, actualTokens) {
     const actualCost = costForTokens(actualTokens);
     const diff = actualCost - reserveCost;
-    if (diff !== 0) await db.updateCoins(ownerKey, -diff).catch(() => {});
+    if (diff !== 0) {
+        if (diff > 0) console.error(`[ai-router] thu vượt tiền cọc ${diff} xu (owner ${ownerKey}) — RPC clamp floor-0 có thể nuốt phần này`);
+        await db.updateCoins(ownerKey, -diff).catch(() => {});
+    }
     return actualCost;
 }
 
@@ -447,6 +450,8 @@ function rateLimitOk(ownerKey) {
     }
     bucket.push(now);
     rateBuckets.set(ownerKey, bucket);
+    // Dọn key rỗng để Map không phình vô hạn theo số ownerKey.
+    if (bucket.length === 0) rateBuckets.delete(ownerKey);
     return true;
 }
 
@@ -591,10 +596,10 @@ async function chatCompletions(req, res) {
     }
 
     if (!wantsStream) {
-        clearTimeout(timer);
         let data = null;
         try { data = await upstreamRes.json(); } catch (e) {
             await refundReserve(ownerKey, reserveCost);
+            clearTimeout(timer);
             return res.status(502).json({ error: { message: 'Provider trả về dữ liệu không đọc được.', type: 'upstream_error', code: 'upstream_bad_json' } });
         }
         const usage = data && data.usage ? data.usage : null;
@@ -613,9 +618,11 @@ async function chatCompletions(req, res) {
             await refundReserve(ownerKey, reserveCost);
             await bumpUsage(ownerKey, { requests: 1, toolCalls }, true);
         }
+        clearTimeout(timer);
         return res.json(data);
     }
 
+    req.on('close', () => { try { ctrl.abort(); } catch (e) { /* đã đóng */ } });
     // ---- Stream (SSE passthrough + đếm token) ----
     res.status(200);
     res.set('Content-Type', 'text/event-stream; charset=utf-8');

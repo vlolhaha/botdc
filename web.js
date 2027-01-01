@@ -990,6 +990,10 @@ async function enforceTotp(res, user, rawCode) {
  * Trả false và tự gửi response nếu từ chối; true nếu được tiếp tục.
  */
 async function enforceTwoFactor(res, user, rawCode, rawPin) {
+    if (!rateLimit(`2fa:${user.id}`, 10, 5 * 60 * 1000)) {
+        res.status(429).json({ error: 'Quá nhiều lần thử, vui lòng đợi ít phút.' });
+        return false;
+    }
     if (!(await enforceTotp(res, user, rawCode))) return false;
     if (!(await pin2fa.hasPin(user.id))) return true;
     const pin = String(rawPin == null ? '' : rawPin);
@@ -1537,9 +1541,11 @@ router.post('/api/auth/forgot/verify', ah(async (req, res) => {
 }));
 
 router.post('/api/auth/logout', ah(async (req, res) => {
+    const userId = req.webUser && req.webUser.id;
     if (req.sessionId) await db.deleteWebSession(req.sessionId);
     clearSessionCookie(res);
-    hook('web:user:logout', { id: req.webUser && req.webUser.id });
+    hook('web:user:logout', { id: userId });
+    if (userId) push.unregisterUserTokens(userId).catch(e => console.error('[push] unregister lúc logout lỗi:', e.message));
     res.json({ ok: true });
 }));
 
@@ -4377,7 +4383,18 @@ router.post('/api/push/register', requireAuth, ah(async (req, res) => {
 
 router.post('/api/push/unregister', requireAuth, ah(async (req, res) => {
     const body = req.body && typeof req.body === 'object' ? req.body : {};
-    await push.unregisterToken(String(body.token || '')).catch(() => {});
+    const token = String(body.token || '').trim();
+    if (token) {
+        // Chỉ owner của token được gỡ (chống gỡ token người khác).
+        const raw = await db.getKv('fcm:token:' + token).catch(() => null);
+        let rec = null;
+        try { rec = raw ? JSON.parse(raw) : null; } catch (e) { rec = null; }
+        const ownerId = req.webUser && req.webUser.id;
+        if (rec && rec.userId && ownerId && String(rec.userId) !== String(ownerId)) {
+            return res.status(403).json({ error: 'Không thể gỡ thiết bị của người khác.' });
+        }
+        await push.unregisterToken(token).catch(() => {});
+    }
     res.json({ ok: true });
 }));
 
@@ -6272,9 +6289,9 @@ router.get('/api/debug/github', requireAdmin, ah(async (req, res) => {
 
 // ==================== LỖI ====================
 router.use((err, req, res, next) => {
-    console.error('[web] lỗi:', err.message);
+    console.error('[web] lỗi 500:', err.message);
     if (res.headersSent) return next(err);
-    res.status(500).json({ error: err.message || 'Lỗi server.' });
+    res.status(500).json({ error: 'Lỗi server, vui lòng thử lại.' });
 });
 
 /**

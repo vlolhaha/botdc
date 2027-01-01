@@ -6,7 +6,7 @@
 const crypto = require('crypto');
 
 const BASE32 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
-const STEP_SECONDS = 15;
+const STEP_SECONDS = 30; // chuẩn TOTP (Google Authenticator/Authy...); otpauth URI dùng period=30
 const WINDOW = 1; // chấp nhận mã của kỳ trước/sau để bù sai lệch đồng hồ
 const LOCK_MS = 15 * 60 * 1000;
 const MAX_ATTEMPTS = 3;

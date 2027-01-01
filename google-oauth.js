@@ -76,7 +76,7 @@ async function consumeState(state) {
     let raw = null;
     try { raw = await db.getKv(key); } catch (e) { raw = null; }
     if (!raw) return false;
-    try { await db.setKv(key, ''); } catch (e) { /* vẫn coi là đã dùng */ }
+    try { await db.deleteKv(key); } catch (e) { /* vẫn coi là đã dùng */ }
     try {
         const parsed = JSON.parse(raw);
         return Date.now() - Number(parsed.at || 0) <= STATE_TTL_MS;
@@ -126,6 +126,7 @@ async function fetchUser(accessToken) {
     if (!res.ok) throw new Error(`Google user lỗi HTTP ${res.status}`);
     const data = await res.json();
     if (!data || !data.sub) throw new Error('Google không trả user.');
+    if (data.email_verified === false) throw new Error('Email Google chưa được xác minh.');
     return {
         id: String(data.sub),
         name: String(data.name || ''),

@@ -50,10 +50,6 @@ async function getRaw(slug) {
     }
 }
 
-async function slugTaken(slug) {
-    return !!(await getRaw(slug));
-}
-
 async function saveIndex(key, slugs) {
     await db.setKv(INDEX_PREFIX + key, JSON.stringify(slugs.slice(-MAX_NOTES_PER_USER)));
 }
@@ -104,32 +100,8 @@ async function createNote({ title, content, customSlug }, webUser) {
         throw new Error(`Bạn đã tạo tối đa ${MAX_NOTES_PER_USER} notepad.`);
     }
 
-    let slug = String(customSlug || '').trim().toLowerCase();
-    const wantedCustom = slug.length > 0;
-    if (wantedCustom) {
-        if (!CUSTOM_SLUG_RE.test(slug)) {
-            throw new Error('Endpoint tuỳ chỉnh chỉ gồm a-z, 0-9, "-", "_", 3-32 ký tự.');
-        }
-        if (await slugTaken(slug)) {
-            throw new Error('Endpoint này đã có người dùng, thử tên khác.');
-        }
-    } else {
-        for (let attempt = 0; attempt < 8; attempt++) {
-            slug = randomSlug();
-            if (!(await slugTaken(slug))) break;
-            if (attempt === 7) throw new Error('Không tạo được link, thử lại.');
-        }
-    }
-
-    let debit = null;
-    if (wantedCustom) {
-        debit = await db.tryDebitSpendable(key, CUSTOM_SLUG_COST);
-        if (!debit.ok) {
-            throw new Error(`Endpoint tuỳ chỉnh tốn ${CUSTOM_SLUG_COST} xu (hiện có ${debit.spendable} xu). Bỏ trống để tạo link ngẫu nhiên miễn phí.`);
-        }
-    }
-
-    const note = {
+    const wantedCustom = String(customSlug || '').trim().length > 0;
+    const baseNote = (slug) => ({
         slug,
         title: cleanTitle,
         content: cleanContent,
@@ -138,11 +110,44 @@ async function createNote({ title, content, customSlug }, webUser) {
         ownerKey: key,
         createdAt: nowIso(),
         updatedAt: nowIso(),
-    };
+    });
+
+    // Claim nguyên tử: key tồn tại (không rỗng) mới free. Không ai khác kịp chen vào.
+    let slug = null;
+    let note = null;
+    if (wantedCustom) {
+        slug = String(customSlug || '').trim().toLowerCase();
+        if (!CUSTOM_SLUG_RE.test(slug)) {
+            throw new Error('Endpoint tuỳ chỉnh chỉ gồm a-z, 0-9, "-", "_", 3-32 ký tự.');
+        }
+        note = baseNote(slug);
+        if (!(await db.insertKvExclusive(NOTE_PREFIX + slug, JSON.stringify(note)))) {
+            throw new Error('Endpoint này đã có người dùng, thử tên khác.');
+        }
+    } else {
+        for (let attempt = 0; attempt < 8; attempt++) {
+            slug = randomSlug();
+            note = baseNote(slug);
+            if (await db.insertKvExclusive(NOTE_PREFIX + slug, JSON.stringify(note))) break;
+            note = null;
+            if (attempt === 7) throw new Error('Không tạo được link, thử lại.');
+        }
+    }
+    if (!slug) throw new Error('Không tạo được link, thử lại.');
+
+    let debit = null;
+    if (wantedCustom) {
+        debit = await db.tryDebitSpendable(key, CUSTOM_SLUG_COST);
+        if (!debit.ok) {
+            await db.deleteKv(NOTE_PREFIX + slug).catch(() => {});
+            throw new Error(`Endpoint tuỳ chỉnh tốn ${CUSTOM_SLUG_COST} xu (hiện có ${debit.spendable} xu). Bỏ trống để tạo link ngẫu nhiên miễn phí.`);
+        }
+    }
     try {
-        await db.setKv(NOTE_PREFIX + slug, JSON.stringify(note));
+        // note đã được ghi nguyên tử lúc claim (insertKvExclusive)
         await saveIndex(key, [...mine, slug]);
     } catch (e) {
+        await db.deleteKv(NOTE_PREFIX + slug).catch(() => {});
         if (debit) await db.creditSpent(key, debit).catch(() => {});
         throw new Error('Không lưu được note, thử lại.');
     }

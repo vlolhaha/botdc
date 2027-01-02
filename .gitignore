@@ -18,7 +18,6 @@ debug-curl.js
 simple-curl-test.js
 curl-demo.js
 test-meows-curl.js
-meows-api-curl.js
 test.js
 get_meows_cookie.py
 test_*.py

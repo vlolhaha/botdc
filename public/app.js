@@ -9145,8 +9145,29 @@ $('#notepad-save-btn')?.addEventListener('click', async () => {
 });
 // ==================== AI API ====================
 // Gateway OpenAI-compatible: /v1/models, /v1/chat/completions (Bearer ask-...).
-// Model ở client dạng "A/<model-id>". Giá: 1000 xu / 2M token.
+// Model ở client dạng "A/<model-id>". Giá mặc định 1000 xu / 2M token (admin chỉnh được theo provider/model).
 state.ai = { overview: null, providers: [] };
+
+function setAiTab(name) {
+  const tabs = $$('#view-ai .ai-tab');
+  const panels = $$('#view-ai .ai-tab-panel');
+  let found = false;
+  tabs.forEach(btn => {
+    // Tab bị ẩn (vd Provider với non-admin) không tính là "có".
+    const active = btn.dataset.aiTab === name && !btn.classList.contains('hidden');
+    if (active) found = true;
+    btn.classList.toggle('active', active);
+    btn.setAttribute('aria-selected', active ? 'true' : 'false');
+  });
+  if (!found) name = 'keys'; // tab không tồn tại (vd: provider khi không phải admin) -> về API key
+  panels.forEach(panel => {
+    panel.classList.toggle('hidden', panel.dataset.aiPanel !== name);
+  });
+}
+
+$$('#view-ai .ai-tab').forEach(btn => btn.addEventListener('click', () => setAiTab(btn.dataset.aiTab)));
+
+$('#ai-models-refresh')?.addEventListener('click', () => loadAiView());
 
 async function loadAiView() {
   const list = $('#ai-key-list');
@@ -9176,7 +9197,7 @@ async function loadAiView() {
     if (box) {
       const models = data.models || [];
       box.innerHTML = models.length
-        ? models.map(m => `<span class="ai-model-chip">${esc(m.id)}</span>`).join('')
+        ? models.map(m => `<span class="ai-model-chip">${esc(m.id)}${m.pricePer2M !== undefined ? `<span class="ai-model-price">${esc(String(m.pricePer2M))} xu/2M</span>` : ''}</span>`).join('')
         : `<span class="muted">${esc(t('ai.modelsEmpty'))}</span>`;
     }
   } catch (e) { /* danh sách model là phụ, bỏ qua lỗi */ }
@@ -9275,11 +9296,17 @@ function deleteAiKey(id) {
 // ---- Admin: quản trị provider ----
 function aiProviderFormModal({ title, submitLabel, provider, onSubmit }) {
   const body = document.createElement('div');
+  const tails = provider && Array.isArray(provider.apiKeysTails) ? provider.apiKeysTails : [];
+// Chỉ hiện giá override; provider chưa override giá thì để trống (về mặc định 1000)
+  const priceValue = provider && provider.priceOverridden && Number.isFinite(Number(provider.pricePer2M)) ? String(provider.pricePer2M) : '';
   body.innerHTML = `
     <label>${esc(t('ai.providerName'))}<input id="ai-pm-name" maxlength="80" autocomplete="off" value="${esc(provider ? provider.name : '')}" /></label>
     <label>${esc(t('ai.providerBaseUrl'))}<input id="ai-pm-baseurl" maxlength="500" autocomplete="off" placeholder="https://api.openai.com/v1" value="${esc(provider ? provider.baseUrl : '')}" /></label>
-    <label>${esc(t('ai.providerApiKey'))}<input id="ai-pm-apikey" type="password" autocomplete="new-password" placeholder="${esc(t('ai.providerApiKeyHint'))}" /></label>
-    <p class="muted">${esc(t('ai.providerApiKeyHint'))}</p>`;
+    <label>${esc(t('ai.providerApiKeys'))}<textarea id="ai-pm-apikeys" class="ai-keys-textarea" rows="4" autocomplete="new-password" spellcheck="false" placeholder="sk-...&#10;sk-..."></textarea></label>
+    ${tails.length ? `<p class="muted">${esc(t('ai.providerKeysCurrent', { count: tails.length, tails: tails.map(x => '••••' + x).join(' ') }))}</p>` : ''}
+    <p class="muted">${esc(provider ? t('ai.providerKeysEditHint') : t('ai.providerKeysHint'))}</p>
+    <label>${esc(t('ai.providerPrice'))}<input id="ai-pm-price" type="number" min="0" max="1000000000" step="1" inputmode="numeric" autocomplete="off" placeholder="1000" value="${esc(priceValue)}" /></label>
+    <p class="muted">${esc(t('ai.providerPriceHint'))}</p>`;
   openModal({
     title,
     body,
@@ -9287,10 +9314,12 @@ function aiProviderFormModal({ title, submitLabel, provider, onSubmit }) {
       { label: submitLabel, className: 'btn-primary', onClick: async (btn) => {
           const name = (body.querySelector('#ai-pm-name')?.value || '').trim();
           const baseUrl = (body.querySelector('#ai-pm-baseurl')?.value || '').trim();
-          const apiKey = (body.querySelector('#ai-pm-apikey')?.value || '').trim();
+          const apiKeysRaw = (body.querySelector('#ai-pm-apikeys')?.value || '').trim();
+          const priceRaw = (body.querySelector('#ai-pm-price')?.value || '').trim();
+          const apiKeys = apiKeysRaw ? apiKeysRaw.split('\n').map(s => s.trim()).filter(Boolean) : (provider ? undefined : []);
           if (btn) btn.disabled = true;
           try {
-            await onSubmit({ name, baseUrl, apiKey });
+            await onSubmit({ name, baseUrl, apiKeys, pricePer2M: priceRaw === '' ? null : priceRaw });
             closeModal();
             await loadAiView();
           } catch (err) {
@@ -9308,8 +9337,8 @@ $('#ai-admin-add-provider')?.addEventListener('click', () => {
     title: t('ai.adminAddProvider'),
     submitLabel: t('ai.providerCreate'),
     provider: null,
-    onSubmit: async ({ name, baseUrl, apiKey }) => {
-      await api('/api/admin/ai/providers', { method: 'POST', body: JSON.stringify({ name, baseUrl, apiKey }) });
+    onSubmit: async ({ name, baseUrl, apiKeys, pricePer2M }) => {
+      await api('/api/admin/ai/providers', { method: 'POST', body: JSON.stringify({ name, baseUrl, apiKeys, pricePer2M }) });
       toast(t('ai.providerCreate'), 'ok');
     },
   });
@@ -9326,13 +9355,19 @@ function renderAiProviders() {
   box.innerHTML = providers.map(p => {
     const hidden = p.hidden || [];
     const models = p.models || [];
+    const modelPrices = p.modelPrices || {};
+    const priceOf = (m) => (Object.prototype.hasOwnProperty.call(modelPrices, m) ? modelPrices[m] : p.pricePer2M);
     const modelChips = models.length
-      ? models.map(m => `<span class="ai-model-chip">${esc(m)}<button class="ai-model-hide" type="button" data-ai-hide-model="${esc(m)}" data-provider-id="${esc(p.id)}" title="${esc(t('ai.modelsHide'))}" aria-label="${esc(t('ai.modelsHide'))}">×</button></span>`).join('')
+      ? models.map(m => `<span class="ai-model-chip">${esc(m)}<span class="ai-model-price">${esc(String(priceOf(m)))} xu/2M</span><button class="ai-model-edit-price" type="button" data-ai-price-model="${esc(m)}" data-provider-id="${esc(p.id)}" title="${esc(t('ai.modelPriceEdit'))}" aria-label="${esc(t('ai.modelPriceEdit'))}">✎</button><button class="ai-model-hide" type="button" data-ai-hide-model="${esc(m)}" data-provider-id="${esc(p.id)}" title="${esc(t('ai.modelsHide'))}" aria-label="${esc(t('ai.modelsHide'))}">×</button></span>`).join('')
       : `<span class="muted">${esc(t('ai.providerNoModels'))}</span>`;
     const hiddenChips = hidden.length
       ? `<div class="ai-provider-hidden"><span class="muted">${esc(t('ai.modelsHidden'))}:</span> ${hidden.map(m => `<span class="ai-model-chip hidden-chip">${esc(m)}<button class="ai-model-show" type="button" data-ai-show-model="${esc(m)}" data-provider-id="${esc(p.id)}" title="${esc(t('ai.modelsShow'))}" aria-label="${esc(t('ai.modelsShow'))}">↺</button></span>`).join(' ')}</div>`
       : '';
-    const keyInfo = p.hasApiKey ? t('ai.providerKeySet', { tail: p.apiKeyTail || '' }) : t('ai.providerKeyMissing');
+    const keyInfo = (p.apiKeysCount || 0) > 0
+      ? t('ai.providerKeysCount', { count: p.apiKeysCount })
+      : t('ai.providerKeyMissing');
+    const tailsInfo = Array.isArray(p.apiKeysTails) && p.apiKeysTails.length ? p.apiKeysTails.map(x => '••••' + x).join(' ') : '';
+    const priceInfo = t('ai.providerPriceInfo', { price: p.pricePer2M !== undefined && p.pricePer2M !== null ? p.pricePer2M : 1000 });
     const fetchError = p.fetchError ? `<div class="ai-provider-error">${esc(t('ai.providerFetchError', { error: p.fetchError }))}</div>` : '';
     return `
     <div class="ai-provider">
@@ -9341,6 +9376,8 @@ function renderAiProviders() {
           <b>${esc(p.name)}</b>
           <span class="muted mono">${esc(p.baseUrl)}</span>
           <span class="muted">${esc(t('ai.providerModels', { count: models.length }))} · ${esc(keyInfo)}</span>
+          <span class="ai-provider-price">${esc(priceInfo)}</span>
+          ${tailsInfo ? `<span class="muted mono">${esc(tailsInfo)}</span>` : ''}
         </div>
         <div class="ai-provider-actions">
           <button class="btn btn-ghost btn-sm" type="button" data-ai-refresh="${esc(p.id)}" title="${esc(t('ai.providerRefresh'))}" aria-label="${esc(t('ai.providerRefresh'))}">${icon('refresh', 15)}</button>
@@ -9353,6 +9390,7 @@ function renderAiProviders() {
       ${hiddenChips}
       <form class="ai-provider-manual" data-provider-id="${esc(p.id)}">
         <input name="modelId" data-i18n-placeholder="ai.modelsManualPlaceholder" placeholder="model-id" autocomplete="off" maxlength="200" />
+        <input name="pricePer2M" type="number" min="0" max="1000000000" step="1" inputmode="numeric" autocomplete="off" data-i18n-placeholder="ai.modelPricePlaceholder" placeholder="Giá / 2M (trống = theo provider)" title="${esc(t('ai.modelPriceEdit'))}" />
         <button class="btn btn-soft btn-sm" type="submit">${icon('plus', 14)}<span>${esc(t('ai.modelsManualButton'))}</span></button>
       </form>
     </div>`;
@@ -9362,6 +9400,7 @@ function renderAiProviders() {
   $$('[data-ai-delete-provider]', box).forEach(btn => btn.addEventListener('click', () => deleteAiProvider(btn.dataset.aiDeleteProvider)));
   $$('[data-ai-hide-model]', box).forEach(btn => btn.addEventListener('click', () => toggleAiModel(btn, 'hide')));
   $$('[data-ai-show-model]', box).forEach(btn => btn.addEventListener('click', () => toggleAiModel(btn, 'show')));
+  $$('[data-ai-price-model]', box).forEach(btn => btn.addEventListener('click', () => openModelPriceModal(btn.dataset.providerId, btn.dataset.aiPriceModel)));
   $$('.ai-provider-manual', box).forEach(form => form.addEventListener('submit', (e) => {
     e.preventDefault();
     addManualAiModel(form);
@@ -9388,9 +9427,9 @@ function editAiProvider(id) {
     title: t('ai.providerEdit'),
     submitLabel: t('ai.providerSave'),
     provider,
-    onSubmit: async ({ name, baseUrl, apiKey }) => {
-      const body = { name, baseUrl };
-      if (apiKey) body.apiKey = apiKey; // để trống = giữ nguyên key cũ
+    onSubmit: async ({ name, baseUrl, apiKeys, pricePer2M }) => {
+      const body = { name, baseUrl, pricePer2M };
+      if (apiKeys !== undefined) body.apiKeys = apiKeys; // để trống textarea = giữ nguyên key cũ
       await api(`/api/admin/ai/providers/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify(body) });
       toast(t('ai.providerSave'), 'ok');
     },
@@ -9434,20 +9473,76 @@ async function toggleAiModel(btn, action) {
 
 async function addManualAiModel(form) {
   const input = form.querySelector('input[name="modelId"]');
+  const priceInput = form.querySelector('input[name="pricePer2M"]');
   const modelId = (input?.value || '').trim();
+  const pricePer2M = (priceInput?.value || '').trim();
   const providerId = form.dataset.providerId;
   const btn = form.querySelector('button[type="submit"]');
   if (!modelId || !providerId) return;
   if (btn) btn.disabled = true;
   try {
-    await api(`/api/admin/ai/providers/${encodeURIComponent(providerId)}/models`, { method: 'POST', body: JSON.stringify({ modelId }) });
+    const body = { modelId };
+    if (pricePer2M !== '') body.pricePer2M = pricePer2M;
+    await api(`/api/admin/ai/providers/${encodeURIComponent(providerId)}/models`, { method: 'POST', body: JSON.stringify(body) });
     if (input) input.value = '';
+    if (priceInput) priceInput.value = '';
     loadAiView();
   } catch (err) {
     toast(err.message || t('ai.modelsManualAdd'), 'error');
   } finally {
     if (btn) btn.disabled = false;
   }
+}
+
+function openModelPriceModal(providerId, modelId) {
+  const provider = (state.ai.providers || []).find(p => p.id === providerId);
+  if (!provider || !modelId) return;
+  const modelPrices = provider.modelPrices || {};
+  const hasOverride = Object.prototype.hasOwnProperty.call(modelPrices, modelId);
+  const current = hasOverride ? modelPrices[modelId] : '';
+  const providerPrice = provider.pricePer2M !== undefined && provider.pricePer2M !== null ? provider.pricePer2M : 1000;
+  const body = document.createElement('div');
+  body.innerHTML = `
+    <label>${esc(t('ai.modelPriceLabel', { model: modelId }))}<input id="ai-mp-price" type="number" min="0" max="1000000000" step="1" inputmode="numeric" autocomplete="off" placeholder="${esc(String(providerPrice))}" value="${esc(current === '' ? '' : String(current))}" /></label>
+    <p class="muted">${esc(t('ai.modelPriceHint', { price: providerPrice }))}</p>`;
+  openModal({
+    title: t('ai.modelPriceTitle'),
+    body,
+    actions: [
+      { label: t('ai.providerSave'), className: 'btn-primary', onClick: async (btn) => {
+          const raw = (body.querySelector('#ai-mp-price')?.value || '').trim();
+          if (btn) btn.disabled = true;
+          try {
+            await api(`/api/admin/ai/providers/${encodeURIComponent(providerId)}/models/price`, {
+              method: 'POST',
+              body: JSON.stringify({ modelId, pricePer2M: raw === '' ? null : raw }),
+            });
+            toast(t('ai.modelPriceSaved'), 'ok');
+            closeModal();
+            await loadAiView();
+          } catch (err) {
+            toast(err.message || t('ai.modelPriceTitle'), 'error');
+            if (btn) btn.disabled = false;
+          }
+        } },
+      ...(hasOverride ? [{ label: t('ai.modelPriceClear'), className: 'btn-soft', onClick: async (btn) => {
+          if (btn) btn.disabled = true;
+          try {
+            await api(`/api/admin/ai/providers/${encodeURIComponent(providerId)}/models/price`, {
+              method: 'POST',
+              body: JSON.stringify({ modelId, pricePer2M: null }),
+            });
+            toast(t('ai.modelPriceSaved'), 'ok');
+            closeModal();
+            await loadAiView();
+          } catch (err) {
+            toast(err.message || t('ai.modelPriceTitle'), 'error');
+            if (btn) btn.disabled = false;
+          }
+        } }] : []),
+      { label: t('shop.close'), className: 'btn-soft', onClick: () => closeModal() },
+    ],
+  });
 }
 
 // ============ APK promo (chỉ Android; ẩn 2h hoặc ẩn vĩnh viễn) ============

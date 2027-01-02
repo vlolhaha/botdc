@@ -3741,8 +3741,25 @@ body.admin-mode .sidebar-brand-texts { display: flex; flex-direction: column; ga
 .ai-model-show { color: var(--accent, #39f58a); }
 .ai-provider-hidden { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin: 6px 0; font-size: 12px; }
 .ai-provider-error { margin: 8px 0; padding: 8px 10px; border-radius: 10px; border: 1px solid rgba(255,141,141,.4); background: rgba(255,141,141,.08); color: #ffb0b0; font-size: 12px; }
-.ai-provider-manual { display: flex; gap: 8px; margin-top: 8px; }
+.ai-provider-manual { display: flex; gap: 8px; margin-top: 8px; flex-wrap: wrap; }
 .ai-provider-manual input { flex: 1; min-width: 0; }
+.ai-provider-manual input[name="pricePer2M"] { flex: 0 0 150px; }
+/* Tabs bên trong trang AI (API key | Model list | Usage | Provider) */
+.ai-tabs { display: flex; gap: 6px; flex-wrap: wrap; margin: 0 0 14px; border-bottom: 1px solid var(--border); padding-bottom: 10px; }
+.ai-tab { display: inline-flex; align-items: center; gap: 7px; padding: 8px 16px; border-radius: 10px; border: 1px solid transparent; background: transparent; color: var(--muted); cursor: pointer; font-size: 13px; font-weight: 600; transition: background .15s, color .15s, border-color .15s; }
+.ai-tab:hover { background: rgba(255,255,255,.05); color: var(--text, #e8eefc); }
+.ai-tab.active { background: rgba(57,245,138,.12); border-color: rgba(57,245,138,.4); color: var(--accent, #39f58a); }
+.ai-tab-panel.hidden { display: none; }
+.ai-models-block { margin-top: 10px; }
+.ai-models-block .ai-model-chip b { font-weight: 600; }
+.ai-model-price { color: var(--muted); font-size: 10.5px; margin-left: 4px; }
+.ai-model-edit-price { cursor: pointer; background: transparent; border: none; color: #8ecbff; font-size: 12px; line-height: 1; padding: 0 2px; }
+.ai-provider-price { color: var(--accent, #39f58a); font-size: 11px; }
+.ai-keys-textarea { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12.5px; min-height: 88px; resize: vertical; }
+@media (max-width: 640px) {
+  .ai-tabs { gap: 4px; }
+  .ai-tab { padding: 7px 12px; font-size: 12px; }
+}
 @media (max-width: 640px) {
   .ai-usage-grid { grid-template-columns: repeat(3, 1fr); gap: 6px; }
   .ai-stat b { font-size: 16px; }

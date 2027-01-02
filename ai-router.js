@@ -6,9 +6,11 @@
  *            GET  /v1/models
  *
  * - Model ở client là "A/<model-id>"; router gỡ tiền tố "A/" và tìm provider sở hữu model đó.
- * - Provider quản lý trong admin (KV): name, baseUrl (OpenAI-compatible), apiKey, models[],
+ * - Provider quản lý trong admin (KV): name, baseUrl (OpenAI-compatible), apiKeys[] (nhiều key,
+ *   xoay vòng + tự thử key khác khi key lỗi), pricePer2M, modelPrices{}, models[],
  *   hidden[], manual[]. Xoá model => ẩn khỏi /v1/models và không dùng được.
- * - Tính phí: 1000 xu / 2.000.000 token  =  1 xu / 2.000 token.
+ * - Tính phí: mặc định 1000 xu / 2.000.000 token, admin chỉnh được theo provider
+ *   và override theo từng model.
  * - Usage theo ownerKey (discord_id hoặc web_<id>): input/output/cache/total/requests/toolCalls.
  * - Lỗi trả về dạng dễ hiểu của router, KHÔNG trả lỗi gốc của provider.
  */
@@ -24,7 +26,11 @@ const TODAY_USAGE_PREFIX = 'ai:usage:day:';
 const KEY_USAGE_PREFIX = 'ai:keyusage:';
 
 const MAX_KEYS_PER_USER = 10;
-const COST_TOKEN_DIVISOR = 2000; // 1 xu / 2000 token
+const DEFAULT_PRICE_PER_2M = 1000;  // xu / 2.000.000 token (mặc định, admin chỉnh được)
+const COST_TOKEN_TOKENS = 2_000_000;
+const MAX_PROVIDER_KEYS = 20;   // tối đa 20 API key/provider
+const MAX_PRICE_PER_2M = 1_000_000_000;
+const COST_TOKEN_DIVISOR = 2000; // 1000 xu / 2000 token (giữ cho tương thích ngược)
 const MIN_BALANCE_TO_CALL = 1;   // cần >= 1 xu để gọi
 const UPSTREAM_TIMEOUT_MS = 120 * 1000;
 const FETCH_MODELS_TIMEOUT_MS = 15 * 1000;
@@ -51,6 +57,72 @@ function nowIso() {
     return new Date().toISOString();
 }
 
+/** Giá xu / 2M token: số nguyên 0..MAX_PRICE_PER_2M; null/'' => mặc định. */
+function sanitizePrice(value, { allowDefault = false } = {}) {
+    if (value === undefined) return allowDefault ? DEFAULT_PRICE_PER_2M : undefined;
+    if (value === null || String(value).trim() === '') {
+        return allowDefault ? DEFAULT_PRICE_PER_2M : null; // null = xoá override
+    }
+    const n = Number(value);
+    if (!Number.isFinite(n) || n < 0 || n > MAX_PRICE_PER_2M) {
+        throw new Error(`Giá phải là số từ 0 đến ${MAX_PRICE_PER_2M} xu.`);
+    }
+    return Math.floor(n);
+}
+
+/** Chuẩn hoá danh sách API key: trim, bỏ rỗng, dedupe, giới hạn số lượng + độ dài. */
+function sanitizeApiKeys(value) {
+    let list = Array.isArray(value) ? value : (value === undefined || value === null ? [] : String(value).split(/\r?\n/));
+    const out = [];
+    const seen = new Set();
+    for (const raw of list) {
+        const k = String(raw || '').trim().slice(0, 2048);
+        if (!k || seen.has(k)) continue;
+        seen.add(k);
+        out.push(k);
+        if (out.length >= MAX_PROVIDER_KEYS) break;
+    }
+    return out;
+}
+
+function sanitizeModelPrices(value) {
+    const out = {};
+    if (!value || typeof value !== 'object') return out;
+    for (const [modelId, price] of Object.entries(value)) {
+        const id = String(modelId || '').trim().slice(0, 200);
+        if (!id) continue;
+        const p = sanitizePrice(price);
+        if (p !== undefined && p !== null) out[id] = p;
+    }
+    return out;
+}
+
+/**
+ * Chuẩn hoá bản ghi provider đọc từ KV (migration apiKey đơn -> apiKeys[]).
+ * Không ghi lại KV ở đây; lần save kế tiếp sẽ lưu bản đã chuẩn hoá.
+ */
+function normalizeProvider(p) {
+    if (!p || typeof p !== 'object') return p;
+    if (!Array.isArray(p.apiKeys)) {
+        p.apiKeys = p.apiKey ? sanitizeApiKeys([p.apiKey]) : [];
+    } else {
+        p.apiKeys = sanitizeApiKeys(p.apiKeys);
+    }
+    delete p.apiKey;
+    try {
+        p.pricePer2M = sanitizePrice(p.pricePer2M, { allowDefault: false });
+        if (p.pricePer2M === undefined) p.pricePer2M = null;
+    } catch (e) {
+        p.pricePer2M = null; // bản ghi giá hỏng -> về mặc định, không làm chết provider
+    }
+    try {
+        p.modelPrices = sanitizeModelPrices(p.modelPrices);
+    } catch (e) {
+        p.modelPrices = {};
+    }
+    return p;
+}
+
 function todayStr() {
     return new Date().toISOString().slice(0, 10);
 }
@@ -69,14 +141,15 @@ async function listProviders() {
         if (!row || !row.value) continue;
         try {
             const p = JSON.parse(row.value);
-            if (p && p.id) out.push(p);
+            if (p && p.id) out.push(normalizeProvider(p));
         } catch (e) { /* bỏ qua provider hỏng */ }
     }
     return out.sort((a, b) => String(a.createdAt).localeCompare(String(b.createdAt)));
 }
 
 async function getProvider(id) {
-    return readKvJson(PROVIDER_PREFIX + String(id));
+    const p = await readKvJson(PROVIDER_PREFIX + String(id));
+    return p ? normalizeProvider(p) : null;
 }
 
 async function saveProvider(provider) {
@@ -85,6 +158,24 @@ async function saveProvider(provider) {
 
 async function deleteProvider(id) {
     await db.deleteKv(PROVIDER_PREFIX + String(id));
+}
+
+/** Giá provider (xu / 2M token): provider.pricePer2M nếu hợp lệ, không thì mặc định. */
+function providerDefaultPrice(p) {
+    const raw = p && p.pricePer2M;
+    if (raw === null || raw === undefined || String(raw).trim() === '') return DEFAULT_PRICE_PER_2M;
+    const n = Number(raw);
+    return Number.isFinite(n) && n >= 0 ? Math.floor(n) : DEFAULT_PRICE_PER_2M;
+}
+
+/** Giá hiệu lực cho 1 model: override theo model -> giá provider -> mặc định. */
+function effectivePrice(provider, modelId) {
+    const mp = (provider && provider.modelPrices) || {};
+    if (Object.prototype.hasOwnProperty.call(mp, modelId)) {
+        const n = Number(mp[modelId]);
+        if (Number.isFinite(n) && n >= 0) return Math.floor(n);
+    }
+    return providerDefaultPrice(provider);
 }
 
 /** Model union của 1 provider: (fetched ∪ manual) − hidden. */
@@ -97,14 +188,16 @@ function providerModelIds(p) {
     return [...set];
 }
 
-/** Tất cả model khả dụng, dạng "A/<id>". */
-async function aggregatedModels() {
+/** Tất cả model khả dụng, dạng "A/<id>". includePricing=true (dashboard) thêm pricePer2M. */
+async function aggregatedModels({ includePricing = false } = {}) {
     const providers = await listProviders();
     const out = [];
     for (const p of providers) {
         if (p.enabled === false) continue;
         for (const id of providerModelIds(p)) {
-            out.push({ id: `A/${id}`, object: 'model', created: Math.floor(new Date(p.createdAt || Date.now()).getTime() / 1000) || 0, owned_by: p.name });
+            const model = { id: `A/${id}`, object: 'model', created: Math.floor(new Date(p.createdAt || Date.now()).getTime() / 1000) || 0, owned_by: p.name };
+            if (includePricing) model.pricePer2M = effectivePrice(p, id);
+            out.push(model);
         }
     }
     return out.sort((a, b) => a.id.localeCompare(b.id));
@@ -120,7 +213,7 @@ async function findProviderForModel(rawModel) {
     return null;
 }
 
-async function fetchRemoteModels(baseUrl, apiKey) {
+async function fetchRemoteModelsOnce(baseUrl, apiKey) {
     const base = String(baseUrl || '').replace(/\/+$/, '');
     const url = `${base}/models`;
     const headers = { 'Accept': 'application/json' };
@@ -141,19 +234,36 @@ async function fetchRemoteModels(baseUrl, apiKey) {
     }
 }
 
-async function createProvider({ name, baseUrl, apiKey }) {
+/** Thử lần lượt các key; key đầu tiên không lỗi HTTP xác thực sẽ dùng kết quả đó. */
+async function fetchRemoteModels(baseUrl, apiKeys) {
+    const keys = sanitizeApiKeys(apiKeys);
+    if (!keys.length) return fetchRemoteModelsOnce(baseUrl, null);
+    let last = { ok: false, error: 'HTTP 401' };
+    for (const key of keys.slice(0, MAX_PROVIDER_KEYS)) {
+        const res = await fetchRemoteModelsOnce(baseUrl, key);
+        if (res.ok) return res;
+        last = res;
+        // Lỗi xác thực/quyền: thử key tiếp theo; lỗi khác (timeout/network/HTTP 5xx) cũng thử key khác cho chắc.
+    }
+    return last;
+}
+
+async function createProvider({ name, baseUrl, apiKey, apiKeys, pricePer2M }) {
     const cleanName = String(name || '').trim().slice(0, 80);
-    const cleanBase = String(baseUrl || '').trim().replace(/\/+$/, '');
-    const key = String(apiKey || '').trim().slice(0, 2048);
+    const cleanBase = String(baseUrl || '').trim().replace(/\/+$/, '').slice(0, 500);
+    const keys = sanitizeApiKeys(apiKeys !== undefined ? apiKeys : apiKey);
     if (cleanName.length < 2) throw new Error('Tên provider tối thiểu 2 ký tự.');
     if (!/^https?:\/\//i.test(cleanBase)) throw new Error('Base URL phải là http(s).');
+    const price = sanitizePrice(pricePer2M !== undefined && pricePer2M !== null && String(pricePer2M).trim() !== '' ? pricePer2M : undefined, { allowDefault: false });
     const id = crypto.randomBytes(8).toString('hex');
-    const result = await fetchRemoteModels(cleanBase, key);
+    const result = await fetchRemoteModels(cleanBase, keys);
     const provider = {
         id,
         name: cleanName,
         baseUrl: cleanBase,
-        apiKey: key || null,
+        apiKeys: keys,
+        pricePer2M: price === undefined ? null : price,
+        modelPrices: {},
         models: result.ok ? result.ids : [],
         hidden: [],
         manual: [],
@@ -167,13 +277,20 @@ async function createProvider({ name, baseUrl, apiKey }) {
 
 function maskProvider(p, { revealKey = false } = {}) {
     if (!p) return null;
+    const keys = sanitizeApiKeys(p.apiKeys);
+    const tails = keys.map(k => String(k).slice(-4));
     return {
         id: p.id,
         name: p.name,
         baseUrl: p.baseUrl,
-        hasApiKey: !!p.apiKey,
-        apiKeyTail: p.apiKey ? String(p.apiKey).slice(-4) : '',
-        apiKey: revealKey ? p.apiKey : undefined,
+        hasApiKey: keys.length > 0,
+        apiKeysCount: keys.length,
+        apiKeysTails: tails,
+        apiKeyTail: tails[0] || '',
+        apiKey: revealKey ? keys.join('\n') : undefined,
+        pricePer2M: providerDefaultPrice(p),
+        priceOverridden: (() => { const raw = p.pricePer2M; if (raw === null || raw === undefined || String(raw).trim() === '') return false; const n = Number(raw); return Number.isFinite(n) && n >= 0; })(),
+        modelPrices: { ...(p.modelPrices || {}) },
         models: providerModelIds(p),
         hidden: p.hidden || [],
         manual: p.manual || [],
@@ -192,12 +309,23 @@ async function updateProvider(id, patch) {
         p.name = n;
     }
     if (patch.baseUrl !== undefined) {
-        const b = String(patch.baseUrl || '').trim().replace(/\/+$/, '');
+        const b = String(patch.baseUrl || '').trim().replace(/\/+$/, '').slice(0, 500);
         if (!/^https?:\/\//i.test(b)) throw new Error('Base URL phải là http(s).');
         p.baseUrl = b;
     }
-    if (patch.apiKey !== undefined) {
-        p.apiKey = String(patch.apiKey || '').trim().slice(0, 2048) || null;
+    if (patch.apiKeys !== undefined || patch.apiKey !== undefined) {
+        p.apiKeys = sanitizeApiKeys(patch.apiKeys !== undefined ? patch.apiKeys : patch.apiKey);
+    }
+    if (patch.pricePer2M !== undefined) {
+        const raw = patch.pricePer2M;
+        if (raw === null || String(raw).trim() === '') {
+            p.pricePer2M = null; // xoá override -> về mặc định
+        } else {
+            p.pricePer2M = sanitizePrice(raw);
+        }
+    }
+    if (patch.modelPrices !== undefined) {
+        p.modelPrices = sanitizeModelPrices(patch.modelPrices);
     }
     if (patch.enabled !== undefined) p.enabled = !!patch.enabled;
     await saveProvider(p);
@@ -205,13 +333,14 @@ async function updateProvider(id, patch) {
 }
 
 async function deleteProviderById(id) {
+    providerKeyCursor.delete(String(id)); // tránh Map giữ key cũ của provider đã xoá
     await deleteProvider(id);
 }
 
 async function refetchProviderModels(id) {
     const p = await getProvider(id);
     if (!p) return { ok: false, error: 'not found' };
-    const result = await fetchRemoteModels(p.baseUrl, p.apiKey);
+    const result = await fetchRemoteModels(p.baseUrl, p.apiKeys);
     p.fetchError = result.ok ? null : result.error;
     if (result.ok) p.models = result.ids;
     await saveProvider(p);
@@ -237,13 +366,32 @@ async function showProviderModel(id, modelId) {
     return maskProvider(p);
 }
 
-async function addManualModel(id, modelId) {
+async function addManualModel(id, modelId, pricePer2M) {
     const p = await getProvider(id);
     if (!p) return null;
-    const target = String(modelId || '').trim();
+    const target = String(modelId || '').trim().slice(0, 200);
     if (target.length < 1) throw new Error('Nhập model id.');
     p.manual = [...new Set([...(p.manual || []), target])];
     p.hidden = (p.hidden || []).filter(m => m !== target);
+    if (pricePer2M !== undefined && pricePer2M !== null && String(pricePer2M).trim() !== '') {
+        p.modelPrices = { ...(p.modelPrices || {}), [target]: sanitizePrice(pricePer2M) };
+    }
+    await saveProvider(p);
+    return maskProvider(p);
+}
+
+/** Đặt/xoá giá riêng cho 1 model (null/'' = xoá override, về giá provider). */
+async function setModelPrice(id, modelId, pricePer2M) {
+    const p = await getProvider(id);
+    if (!p) return null;
+    const target = String(modelId || '').trim().slice(0, 200);
+    if (target.length < 1) throw new Error('Nhập model id.');
+    p.modelPrices = { ...(p.modelPrices || {}) };
+    if (pricePer2M === undefined || pricePer2M === null || String(pricePer2M).trim() === '') {
+        delete p.modelPrices[target];
+    } else {
+        p.modelPrices[target] = sanitizePrice(pricePer2M);
+    }
     await saveProvider(p);
     return maskProvider(p);
 }
@@ -381,8 +529,10 @@ function cacheTokensFromUsage(usage) {
     return cached;
 }
 
-function costForTokens(tokens) {
-    return Math.ceil((Number(tokens) || 0) / COST_TOKEN_DIVISOR);
+function costForTokens(tokens, pricePer2M = DEFAULT_PRICE_PER_2M) {
+    const price = Number(pricePer2M);
+    const p = Number.isFinite(price) && price >= 0 ? Math.floor(price) : DEFAULT_PRICE_PER_2M;
+    return Math.ceil(((Number(tokens) || 0) * p) / COST_TOKEN_TOKENS);
 }
 
 const DEFAULT_MAX_OUTPUT_TOKENS = 4096;
@@ -422,8 +572,8 @@ async function reserveCoins(ownerKey, reserveCost) {
  * Quyết toán sau khi có usage thật: actualCost < cọc => hoàn phần dư;
  * actualCost > cọc => trừ thêm (updateCoins tự floor 0, không bao giờ âm).
  */
-async function settleCoins(ownerKey, reserveCost, actualTokens) {
-    const actualCost = costForTokens(actualTokens);
+async function settleCoins(ownerKey, reserveCost, actualTokens, pricePer2M = DEFAULT_PRICE_PER_2M) {
+    const actualCost = costForTokens(actualTokens, pricePer2M);
     const diff = actualCost - reserveCost;
     if (diff !== 0) {
         if (diff > 0) console.error(`[ai-router] thu vượt tiền cọc ${diff} xu (owner ${ownerKey}) — RPC clamp floor-0 có thể nuốt phần này`);
@@ -438,6 +588,15 @@ async function refundReserve(ownerKey, reserveCost) {
 }
 
 // ==================== PROXY / CHAT COMPLETIONS ====================
+// Xoay vòng key theo từng provider (in-memory): mỗi request bắt đầu từ vị trí kế tiếp.
+const providerKeyCursor = new Map();
+function rotatedProviderKeys(providerId, keys) {
+    if (!keys.length) return [];
+    const cur = providerKeyCursor.get(providerId) || 0;
+    providerKeyCursor.set(providerId, (cur + 1) % keys.length);
+    return keys.map((_, i) => keys[(cur + i) % keys.length]);
+}
+
 const rateBuckets = new Map(); // ownerKey -> [timestamps]
 
 function rateLimitOk(ownerKey) {
@@ -551,9 +710,11 @@ async function chatCompletions(req, res) {
         upstreamBody.stream_options = { include_usage: true };
     }
 
+    const modelPrice = effectivePrice(provider, rawModel);
+
     // Đặt cọc theo ước lượng token (input + output tối đa xin phép).
     // Tiền cọc được hoàn lại phần dư sau khi có usage thật; lỗi provider được hoàn đủ.
-    const reserveCost = costForTokens(estimateInputTokens(body) + estimateOutputTokens(body));
+    const reserveCost = costForTokens(estimateInputTokens(body) + estimateOutputTokens(body), modelPrice);
     const reserve = await reserveCoins(ownerKey, reserveCost);
     if (!reserve.ok) {
         return res.status(402).json({
@@ -567,22 +728,43 @@ async function chatCompletions(req, res) {
 
     const baseUrl = String(provider.baseUrl || '').replace(/\/+$/, '');
     const url = `${baseUrl}/chat/completions`;
-    const headers = { 'Content-Type': 'application/json', 'Accept': wantsStream ? 'text/event-stream' : 'application/json' };
-    if (provider.apiKey) headers['Authorization'] = `Bearer ${provider.apiKey}`;
+    const providerKeys = provider.apiKeys || [];
+    // Round-robin: thử key bắt đầu từ vị trí xoay vòng; nếu key bị 401/403 thử key kế tiếp (tối đa 3 lượt).
+    const keyOrder = rotatedProviderKeys(provider.id, providerKeys);
+    const maxAttempts = Math.max(1, Math.min(3, keyOrder.length || 1));
 
     const ctrl = new AbortController();
     const timer = setTimeout(() => ctrl.abort(), UPSTREAM_TIMEOUT_MS);
 
-    let upstreamRes;
-    try {
-        upstreamRes = await fetch(url, { method: 'POST', headers, body: JSON.stringify(upstreamBody), signal: ctrl.signal });
-    } catch (e) {
+    let upstreamRes = null;
+    let lastFailStatus = null;
+    for (let attempt = 0; attempt < maxAttempts; attempt++) {
+        const headers = { 'Content-Type': 'application/json', 'Accept': wantsStream ? 'text/event-stream' : 'application/json' };
+        const key = keyOrder.length ? keyOrder[attempt % keyOrder.length] : null;
+        if (key) headers['Authorization'] = `Bearer ${key}`;
+        try {
+            upstreamRes = await fetch(url, { method: 'POST', headers, body: JSON.stringify(upstreamBody), signal: ctrl.signal });
+        } catch (e) {
+            clearTimeout(timer);
+            await refundReserve(ownerKey, reserveCost);
+            const msg = (e && e.name === 'AbortError')
+                ? 'Provider phản hồi quá chậm, thử lại.'
+                : 'Không kết nối được tới provider, thử lại sau.';
+            return res.status(502).json({ error: { message: msg, type: 'upstream_error', code: 'upstream_unreachable' } });
+        }
+        if (upstreamRes.ok) break;
+        const st = upstreamRes.status;
+        if (st !== 401 && st !== 403) break; // lỗi khác: xử lý ở nhánh bên dưới
+        lastFailStatus = st;
+        const errText = await upstreamRes.text().catch(() => '');
+        console.error(`[ai-router] provider ${provider.name} key #${attempt + 1}/${keyOrder.length} bị ${st}: ${errText.slice(0, 200)}`);
+        upstreamRes = null; // thử key khác
+    }
+    if (!upstreamRes) {
         clearTimeout(timer);
         await refundReserve(ownerKey, reserveCost);
-        const msg = (e && e.name === 'AbortError')
-            ? 'Provider phản hồi quá chậm, thử lại.'
-            : 'Không kết nối được tới provider, thử lại sau.';
-        return res.status(502).json({ error: { message: msg, type: 'upstream_error', code: 'upstream_unreachable' } });
+        console.error(`[ai-router] provider ${provider.name}: tất cả key đều bị ${lastFailStatus}`);
+        return res.status(502).json({ error: { message: upstreamErrorMessage(lastFailStatus || 401), type: 'upstream_error', code: 'upstream_error' } });
     }
 
     const status = upstreamRes.status;
@@ -612,7 +794,7 @@ async function chatCompletions(req, res) {
         const total = Number(usage && usage.total_tokens) || (prompt + completion);
         // Quyết toán tiền cọc theo usage thật + ghi nhận số liệu.
         if (total > 0) {
-            await settleCoins(ownerKey, reserveCost, total);
+            await settleCoins(ownerKey, reserveCost, total, modelPrice);
             await bumpUsage(ownerKey, { inputTokens: prompt, outputTokens: completion, cacheTokens: cache, totalTokens: total, requests: 1, toolCalls }, true);
         } else {
             await refundReserve(ownerKey, reserveCost);
@@ -687,7 +869,7 @@ async function chatCompletions(req, res) {
         const cache = cacheTokensFromUsage(usage);
         const total = Number(usage.total_tokens) || (prompt + completion);
         if (total > 0) {
-            await settleCoins(ownerKey, reserveCost, total);
+            await settleCoins(ownerKey, reserveCost, total, modelPrice);
             await bumpUsage(ownerKey, { inputTokens: prompt, outputTokens: completion, cacheTokens: cache, totalTokens: total, requests: 1, toolCalls }, true);
         } else {
             await refundReserve(ownerKey, reserveCost);
@@ -711,7 +893,8 @@ async function v1Models(req, res) {
 
 module.exports = {
     createProvider, listProviders, getProvider, updateProvider, deleteProviderById,
-    refetchProviderModels, hideProviderModel, showProviderModel, addManualModel,
+    refetchProviderModels, hideProviderModel, showProviderModel, addManualModel, setModelPrice,
     maskProvider, aggregatedModels, listUserKeys, createUserKey, deleteUserKey,
     getUsage, balanceKey, chatCompletions, v1Models, COST_TOKEN_DIVISOR, MAX_KEYS_PER_USER,
+    DEFAULT_PRICE_PER_2M, effectivePrice, costForTokens,
 };

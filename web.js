@@ -4242,7 +4242,7 @@ router.get('/api/ai/overview', requireAuth, ah(async (req, res) => {
     ]);
     res.json({
         baseUrl: `${req.protocol}://${req.get('host')}/v1`,
-        pricing: { coinsPer2MTokens: 1000 },
+        pricing: { coinsPer2MTokens: ai.DEFAULT_PRICE_PER_2M, defaultCoinsPer2MTokens: 1000 },
         maxKeys: ai.MAX_KEYS_PER_USER,
         keys: keys.map(k => ({ id: k.id, name: k.name, prefix: k.prefix, last4: k.last4, createdAt: k.createdAt })),
         usage,
@@ -4250,7 +4250,7 @@ router.get('/api/ai/overview', requireAuth, ah(async (req, res) => {
 }));
 
 router.get('/api/ai/models', requireAuth, ah(async (req, res) => {
-    res.json({ models: await ai.aggregatedModels() });
+    res.json({ models: await ai.aggregatedModels({ includePricing: true }) });
 }));
 
 router.post('/api/ai/keys', requireAuth, ah(async (req, res) => {
@@ -4281,7 +4281,7 @@ router.get('/api/admin/ai/providers', requireAdmin, ah(async (req, res) => {
 router.post('/api/admin/ai/providers', requireAdmin, ah(async (req, res) => {
     const body = req.body && typeof req.body === 'object' ? req.body : {};
     try {
-        const created = await ai.createProvider({ name: body.name, baseUrl: body.baseUrl, apiKey: body.apiKey });
+        const created = await ai.createProvider({ name: body.name, baseUrl: body.baseUrl, apiKeys: body.apiKeys !== undefined ? body.apiKeys : body.apiKey, pricePer2M: body.pricePer2M });
         res.json({ ok: true, ...created });
     } catch (err) {
         aiBadRequest(res, err);
@@ -4313,7 +4313,18 @@ router.post('/api/admin/ai/providers/:id/refresh', requireAdmin, ah(async (req, 
 router.post('/api/admin/ai/providers/:id/models', requireAdmin, ah(async (req, res) => {
     const body = req.body && typeof req.body === 'object' ? req.body : {};
     try {
-        const provider = await ai.addManualModel(req.params.id, body.modelId);
+        const provider = await ai.addManualModel(req.params.id, body.modelId, body.pricePer2M);
+        if (!provider) return res.status(404).json({ error: 'Không tìm thấy provider.' });
+        res.json({ ok: true, provider });
+    } catch (err) {
+        aiBadRequest(res, err);
+    }
+}));
+
+router.post('/api/admin/ai/providers/:id/models/price', requireAdmin, ah(async (req, res) => {
+    const body = req.body && typeof req.body === 'object' ? req.body : {};
+    try {
+        const provider = await ai.setModelPrice(req.params.id, body.modelId, body.pricePer2M);
         if (!provider) return res.status(404).json({ error: 'Không tìm thấy provider.' });
         res.json({ ok: true, provider });
     } catch (err) {

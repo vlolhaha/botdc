@@ -1540,16 +1540,54 @@
 
       <section id="view-ai" class="view">
         <div class="section-head">
-          <div><h3 data-i18n="ai.title">AI API</h3><p class="muted" data-i18n="ai.desc">Gọi AI (tương thích OpenAI) bằng xu. 1000 xu / 2.000.000 token.</p></div>
+          <div><h3 data-i18n="ai.title">AI API</h3><p class="muted" data-i18n="ai.desc">Gọi AI (tương thích OpenAI) bằng xu. Giá mặc định 1000 xu / 2.000.000 token.</p></div>
         </div>
-        <div class="grid two-col">
+        <div class="ai-tabs" role="tablist" aria-label="AI">
+          <button class="ai-tab active" type="button" role="tab" aria-selected="true" data-ai-tab="keys"><span class="ico" data-icon="key" data-size="15"></span><span data-i18n="ai.tabKeys">API key</span></button>
+          <button class="ai-tab" type="button" role="tab" aria-selected="false" data-ai-tab="models"><span class="ico" data-icon="package" data-size="15"></span><span data-i18n="ai.tabModels">Model list</span></button>
+          <button class="ai-tab" type="button" role="tab" aria-selected="false" data-ai-tab="usage"><span class="ico" data-icon="chart" data-size="15"></span><span data-i18n="ai.tabUsage">Usage</span></button>
+          <button class="ai-tab admin-only hidden" type="button" role="tab" aria-selected="false" data-ai-tab="admin"><span class="ico" data-icon="admin" data-size="15"></span><span data-i18n="ai.tabAdmin">Provider</span></button>
+        </div>
+
+        <div class="ai-tab-panel" role="tabpanel" data-ai-panel="keys">
+          <div class="grid two-col">
+            <div class="card">
+              <div class="card-head"><h3><span class="ico" data-icon="ai"></span><span data-i18n="ai.endpointTitle">Kết nối</span></h3></div>
+              <label><span data-i18n="ai.baseUrlLabel">Base URL</span>
+                <div class="link-box"><code id="ai-base-url">https://asynctas.cc.cd/v1</code><button id="ai-copy-base" class="btn btn-soft" type="button"><span class="ico" data-icon="copy" data-size="14"></span><span data-i18n="ai.copy">Copy</span></button></div>
+              </label>
+              <p class="muted" data-i18n="ai.modelsHint">Model dạng A/&lt;model-id&gt;. Gọi GET /v1/models để xem danh sách.</p>
+              <p class="muted" data-i18n="ai.endpointAuthHint">Gửi kèm header Authorization: Bearer ask-... (API key bạn tạo ở cột API key).</p>
+            </div>
+            <div class="card">
+              <div class="card-head">
+                <h3><span class="ico" data-icon="key"></span><span data-i18n="ai.keysTitle">API Keys</span></h3>
+                <div class="section-actions">
+                  <input id="ai-key-name" data-i18n-placeholder="ai.keyNamePlaceholder" placeholder="Tên key" autocomplete="off" maxlength="80" />
+                  <button id="ai-key-create" class="btn btn-primary" type="button"><span class="ico" data-icon="plus" data-size="14"></span><span data-i18n="ai.keyCreate">Tạo key</span></button>
+                </div>
+              </div>
+              <div id="ai-new-key-wrap" class="result-box hidden"></div>
+              <div id="ai-key-list" class="mini-list"></div>
+              <p class="muted ai-pricing-note" id="ai-pricing-note">Giá mặc định: 1000 xu cho mỗi 2.000.000 token. Tối đa 10 key/tài khoản.</p>
+            </div>
+          </div>
+        </div>
+
+        <div class="ai-tab-panel hidden" role="tabpanel" data-ai-panel="models">
           <div class="card">
-            <div class="card-head"><h3><span class="ico" data-icon="ai"></span><span data-i18n="ai.endpointTitle">Kết nối</span></h3></div>
-            <label><span data-i18n="ai.baseUrlLabel">Base URL</span>
-              <div class="link-box"><code id="ai-base-url">https://asynctas.cc.cd/v1</code><button id="ai-copy-base" class="btn btn-soft" type="button"><span class="ico" data-icon="copy" data-size="14"></span><span data-i18n="ai.copy">Copy</span></button></div>
-            </label>
-            <p class="muted" data-i18n="ai.modelsHint">Model dạng A/&lt;model-id&gt;. Gọi GET /v1/models để xem danh sách.</p>
-            <details class="ai-models-details"><summary data-i18n="ai.availableModels">Danh sách model khả dụng</summary><div id="ai-models-available" class="ai-provider-models"></div></details>
+            <div class="card-head">
+              <h3><span class="ico" data-icon="package"></span><span data-i18n="ai.availableModels">Danh sách model khả dụng</span></h3>
+              <button id="ai-models-refresh" class="btn btn-soft" type="button"><span class="ico" data-icon="refresh" data-size="14"></span><span data-i18n="ai.modelsRefresh">Làm mới</span></button>
+            </div>
+            <p class="muted" data-i18n="ai.modelsListHint">Model dạng A/&lt;model-id&gt;. Giá tính theo xu / 2.000.000 token của từng provider (mặc định 1000).</p>
+            <div id="ai-models-available" class="ai-provider-models ai-models-block"></div>
+          </div>
+        </div>
+
+        <div class="ai-tab-panel hidden" role="tabpanel" data-ai-panel="usage">
+          <div class="card">
+            <div class="card-head"><h3><span class="ico" data-icon="chart"></span><span data-i18n="ai.usageTitle">Sử dụng</span></h3></div>
             <div class="ai-usage-grid">
               <div class="ai-stat"><b id="ai-usage-requests">0</b><span data-i18n="ai.statRequests">Lượt gọi</span></div>
               <div class="ai-stat"><b id="ai-usage-total">0</b><span data-i18n="ai.statTokens">Tokens tổng</span></div>
@@ -1565,26 +1603,17 @@
               </tbody>
             </table>
           </div>
-          <div class="card">
-            <div class="card-head">
-              <h3><span class="ico" data-icon="key"></span><span data-i18n="ai.keysTitle">API Keys</span></h3>
-              <div class="section-actions">
-                <input id="ai-key-name" data-i18n-placeholder="ai.keyNamePlaceholder" placeholder="Tên key" autocomplete="off" maxlength="80" />
-                <button id="ai-key-create" class="btn btn-primary" type="button"><span class="ico" data-icon="plus" data-size="14"></span><span data-i18n="ai.keyCreate">Tạo key</span></button>
-              </div>
-            </div>
-            <div id="ai-new-key-wrap" class="result-box hidden"></div>
-            <div id="ai-key-list" class="mini-list"></div>
-            <p class="muted ai-pricing-note" id="ai-pricing-note">Giá: 1000 xu cho mỗi 2.000.000 token. Tối đa 10 key/tài khoản.</p>
-          </div>
         </div>
-        <div class="card admin-only hidden" id="ai-admin-panel">
-          <div class="card-head">
-            <h3><span class="ico" data-icon="admin"></span><span data-i18n="ai.adminTitle">Quản trị AI Provider</span></h3>
-            <button id="ai-admin-add-provider" class="btn btn-soft" type="button"><span class="ico" data-icon="plus" data-size="14"></span><span data-i18n="ai.adminAddProvider">Thêm provider</span></button>
+
+        <div class="ai-tab-panel hidden" role="tabpanel" data-ai-panel="admin">
+          <div class="card admin-only hidden" id="ai-admin-panel">
+            <div class="card-head">
+              <h3><span class="ico" data-icon="admin"></span><span data-i18n="ai.adminTitle">Quản trị AI Provider</span></h3>
+              <button id="ai-admin-add-provider" class="btn btn-soft" type="button"><span class="ico" data-icon="plus" data-size="14"></span><span data-i18n="ai.adminAddProvider">Thêm provider</span></button>
+            </div>
+            <p class="muted" data-i18n="ai.adminHint">Provider OpenAI-compatible (tên + base URL + 1 hoặc nhiều API key). Model tự lấy từ base URL/models; ẩn model để xoá khỏi /v1/models và không gọi được. Có thể thêm model thủ công.</p>
+            <div id="ai-admin-providers" class="ai-providers"></div>
           </div>
-          <p class="muted" data-i18n="ai.adminHint">Provider OpenAI-compatible (name + base URL + API key). Model tự lấy từ base URL/models; ẩn model để xoá khỏi /v1/models và không gọi được. Có thể thêm model thủ công.</p>
-          <div id="ai-admin-providers" class="ai-providers"></div>
         </div>
       </section>
 

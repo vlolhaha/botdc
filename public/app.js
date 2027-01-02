@@ -1950,6 +1950,7 @@ function loadAdminPanel(name) {
   else if (name === 'giftcode') { giftKindFields(); loadGiftEvents().catch(() => {}); loadGiftLimits().catch(() => {}); }
   else if (name === 'withdraw') loadAdminWithdraw().catch(err => toast(err.message, 'error'));
   else if (name === 'checkin') loadManagerCheckin().catch(err => toast(err.message, 'error'));
+  else if (name === 'push') loadAdminPush().catch(err => toast(err.message, 'error'));
   else if (name === 'terminal') $('#admin-terminal-cmd')?.focus();
   else if (name === 'google') loadAdminGmail().catch(err => toast(err.message, 'error'));
   else if (name === 'market') loadAdminMarket().catch(() => {});
@@ -6945,6 +6946,16 @@ async function load2KKey() {
   status.title = data.updatedAt ? `${t('status.updated')} ${data.updatedAt}` : '';
 }
 
+async function loadAdminPush() {
+  const data = await api('/api/admin/push');
+  const status = $('#admin-push-status');
+  const configured = !!data.configured;
+  setText(status, configured
+    ? `${t('admin.pushStatusConfigured', { project: data.projectId || '', email: data.clientEmail || '' })} · ${t('admin.pushTokens', { count: num(data.totalTokens || 0) })}`
+    : t('admin.pushStatusMissing'));
+  status.className = 'result-box' + (configured ? '' : ' error');
+}
+
 async function loadCtvmKey() {
   const data = await api('/api/admin/ctvm/key');
   $('#admin-ctvm-key').value = data.key || '';
@@ -9458,3 +9469,33 @@ async function addManualAiModel(form) {
     window.setTimeout(() => { el.classList.remove('hidden'); el.removeAttribute('hidden'); }, 1200);
   }
 })();
+
+$('#admin-push-save-btn')?.addEventListener('click', async e => {
+  const btn = e.currentTarget;
+  const box = $('#admin-push-result');
+  const raw = ($('#admin-push-json')?.value || '').trim();
+  if (!raw) { box.className = 'result-box error'; setText(box, t('admin.pushInvalidJson')); box.classList.remove('hidden'); return; }
+  let json;
+  try { json = JSON.parse(raw); } catch (err) { box.className = 'result-box error'; setText(box, t('admin.pushInvalidJson')); box.classList.remove('hidden'); return; }
+  btn.disabled = true;
+  try {
+    await api('/api/admin/push/service-account', { method: 'POST', body: JSON.stringify({ json }) });
+    box.className = 'result-box'; setText(box, t('admin.pushSaved')); box.classList.remove('hidden');
+    const input = $('#admin-push-json'); if (input) input.value = '';
+    await loadAdminPush();
+  } catch (err) {
+    box.className = 'result-box error'; setText(box, err.message); box.classList.remove('hidden');
+  } finally { btn.disabled = false; }
+});
+
+$('#admin-push-clear-btn')?.addEventListener('click', async e => {
+  if (!window.confirm(t('admin.pushDeleteConfirm'))) return;
+  const btn = e.currentTarget;
+  btn.disabled = true;
+  try {
+    await api('/api/admin/push/service-account', { method: 'DELETE' });
+    toast(t('admin.pushDeleted'));
+    await loadAdminPush();
+  } catch (err) { toast(err.message, 'error'); }
+  finally { btn.disabled = false; }
+});

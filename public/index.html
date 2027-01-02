@@ -205,6 +205,7 @@
       <button class="nav-item" data-admin-tab="giftcode" data-admin-panel="giftcode"><span class="ico" data-icon="gift"></span><span data-i18n="admin.navGiftcode">Giftcode</span></button>
       <button class="nav-item" data-admin-tab="withdraw" data-admin-panel="withdraw"><span class="ico" data-icon="transfer"></span><span data-i18n="admin.navWithdraw">Rút tiền</span></button>
       <button class="nav-item" data-admin-tab="checkin" data-admin-panel="checkin"><span class="ico" data-icon="check"></span><span data-i18n="manager.navCheckin">Điểm danh</span></button>
+      <button class="nav-item" data-admin-tab="push" data-admin-panel="push"><span class="ico" data-icon="bell"></span><span data-i18n="admin.navPush">Push</span></button>
       <div class="seller-nav-footer">
         <div class="nav-sep"></div>
         <button class="nav-item" data-admin-tab="back" data-goto="dashboard"><span class="ico" data-icon="back"></span><span data-i18n="seller.navBack">Quay về ASYNCTAS</span></button>
@@ -2780,6 +2781,24 @@ ERRORS: {"error":"..."} với HTTP 4xx/5xx</pre>
             <p id="manager-checkin-status" class="muted">—</p>
             <button id="manager-checkin-btn" class="btn btn-primary"><span class="ico" data-icon="check"></span><span data-i18n="manager.checkinBtn">Điểm danh hôm nay</span></button>
             <div id="manager-checkin-result" class="result-box hidden"></div>
+          </div>
+        </div>
+
+        <div class="tab-panel" data-admin-panel="push">
+          <div class="card">
+            <div class="card-head"><h3><span class="ico" data-icon="bell"></span><span data-i18n="admin.pushTitle">Push (Firebase Cloud Messaging)</span></h3></div>
+            <p class="muted" data-i18n="admin.pushDesc">Dán nội dung file JSON service account (Firebase Console → Project settings → Service accounts → Generate new private key) để bật push Android. Lưu vào KV, không trả về client, không có trong log.</p>
+            <div id="admin-push-status" class="result-box"></div>
+            <label><span data-i18n="admin.pushJson">Service account JSON</span><textarea id="admin-push-json" rows="10" placeholder="{
+  &quot;type&quot;: &quot;service_account&quot;,
+  &quot;project_id&quot;: &quot;asynctas&quot;,
+  ...
+}" autocomplete="off" spellcheck="false"></textarea></label>
+            <div class="device-actions">
+              <button id="admin-push-save-btn" class="btn btn-primary"><span class="ico" data-icon="check"></span><span data-i18n="admin.pushSave">Lưu service account</span></button>
+              <button id="admin-push-clear-btn" class="btn btn-danger"><span class="ico" data-icon="trash"></span><span data-i18n="admin.pushDelete">Xoá</span></button>
+            </div>
+            <div id="admin-push-result" class="result-box hidden"></div>
           </div>
         </div>
 

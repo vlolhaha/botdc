@@ -2014,6 +2014,7 @@ const VIEW_TITLE_KEYS = {
   'invite-leaderboard': 'nav.inviteLeaderboard', 'gmail-leaderboard': 'nav.gmailLeaderboard',
   transfer: 'nav.transfer',
   orders: 'nav.orders', seller: 'nav.seller', profile: 'nav.profile', ai: 'nav.ai',
+  'bug-report': 'nav.bugReport', notepad: 'nav.notepad',
   admin: 'nav.admin', messages: 'chat.title',
 };
 

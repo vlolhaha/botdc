@@ -1,132 +1,51 @@
 'use strict';
 /**
- * OAuth Google (scope openid email profile) cho nút "Đăng nhập bằng Google".
+ * Google Identity Services (GIS) — đăng nhập Google bằng ID token.
  *
- * Env: GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET, GOOGLE_OAUTH_REDIRECT.
- * Thiếu env → tính năng tắt (web ẩn nút). KHÔNG nhúng secret vào code.
- * Client ID web công khai (không nhạy cảm); client secret chỉ từ env.
+ * Không dùng client secret: server verify ID token trực tiếp tại
+ * https://oauth2.googleapis.com/tokeninfo (audience = client id web công khai).
+ * Client id ghi đè bằng env GOOGLE_CLIENT_ID nếu cần.
  *
- * URL có thể bị ghi đè bằng env (test/local): GOOGLE_OAUTH_AUTHORIZE_URL,
- * GOOGLE_OAUTH_TOKEN_URL, GOOGLE_OAUTH_USERINFO_URL.
+ * Yêu cầu trên Google Cloud Console (1 lần, làm tay):
+ *   Credentials -> OAuth 2.0 Client (Web) -> Authorized JavaScript origins:
+ *   https://asynctas.cc.cd   (và http://localhost:<port> nếu dev)
  *
- * State lưu KV 10 phút, dùng 1 lần chống CSRF; web.js gắn state với trình
- * duyệt bằng cookie HttpOnly `oauth_state_google` (path hẹp).
- * Không log secret/code/token.
+ * Không log token. Không còn luồng redirect/callback.
  */
-const crypto = require('crypto');
-const db = require('./database');
-
-const STATE_PREFIX = 'oauth_state:';
-const STATE_TTL_MS = 10 * 60 * 1000;
-const DEFAULT_AUTHORIZE = 'https://accounts.google.com/o/oauth2/v2/auth';
-const DEFAULT_TOKEN = 'https://oauth2.googleapis.com/token';
-const DEFAULT_USERINFO = 'https://openidconnect.googleapis.com/v3/userinfo';
-/** Web client id (công khai, không bí mật) — xem google-services.json. */
 const DEFAULT_CLIENT_ID = '179994974711-qo5mu8frjajb2istljhphn5qvllo6aqk.apps.googleusercontent.com';
-
+const TOKENINFO_URL = String(process.env.GOOGLE_TOKENINFO_URL || 'https://oauth2.googleapis.com/tokeninfo');
+function tokenInfoUrl() { return String(process.env.GOOGLE_TOKENINFO_URL || 'https://oauth2.googleapis.com/tokeninfo'); }
 const OFFICIAL_DOMAIN = 'https://asynctas.cc.cd';
-const OFFICIAL_REDIRECT = `${OFFICIAL_DOMAIN}/api/auth/google/callback`;
 
-function authorizeUrlBase() { return String(process.env.GOOGLE_OAUTH_AUTHORIZE_URL || DEFAULT_AUTHORIZE); }
-function tokenUrl() { return String(process.env.GOOGLE_OAUTH_TOKEN_URL || DEFAULT_TOKEN); }
-function userInfoUrl() { return String(process.env.GOOGLE_OAUTH_USERINFO_URL || DEFAULT_USERINFO); }
-
-function isEnabled({ clientId, clientSecret, redirect } = {}) {
-    return !!(String(clientId || '').trim() && String(clientSecret || '').trim() && String(redirect || '').trim());
+function clientId() {
+    return String(process.env.GOOGLE_CLIENT_ID || DEFAULT_CLIENT_ID).trim();
 }
 
-/**
- * Redirect URI:
- * 1. env GOOGLE_OAUTH_REDIRECT nếu có.
- * 2. Local (localhost/127.0.0.1/::1, không production): dựng từ host hiện tại, http.
- * 3. Mặc định: domain chính thức.
- */
-function resolveRedirect(req = null) {
-    const env = String(process.env.GOOGLE_OAUTH_REDIRECT || '').trim();
-    if (env) return env;
-    const host = String((req && req.get && req.get('host')) || '')
-        .trim()
-        .replace(/^https?:\/\//i, '')
-        .replace(/\/+$/, '');
-    const local = /^(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/i.test(host);
-    if (local && process.env.NODE_ENV !== 'production') {
-        return `http://${host}/api/auth/google/callback`;
-    }
-    return OFFICIAL_REDIRECT;
+function config() {
+    return { clientId: clientId(), enabled: !!clientId() };
 }
 
-function config(req = null) {
-    const clientId = String(process.env.GOOGLE_CLIENT_ID || DEFAULT_CLIENT_ID).trim();
-    const clientSecret = String(process.env.GOOGLE_CLIENT_SECRET || '').trim();
-    const redirect = resolveRedirect(req);
-    return { clientId, clientSecret, redirect, enabled: isEnabled({ clientId, clientSecret, redirect }) };
-}
+function isEnabled() { return !!clientId(); }
 
-async function createState() {
-    const state = crypto.randomBytes(24).toString('hex');
-    await db.setKv(STATE_PREFIX + state, JSON.stringify({ at: Date.now() }));
-    return state;
-}
-
-/** State dùng 1 lần, hết hạn sau 10 phút. */
-async function consumeState(state) {
-    const value = String(state || '');
-    if (!/^[a-f0-9]{32,64}$/.test(value)) return false;
-    const key = STATE_PREFIX + value;
-    let raw = null;
-    try { raw = await db.getKv(key); } catch (e) { raw = null; }
-    if (!raw) return false;
-    try { await db.deleteKv(key); } catch (e) { /* vẫn coi là đã dùng */ }
+/** Verify ID token qua tokeninfo endpoint của Google. Trả về profile. */
+async function verifyIdToken(credential) {
+    const token = String(credential || '').trim();
+    if (!token) throw new Error('Thiếu credential Google.');
+    let res;
     try {
-        const parsed = JSON.parse(raw);
-        return Date.now() - Number(parsed.at || 0) <= STATE_TTL_MS;
+        res = await fetch(`${tokenInfoUrl()}?id_token=${encodeURIComponent(token)}`, {
+            signal: AbortSignal.timeout(10000),
+        });
     } catch (e) {
-        return false;
+        throw new Error('Không kết nối được tới Google, thử lại sau.');
     }
-}
-
-function authorizeUrl(state, req = null) {
-    const cfg = config(req);
-    const url = new URL(authorizeUrlBase());
-    url.searchParams.set('client_id', cfg.clientId);
-    url.searchParams.set('response_type', 'code');
-    url.searchParams.set('scope', 'openid email profile');
-    url.searchParams.set('redirect_uri', cfg.redirect);
-    url.searchParams.set('state', String(state));
-    url.searchParams.set('prompt', 'select_account');
-    return url.toString();
-}
-
-async function exchangeCode(code, req = null) {
-    const cfg = config(req);
-    const body = new URLSearchParams({
-        client_id: cfg.clientId,
-        client_secret: cfg.clientSecret,
-        grant_type: 'authorization_code',
-        code: String(code),
-        redirect_uri: cfg.redirect,
-    });
-    const res = await fetch(tokenUrl(), {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-        body,
-        signal: AbortSignal.timeout(10000),
-    });
-    if (!res.ok) throw new Error(`Google token lỗi HTTP ${res.status}`);
-    const data = await res.json();
-    if (!data || !data.access_token) throw new Error('Google không trả access token.');
-    return { accessToken: String(data.access_token), idToken: String(data.id_token || '') };
-}
-
-async function fetchUser(accessToken) {
-    const res = await fetch(userInfoUrl(), {
-        headers: { Authorization: `Bearer ${String(accessToken)}` },
-        signal: AbortSignal.timeout(10000),
-    });
-    if (!res.ok) throw new Error(`Google user lỗi HTTP ${res.status}`);
-    const data = await res.json();
-    if (!data || !data.sub) throw new Error('Google không trả user.');
-    if (data.email_verified === false) throw new Error('Email Google chưa được xác minh.');
+    if (!res.ok) throw new Error('Token Google không hợp lệ hoặc đã hết hạn.');
+    const data = await res.json().catch(() => null);
+    if (!data || !data.sub) throw new Error('Token Google không hợp lệ.');
+    if (String(data.aud || '') !== clientId()) throw new Error('Token Google không dành cho ứng dụng này.');
+    if (data.email_verified === false || data.email_verified === 'false') {
+        throw new Error('Email Google chưa được xác minh.');
+    }
     return {
         id: String(data.sub),
         name: String(data.name || ''),
@@ -151,18 +70,11 @@ function sanitizeUsername(name, fallback = '') {
 }
 
 module.exports = {
-    STATE_PREFIX,
-    STATE_TTL_MS,
     DEFAULT_CLIENT_ID,
+    TOKENINFO_URL,
     OFFICIAL_DOMAIN,
-    OFFICIAL_REDIRECT,
     isEnabled,
-    resolveRedirect,
     config,
-    createState,
-    consumeState,
-    authorizeUrl,
-    exchangeCode,
-    fetchUser,
+    verifyIdToken,
     sanitizeUsername,
 };

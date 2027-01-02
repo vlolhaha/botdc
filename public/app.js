@@ -1375,14 +1375,51 @@ $('#forgot-verify')?.addEventListener('click', async () => {
 
 // Nút "Đăng nhập bằng Discord" / "Google" là button thật: chuyển hướng sang route OAuth.
 $('#discord-login-btn')?.addEventListener('click', () => { location.href = '/api/auth/discord'; });
-$('#google-login-btn')?.addEventListener('click', () => { location.href = '/api/auth/google'; });
+
+// ── Google Identity Services (GIS) ──
+async function onGisCredential(response) {
+  const credential = response && response.credential;
+  if (!credential) { toast(t('auth.googleError'), 'error'); return; }
+  try {
+    const data = await api('/api/auth/google/gis', {
+      method: 'POST',
+      body: JSON.stringify({ credential }),
+    });
+    if (data.twofa) { promptOauthTwofa(data.ticket, 'google'); return; }
+    await enterApp(data.user);
+  } catch (err) {
+    const message = err?.body?.error || err?.message || t('auth.googleError');
+    toast(message, 'error');
+    const box = $('#google-auth-error');
+    if (box) {
+      box.textContent = `${message} ${t('auth.googleRetryHint')}`;
+      box.classList.remove('hidden');
+    }
+  }
+}
+
+function initGoogleGis(clientId) {
+  const box = $('#g-signin-button');
+  if (!box) return;
+  const render = () => {
+    if (window.google?.accounts?.id) {
+      window.google.accounts.id.initialize({ client_id: clientId, callback: onGisCredential });
+      window.google.accounts.id.renderButton(box, { theme: 'outline', size: 'large', width: 320 });
+      box.classList.remove('hidden');
+    } else {
+      setTimeout(render, 250);
+    }
+  };
+  render();
+}
 
 // Nút chỉ hiện khi server cấu hình đủ env OAuth.
 (async () => {
   try {
     const options = await api('/api/auth/options');
     $('#discord-login-btn')?.classList.toggle('hidden', !options.discord);
-    $('#google-login-btn')?.classList.toggle('hidden', !options.google);
+    $('#g-signin-button')?.classList.toggle('hidden', !options.google);
+    if (options.google && options.googleClientId) initGoogleGis(options.googleClientId);
   } catch (e) { /* route chưa sẵn: giữ ẩn */ }
   const params = new URLSearchParams(location.search);
   if (params.get('discord') === 'error') {

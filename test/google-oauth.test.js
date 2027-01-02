@@ -4,12 +4,11 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 
-// DB tạm để test không ghi vào data/local-db.json (database.js đọc env lúc require).
-const TMP_DB = path.join(os.tmpdir(), `google-oauth-test-${process.pid}-${Date.now()}.json`);
+const TMP_DB = path.join(os.tmpdir(), `gis-oauth-test-${process.pid}-${Date.now()}.json`);
 process.env.LOCAL_DB_FILE = TMP_DB;
+process.env.NODE_ENV = 'test';
 
 const oauth = require('../google-oauth');
-const db = require('../database');
 
 after(() => {
     try { fs.rmSync(TMP_DB, { force: true }); } catch (e) { /* ignore */ }
@@ -17,110 +16,95 @@ after(() => {
 
 function clearEnv() {
     delete process.env.GOOGLE_CLIENT_ID;
-    delete process.env.GOOGLE_CLIENT_SECRET;
-    delete process.env.GOOGLE_OAUTH_REDIRECT;
-    delete process.env.GOOGLE_OAUTH_AUTHORIZE_URL;
-    delete process.env.GOOGLE_OAUTH_TOKEN_URL;
-    delete process.env.GOOGLE_OAUTH_USERINFO_URL;
+    delete process.env.GOOGLE_TOKENINFO_URL;
 }
 
-test('mặc định: dùng client id công khai nhưng KHÔNG có secret; enabled = false', () => {
+test('mặc định: client id công khai, enabled = true (GIS không cần secret)', () => {
     clearEnv();
     const cfg = oauth.config();
     assert.equal(cfg.clientId, oauth.DEFAULT_CLIENT_ID);
-    assert.equal(cfg.clientSecret, '');
-    assert.equal(cfg.redirect, oauth.OFFICIAL_REDIRECT);
-    assert.equal(cfg.enabled, false);
-    assert.equal(cfg.redirect, oauth.OFFICIAL_REDIRECT);
+    assert.equal(cfg.enabled, true);
+    assert.equal(oauth.isEnabled(), true);
 });
 
-test('redirect: env ưu tiên, localhost dev dựng từ host hiện tại', () => {
+test('verifyIdToken: hợp lệ -> profile', async () => {
     clearEnv();
-    const req = { get: () => 'localhost:3000' };
-    assert.equal(oauth.resolveRedirect(req), 'http://localhost:3000/api/auth/google/callback');
-    assert.equal(oauth.resolveRedirect(), oauth.OFFICIAL_REDIRECT);
-    assert.equal(oauth.OFFICIAL_REDIRECT, 'https://asynctas.cc.cd/api/auth/google/callback');
-    process.env.GOOGLE_OAUTH_REDIRECT = 'https://x.test/cb';
-    try {
-        assert.equal(oauth.resolveRedirect(req), 'https://x.test/cb');
-    } finally {
-        delete process.env.GOOGLE_OAUTH_REDIRECT;
-    }
-});
-
-test('authorize + exchangeCode dùng CÙNG redirect_uri (khớp Google Cloud Console)', async () => {
-    clearEnv();
-    process.env.GOOGLE_CLIENT_ID = 'client-id';
-    process.env.GOOGLE_CLIENT_SECRET = 'client-secret';
-    try {
-        const req = { get: () => 'asynctas.cc.cd' };
-        const authorize = new URL(oauth.authorizeUrl('state-abc', req));
-        assert.equal(authorize.searchParams.get('redirect_uri'), oauth.OFFICIAL_REDIRECT);
-
-        // Host lạ (không phải localhost) vẫn dùng domain chính thức.
-        const other = { get: () => 'preview.example.net' };
-        assert.equal(new URL(oauth.authorizeUrl('state-abc', other)).searchParams.get('redirect_uri'), oauth.OFFICIAL_REDIRECT);
-
-        const originalFetch = global.fetch;
-        let sent = null;
-        global.fetch = async (url, opts) => {
-            sent = new URLSearchParams(String(opts.body));
-            return { ok: true, json: async () => ({ access_token: 'token-test', id_token: 'idtoken-test' }) };
+    const originalFetch = global.fetch;
+    let calledUrl = '';
+    global.fetch = async (url) => {
+        calledUrl = String(url);
+        return {
+            ok: true,
+            json: async () => ({
+                sub: 'google-sub-1', email: 'a@example.com', email_verified: 'true',
+                name: 'Nguyễn Văn A', picture: '', aud: oauth.DEFAULT_CLIENT_ID,
+            }),
         };
-        try {
-            assert.deepEqual(await oauth.exchangeCode('code-test', req), { accessToken: 'token-test', idToken: 'idtoken-test' });
-        } finally {
-            global.fetch = originalFetch;
-        }
-        assert.equal(sent.get('redirect_uri'), oauth.OFFICIAL_REDIRECT);
-        assert.equal(sent.get('code'), 'code-test');
-        assert.equal(sent.get('client_id'), 'client-id');
-        assert.equal(sent.get('client_secret'), 'client-secret');
-        assert.equal(sent.get('grant_type'), 'authorization_code');
-    } finally {
-        clearEnv();
-    }
-});
-
-test('isEnabled: thiếu client id hoặc secret thì tắt (UI ẩn nút)', () => {
-    assert.equal(oauth.isEnabled({ clientId: '', clientSecret: '', redirect: 'https://x' }), false);
-    assert.equal(oauth.isEnabled({ clientId: 'a', clientSecret: '', redirect: 'https://x' }), false);
-    assert.equal(oauth.isEnabled({ clientId: 'a', clientSecret: 'b', redirect: '' }), false);
-    assert.equal(oauth.isEnabled({ clientId: 'a', clientSecret: 'b', redirect: 'https://x' }), true);
-});
-
-test('đủ 3 env thì bật và authorize URL có state, không lộ secret', () => {
-    process.env.GOOGLE_CLIENT_ID = 'client-id';
-    process.env.GOOGLE_CLIENT_SECRET = 'client-secret';
-    process.env.GOOGLE_OAUTH_REDIRECT = 'https://example.com/api/auth/google/callback';
+    };
     try {
-        assert.equal(oauth.config().enabled, true);
-        const url = new URL(oauth.authorizeUrl('state-abc'));
-        assert.equal(url.origin + url.pathname, 'https://accounts.google.com/o/oauth2/v2/auth');
-        assert.equal(url.searchParams.get('scope'), 'openid email profile');
-        assert.equal(url.searchParams.get('state'), 'state-abc');
-        assert.equal(url.searchParams.get('client_id'), 'client-id');
-        assert.equal(url.searchParams.get('prompt'), 'select_account');
-        assert.equal(url.searchParams.get('redirect_uri'), 'https://example.com/api/auth/google/callback');
-        // Không lộ secret trong URL.
-        assert.equal(url.toString().includes('client-secret'), false);
+        const profile = await oauth.verifyIdToken('fake-token');
+        assert.equal(profile.id, 'google-sub-1');
+        assert.equal(profile.email, 'a@example.com');
+        assert.equal(profile.name, 'Nguyễn Văn A');
+        assert.match(calledUrl, /id_token=fake-token/);
     } finally {
-        clearEnv();
+        global.fetch = originalFetch;
     }
 });
 
-test('state dùng 1 lần và hết hạn sau 10 phút', async () => {
-    const state = await oauth.createState();
-    assert.match(state, /^[a-f0-9]{32,64}$/);
-    assert.equal(await oauth.consumeState(state), true);
-    assert.equal(await oauth.consumeState(state), false);
+test('verifyIdToken: aud sai -> throw', async () => {
+    clearEnv();
+    const originalFetch = global.fetch;
+    global.fetch = async () => ({
+        ok: true,
+        json: async () => ({ sub: 'x', email: 'x@example.com', email_verified: 'true', aud: 'other-client' }),
+    });
+    try {
+        await assert.rejects(() => oauth.verifyIdToken('t'), /không dành cho ứng dụng/);
+    } finally {
+        global.fetch = originalFetch;
+    }
+});
 
-    const expired = await oauth.createState();
-    await db.setKv(oauth.STATE_PREFIX + expired, JSON.stringify({ at: Date.now() - oauth.STATE_TTL_MS - 1 }));
-    assert.equal(await oauth.consumeState(expired), false);
+test('verifyIdToken: HTTP lỗi -> throw', async () => {
+    clearEnv();
+    const originalFetch = global.fetch;
+    global.fetch = async () => ({ ok: false, status: 400, json: async () => ({}) });
+    try {
+        await assert.rejects(() => oauth.verifyIdToken('t'), /không hợp lệ/);
+    } finally {
+        global.fetch = originalFetch;
+    }
+});
 
-    assert.equal(await oauth.consumeState('khong-ton-tai'), false);
-    assert.equal(await oauth.consumeState('not-hex!!!'), false);
+test('verifyIdToken: email chưa verify -> throw', async () => {
+    clearEnv();
+    const originalFetch = global.fetch;
+    global.fetch = async () => ({
+        ok: true,
+        json: async () => ({ sub: 'x', email: 'x@example.com', email_verified: 'false', aud: oauth.DEFAULT_CLIENT_ID }),
+    });
+    try {
+        await assert.rejects(() => oauth.verifyIdToken('t'), /chưa được xác minh/);
+    } finally {
+        global.fetch = originalFetch;
+    }
+});
+
+test('verifyIdToken: thiếu sub -> throw', async () => {
+    clearEnv();
+    const originalFetch = global.fetch;
+    global.fetch = async () => ({ ok: true, json: async () => ({ aud: oauth.DEFAULT_CLIENT_ID }) });
+    try {
+        await assert.rejects(() => oauth.verifyIdToken('t'), /không hợp lệ/);
+    } finally {
+        global.fetch = originalFetch;
+    }
+});
+
+test('verifyIdToken: thiếu credential -> throw', async () => {
+    clearEnv();
+    await assert.rejects(() => oauth.verifyIdToken(''), /Thiếu credential/);
 });
 
 test('sanitizeUsername: bỏ dấu/tiếng Việt, 3-24 ký tự, fallback google_<id>', () => {
@@ -129,26 +113,4 @@ test('sanitizeUsername: bỏ dấu/tiếng Việt, 3-24 ký tự, fallback googl
     assert.equal(name, 'Nguyen_Van_A');
     const fallback = oauth.sanitizeUsername('...', '1234567890123456');
     assert.match(fallback, /^google_\d{6}$/);
-});
-
-test('fetchUser: trả sub/name/email/picture, lỗi nếu thiếu sub', async () => {
-    const originalFetch = global.fetch;
-    global.fetch = async () => ({
-        ok: true,
-        json: async () => ({ sub: 'google-sub-1', name: 'Nguyễn Văn A', email: 'a@example.com', picture: 'https://x.test/p.png' }),
-    });
-    try {
-        const profile = await oauth.fetchUser('access-token');
-        assert.equal(profile.id, 'google-sub-1');
-        assert.equal(profile.email, 'a@example.com');
-        assert.equal(profile.name, 'Nguyễn Văn A');
-    } finally {
-        global.fetch = originalFetch;
-    }
-    global.fetch = async () => ({ ok: true, json: async () => ({ name: 'x' }) });
-    try {
-        await assert.rejects(() => oauth.fetchUser('access-token'), /Google không trả user/);
-    } finally {
-        global.fetch = originalFetch;
-    }
 });

@@ -11,7 +11,7 @@ App WebView chính thức cho điện thoại Android — mở ASYNCTAS nhanh, n
 - Package: `com.asynctas.app` · minSdk 26 · release-signed (SHA-1 `F8:E7:10:78:12:CA:6D:84:50:C2:AF:42:C3:46:40:CB:2A:A0:5C:24`)
 - Build/ký: xem `android/README.md`
 - Push (FCM) cần `FIREBASE_SERVICE_ACCOUNT` (Firebase Console → Project settings → Service accounts → Generate new private key) hoặc nhập qua Admin Dashboard; không có thì push tắt.
-- Đăng nhập Google/Discord OAuth cần `GOOGLE_CLIENT_SECRET` / `DISCORD_CLIENT_SECRET` (thiếu → nút tương ứng bị ẩn).
+- Đăng nhập Google (GIS ID token, không cần client secret): nút Google dạng nút chính thức của Google. Cần thêm **Authorized JavaScript origins** `https://asynctas.cc.cd` vào OAuth client (Web) trên Google Cloud Console; ghi đè client id bằng env `GOOGLE_CLIENT_ID` nếu cần. Đăng nhập Discord cần `DISCORD_CLIENT_SECRET` (thiếu → nút Discord bị ẩn).
 
 ## Tính năng
 

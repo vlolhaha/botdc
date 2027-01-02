@@ -1251,7 +1251,7 @@ async function uniqueWebUsername(base) {
 
 /** Có đủ env OAuth không - client dùng để ẩn/hiện nút. */
 router.get('/api/auth/options', ah(async (req, res) => {
-    res.json({ discord: discordOAuth.config(req).enabled, google: googleOAuth.config(req).enabled });
+    res.json({ discord: discordOAuth.config(req).enabled, google: googleOAuth.config(req).enabled, googleClientId: googleOAuth.config(req).clientId });
 }));
 
 /**
@@ -1355,42 +1355,16 @@ router.post('/api/auth/discord/2fa', ah(async (req, res) => {
     res.json({ user: await userPayload(user) });
 }));
 
-// Cookie state OAuth Google (HttpOnly, SameSite=Lax, path hẹp đúng route Google)
-const OAUTH_STATE_GOOGLE_COOKIE = 'oauth_state_google';
-const OAUTH_STATE_GOOGLE_TTL_MS = 10 * 60 * 1000;
-
-function googleStateCookieOptions(req) {
-    return {
-        httpOnly: true,
-        sameSite: 'lax',
-        path: '/api/auth/google',
-        maxAge: OAUTH_STATE_GOOGLE_TTL_MS,
-        secure: process.env.COOKIE_SECURE === '1' || !!(req && req.secure),
-    };
-}
-
-/** Cookie state path hẹp; state dùng 1 lần (KV). Cookie path khác Discord. */
-router.get('/api/auth/google', ah(async (req, res) => {
-    const config = googleOAuth.config(req);
-    if (!config.enabled) return res.status(503).json({ error: 'Chưa cấu hình đăng nhập Google.' });
-    const state = await googleOAuth.createState();
-    res.cookie(OAUTH_STATE_GOOGLE_COOKIE, state, googleStateCookieOptions(req));
-    res.redirect(googleOAuth.authorizeUrl(state, req));
-}));
-
-router.get('/api/auth/google/callback', ah(async (req, res) => {
-    const config = googleOAuth.config(req);
-    if (!config.enabled) return res.status(503).json({ error: 'Chưa cấu hình đăng nhập Google.' });
-    const code = String(req.query.code || '');
-    const state = String(req.query.state || '');
-    const cookieState = String(parseCookies(req.headers.cookie)[OAUTH_STATE_GOOGLE_COOKIE] || '');
-    res.clearCookie(OAUTH_STATE_GOOGLE_COOKIE, { path: '/api/auth/google' });
-    if (!code || !state || !cookieState || state !== cookieState || !(await googleOAuth.consumeState(state))) {
-        return res.redirect('/?google=error');
+/** Google Identity Services: client gửi ID token, server verify + login. */
+router.post('/api/auth/google/gis', ah(async (req, res) => {
+    const credential = String(req.body && req.body.credential || '');
+    let profile;
+    try {
+        profile = await googleOAuth.verifyIdToken(credential);
+    } catch (e) {
+        return res.status(401).json({ error: e.message || 'Đăng nhập Google thất bại.' });
     }
     try {
-        const { accessToken } = await googleOAuth.exchangeCode(code, req);
-        const profile = await googleOAuth.fetchUser(accessToken);
         // Tra cứu web user theo danh tính Google (KV); không có cột google_id.
         const mapRaw = await db.getKv(`google:user:${profile.id}`);
         let user = null;
@@ -1420,15 +1394,15 @@ router.get('/api/auth/google/callback', ah(async (req, res) => {
                 expiresAt: new Date(Date.now() + 5 * 60 * 1000).toISOString(),
             }));
             hook('web:user:google-oauth-twofa', { id: user.id });
-            return res.redirect(`/?google=2fa&ticket=${encodeURIComponent(ticket)}`);
+            return res.json({ twofa: true, ticket });
         }
         await createSession(req, res, user.id);
-        hook('web:user:login', { id: user.id, username: user.username, method: 'google-oauth', googleId: profile.id });
-        return res.redirect('/#dashboard');
+        hook('web:user:login', { id: user.id, username: user.username, method: 'google-gis', googleId: profile.id });
+        return res.json({ user: await userPayload(user) });
     } catch (e) {
-        // Không log code/token/secret.
-        console.error('[oauth] Google login lỗi:', e.message);
-        return res.redirect('/?google=error');
+        // Không log credential/token.
+        console.error('[oauth] Đăng nhập Google (GIS) lỗi:', e.message);
+        return res.status(500).json({ error: 'Đăng nhập Google thất bại, thử lại.' });
     }
 }));
 
